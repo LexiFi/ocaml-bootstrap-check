@@ -1,0 +1,8 @@
+hello, world
+42 -7
+line
+tab	here "quoted" \ ABC é
+raw \n {foo}
+a|}b
+a
+multiline

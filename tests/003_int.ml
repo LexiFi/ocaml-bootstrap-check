@@ -1,0 +1,16 @@
+let p n = print_int n; print_newline ()
+let () = p (1 + 2 * 3)
+let () = p ((1 + 2) * 3)
+let () = p (10 - 3 - 2)
+let () = p (7 / 2); p (-7 / 2); p (7 / -2)
+let () = p (7 mod 3); p (-7 mod 3); p (7 mod -3)
+let () = p max_int; p min_int; p (max_int + 1); p (min_int - 1)
+let () = p (max_int * 3)
+let () = p 1_000_000; p 0x1F; p 0o17; p 0b101; p 0xFF_FF
+let () = p (-4611686018427387904); p 0x7FFF_FFFF_FFFF_FFFF
+let () = p (- 5); p (- (2 + 3)); p (~- 4); p (+ 3)
+let () = p (6 land 3); p (6 lor 3); p (6 lxor 3)
+let () = p (1 lsl 10); p (-1 lsr 1); p (-16 asr 2); p (-16 lsr 60)
+let () = p (2 * 3 + 4 * 5); p (100 / 10 / 5); p (1 lsl 2 + 1)
+let () = p (succ 1); p (pred 1)
+let () = p (int_of_char 'A')

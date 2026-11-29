@@ -1,0 +1,9 @@
+let p x = print_float x; print_newline ()
+let () = p 1.0; p 0.1; p 1.5e10; p 1e20; p 123456789012345.; p 1e-5
+let () = p (1.0 +. 2.0 *. 3.0); p (1.0 /. 3.0); p (10. -. 0.5)
+let () = p (-0.0); p (-. 2.5); p (~-. 1.)
+let () = p (1. /. 0.); p (-1. /. 0.)
+let () = p 0x1p3; p 1_000.5
+let () = p (float_of_int 3); p (float 4)
+let () = print_int (int_of_float 3.7); print_int (truncate (-3.7)); print_newline ()
+let () = print_string (string_of_float 2.); print_newline ()

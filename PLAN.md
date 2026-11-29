@@ -56,9 +56,11 @@ run_tests.py
 2. **Lexer:** all tokens (nested comments, `{|quoted|}` strings, escapes,
    `0x`/`0o`/`0b`, `_` in numbers, `~label:`/`?opt:`). *Milestone: tokenizes
    every file of the compiler sources.*
-3. **Core expressions:** constants, `let`, `fun`, application, `if`,
-   arithmetic/comparison; `print_int`/`print_string` hard-wired. Parser follows
-   the precedence table of the OCaml manual.
+3. **Core expressions:** constants, `let`, `let rec` (functions), `fun`,
+   application, `if`, `;`, arithmetic/comparison; a temporary Python
+   mini-prelude (`print_int`, `print_string`, ...). Parser follows the
+   precedence table of the OCaml manual. Tail calls don't grow the stack;
+   evaluation order matches ocamlc.
 4. **Data and matching:** tuples, lists, `match`/`function`, `as`,
    or-patterns, `when`, `let rec`, `Match_failure`. Decide deep-recursion
    strategy here (big thread stack + recursion limit).
@@ -123,6 +125,9 @@ run_tests.py
   in `_opam/`) is used **only as a test oracle** during development (e.g.
   `tools/compare_lexer.py`). It is never part of the bootstrap chain.
 - `python3 run_tests.py` runs the unit tests and the program tests.
+- `python3 tools/expected.py tests/NNN_foo.ml` writes `NNN_foo.expected` by
+  compiling and running the test with the real ocamlc (read it before
+  committing); `python3 tools/expected.py --check` re-checks all of them.
 
 ## Status
 
@@ -130,6 +135,8 @@ run_tests.py
 - [x] Step 2: lexer. Agrees with the real lexer on all 2924 `.ml`/`.mli`
   files of the 5.5.2 tree except 2 testsuite files exercising Unicode
   normalisation/validation (deliberately not implemented).
+- [x] Step 3: core expressions. About 5 us per OCaml function call on
+  CPython 3.14, i.e. the naive speed; optimisation comes later.
 
 ## Decisions (formerly open questions)
 
