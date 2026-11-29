@@ -23,3 +23,13 @@ type v = A of int * int | B of { x : int; y : int }
 let _ = A ((p "1"; 1), (p "2"; 2)); p "\n"
 let _ = B { y = (p "y"; 1); x = (p "x"; 2) }; p "\n"
 let _ = `Foo ((p "1"; 1), (p "2"; 2)); p "\n"
+let () = for i = (p "a"; 1) to (p "b"; 2) do () done; p "\n"
+type m = { mutable f : int }
+let r = { f = 0 }
+let () = (p "r"; r).f <- (p "v"; 1); p "\n"
+let a = [| 1; 2 |]
+let () = (p "a"; a).((p "i"; 0)) <- (p "v"; 1); p "\n"
+let () = ignore ((p "a"; a).((p "i"; 0))); p "\n"
+let x = ref 0
+let () = (p "r"; x) := (p "v"; 1); p "\n"
+let _ = [| p "a"; p "b"; p "c" |]; p "\n"

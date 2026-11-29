@@ -20,7 +20,7 @@ from dataclasses import dataclass
 @dataclass(slots=True)
 class Const:
     """A constant: int (Python int), float (Python float), char (Python int,
-    its code) or string (Python bytes)."""
+    its code) or string (Python bytearray, see values.py)."""
     value: object
 
 
@@ -63,6 +63,52 @@ class Field:
     """Field access `expr.name`."""
     expr: object
     name: str
+
+
+@dataclass(slots=True)
+class SetField:
+    """`expr.name <- value`."""
+    expr: object
+    name: str
+    value: object
+
+
+@dataclass(slots=True)
+class Array:
+    """`[| e1; ...; en |]`."""
+    items: list
+
+
+@dataclass(slots=True)
+class While:
+    """`while cond do body done`."""
+    cond: object
+    body: object
+
+
+@dataclass(slots=True)
+class For:
+    """`for var = start to/downto stop do body done`; var is None for `_`."""
+    var: object
+    start: object
+    stop: object
+    upward: bool
+    body: object
+
+
+@dataclass(slots=True)
+class Assert:
+    """`assert cond`. Assert_failure reports the location of the `assert`
+    keyword, even inside parentheses (so this is not called `loc`, which
+    parentheses would update)."""
+    cond: object
+    keyword_loc: object = None
+
+
+@dataclass(slots=True)
+class Lazy:
+    """`lazy expr`."""
+    expr: object
 
 
 @dataclass(slots=True)
@@ -199,6 +245,20 @@ class PVariant:
 class PRecord:
     """`{ f1 = p1; ...; fn = pn [; _] }`."""
     fields: list        # of (field name, pattern)
+    loc: object = None
+
+
+@dataclass(slots=True)
+class PArray:
+    """`[| p1; ...; pn |]`."""
+    items: list
+    loc: object = None
+
+
+@dataclass(slots=True)
+class PLazy:
+    """`lazy p`."""
+    pat: object
     loc: object = None
 
 

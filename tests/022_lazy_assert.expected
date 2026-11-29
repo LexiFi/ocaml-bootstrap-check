@@ -1,0 +1,16 @@
+forced 4242
+1
+2
+5
+fail
+fail again
+1
+undefined
+matched
+three
+3
+asserts ok
+022_lazy_assert.ml 23 13
+022_lazy_assert.ml 24 14
+022_lazy_assert.ml 25 23
+022_lazy_assert.ml 26 26

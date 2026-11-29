@@ -73,7 +73,11 @@ run_tests.py
    exception`, `let exception`, extensible types (`type t += ...`),
    predefined exceptions with their runtime ids; Python's RecursionError is
    Stack_overflow; uncaught exceptions are reported as by the runtime.
-7. **Imperative:** `ref`, `;`, `while`/`for`, mutable fields, `assert`, `lazy`.
+7. **Imperative:** `ref`, `while`/`for`, mutable fields and `<-`, arrays
+   (`[| |]`, `.()`, float arrays with tag 254), `.[]`, user indexing
+   operators (`.%()`), bytes, `assert`, `lazy` (as in CamlinternalLazy),
+   recursive values (`let rec l = 1 :: l`). Strings and bytes are both
+   bytearray. Dotted names (`Array.get`) are plain names until step 9.
 8. **Labelled and optional arguments:** closures record parameter labels;
    reordering, partial application, omitted optionals become `None` on full
    application, `?(x = default)`.
@@ -151,6 +155,8 @@ run_tests.py
   `(module S)`) wait for step 10.
 - [x] Step 6: exceptions. Exception names are qualified by the compilation
   unit (`Foo.E`); qualification by inner modules comes with step 9.
+- [x] Step 7: imperative features. `%lazy_force` is implemented in Python;
+  with the real stdlib (step 13) it should go through CamlinternalLazy.
 
 ## Decisions (formerly open questions)
 

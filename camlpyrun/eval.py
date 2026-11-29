@@ -14,9 +14,10 @@ right.
 
 from . import prims
 from . import syntax as S
-from .values import (PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block, Closure,
+from .values import (DOUBLE_ARRAY_TAG, FORCING_TAG, FORWARD_TAG, LAZY_TAG,
+                     PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block, Closure,
                      OCamlError, OCamlException, Prim, exception_slot,
-                     hash_variant, location_exception)
+                     hash_variant, location_exception, make_array)
 
 # Namespaces other than values are distinguished by a prefix of the key
 # in environments. (Prefixes contain a space, so they can't clash with
@@ -180,6 +181,11 @@ def initial_env():
         vars[CONSTRUCTOR + c.name] = c
     vars[CONSTRUCTOR + "Exit"] = Constructor("Exit", 0, 0,
                                              slot=prims.EXIT_SLOT)
+    vars[CONSTRUCTOR + "Lazy.Undefined"] = Constructor(
+        "Undefined", 0, 0, slot=prims.UNDEFINED_SLOT)
+    # type 'a ref = { mutable contents : 'a }
+    ref = RecordType([S.FieldDecl("contents", True)])
+    vars[FIELD + "contents"] = Field(ref, 0)
     return Env(vars, None)
 
 
@@ -239,6 +245,38 @@ def eval_expr(expr, env):
 
             case S.Field(e, name):
                 return eval_expr(e, env).fields[env.field(name).index]
+
+            case S.SetField(e, name, value):
+                v = eval_expr(value, env)
+                eval_expr(e, env).fields[env.field(name).index] = v
+                return 0
+
+            case S.Array(items):
+                return make_array(eval_right_to_left(items, env))
+
+            case S.While(cond, body):
+                while eval_expr(cond, env):
+                    eval_expr(body, env)
+                return 0
+
+            case S.For(var, start, stop, upward, body):
+                # the bounds are evaluated left to right (as in ocamlc)
+                start = eval_expr(start, env)
+                stop = eval_expr(stop, env)
+                indices = (range(start, stop + 1) if upward
+                           else range(start, stop - 1, -1))
+                for i in indices:
+                    eval_expr(body, Env({var: i}, env) if var else env)
+                return 0
+
+            case S.Assert(cond, loc):        # loc: keyword_loc
+                # `assert false` always raises (even with -noassert)
+                if not eval_expr(cond, env):
+                    raise location_exception("Assert_failure", loc)
+                return 0
+
+            case S.Lazy(e):
+                return eval_lazy(e, env)
 
             case S.Tuple(items):
                 return Block(0, eval_right_to_left(items, env))
@@ -320,6 +358,27 @@ def eval_expr(expr, env):
 
             case _:
                 raise OCamlError("cannot evaluate %r" % (expr,))
+
+
+def eval_lazy(e, env):
+    """`lazy e`. As in the compiler (Translcore, Typeopt.
+    classify_lazy_argument), no thunk is created when `e` needs no
+    computation: constants and functions are their own lazy value, and
+    identifiers too, unless their value is a float or a lazy value (then
+    they are wrapped in a Forward block). The compiler decides this last
+    case from the type of the identifier, we do from its value."""
+    if type(e) is S.Const:
+        v = e.value
+        return Block(FORWARD_TAG, [v]) if type(v) is float else v
+    if type(e) is S.Fun or type(e) is S.Construct and e.arg is None:
+        return eval_expr(e, env)
+    if type(e) is S.Var:
+        v = env.lookup(e.name)
+        if type(v) is float or (type(v) is Block and v.tag in (
+                LAZY_TAG, FORWARD_TAG, FORCING_TAG)):
+            return Block(FORWARD_TAG, [v])
+        return v
+    return Block(LAZY_TAG, [Closure([S.PConstruct("()", None)], e, env)])
 
 
 def select_case(cases, value, env):
@@ -469,6 +528,14 @@ def match_pattern(pat, value, vars, env):
                 return type(value) is int and value == h
             return (type(value) is Block and value.fields[0] == h
                     and match_pattern(arg, value.fields[1], vars, env))
+        case S.PArray(items):
+            return (type(value) is Block
+                    and value.tag in (0, DOUBLE_ARRAY_TAG)
+                    and len(value.fields) == len(items)
+                    and all(match_pattern(p, v, vars, env)
+                            for p, v in zip(items, value.fields)))
+        case S.PLazy(p):
+            return match_pattern(p, prims.lazy_force(value), vars, env)
         case S.PRecord(fields):
             record = env.field(fields[0][0]).record
             return match_record(pat, value, vars, env, record)
@@ -502,12 +569,26 @@ def eval_let(rec, bindings, env, loc=None):
     vars = {}
     new_env = Env(vars, env)
     if rec:
-        # The right-hand sides are functions that see the new environment;
-        # it is filled in once they are all created.
+        # The right-hand sides see the new environment. Functions are
+        # created directly. For other values (e.g. `let rec l = 1 :: l`),
+        # as in OCaml, a dummy block is bound first, then updated in place
+        # with the contents of the actual value.
         for b in bindings:
-            if type(b.pat) is not S.PVar or type(b.expr) is not S.Fun:
-                raise OCamlError("unsupported `let rec`")
-            vars[b.pat.name] = Closure(b.expr.params, b.expr.body, new_env)
+            if type(b.pat) is not S.PVar:
+                raise OCamlError("unsupported `let rec` pattern")
+            if type(b.expr) is S.Fun:
+                vars[b.pat.name] = Closure(b.expr.params, b.expr.body,
+                                           new_env)
+            else:
+                vars[b.pat.name] = Block(0, [])
+        for b in bindings:
+            if type(b.expr) is not S.Fun:
+                dummy = vars[b.pat.name]
+                value = eval_expr(b.expr, new_env)
+                if type(value) is Block:
+                    dummy.tag, dummy.fields = value.tag, list(value.fields)
+                else:
+                    vars[b.pat.name] = value
         return new_env
     for b in bindings:
         value = eval_expr(b.expr, env)
@@ -541,3 +622,6 @@ def eval_structure(items, env, path=None):
             case _:
                 raise OCamlError("cannot evaluate %r" % (item,))
     return env
+
+
+prims.apply = apply

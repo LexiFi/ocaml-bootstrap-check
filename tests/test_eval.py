@@ -97,6 +97,17 @@ class TestRepresentation(unittest.TestCase):
                          "[0: 2 1]")
         self.assertEqual(show(self.value("`A 1")), "[0: 65 1]")
 
+    def test_lazy_and_arrays(self):
+        # Observed with ocamlc 5.5.2 (Obj.tag, Obj.is_int).
+        self.assertEqual(self.value("lazy 1"), 1)
+        self.assertEqual(self.value("lazy None"), 0)
+        self.assertEqual(self.value("lazy (print_string \"x\")").tag, 246)
+        env = run("let l = lazy (1 + 1)\nlet v = Lazy.force l")
+        self.assertEqual((env.lookup("l").tag, env.lookup("l").fields), (250, [2]))
+        self.assertEqual(self.value("[| 1. |]").tag, 254)
+        self.assertEqual(self.value("Array.make 2 0.").tag, 254)
+        self.assertIs(self.value("[||]"), self.value("Array.make 0 1"))
+
 
 class TestExceptions(unittest.TestCase):
 
@@ -147,6 +158,19 @@ class TestExceptions(unittest.TestCase):
                     capture_output=True)
                 self.assertEqual((proc.returncode, proc.stdout,
                                   proc.stderr.decode()), (2, out, err))
+
+
+class TestRecursiveValues(unittest.TestCase):
+
+    def test_cyclic_list(self):
+        env = run("let rec l = 1 :: 2 :: l")
+        l = env.lookup("l")
+        self.assertIs(l.fields[1].fields[1], l)
+
+    def test_mixed(self):
+        env = run("let rec f () = Lazy.force x and x = lazy (g 1) "
+                  "and g n = n + 1\nlet r = f ()")
+        self.assertEqual(env.lookup("r"), 2)
 
 
 class TestMatchFailureLocations(unittest.TestCase):

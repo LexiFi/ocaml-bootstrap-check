@@ -40,7 +40,7 @@ Attributes ([@...], [@@...], [@@@...]) are skipped.
 
 from . import syntax as S
 from .lexer import tokenize
-from .values import float_of_literal, int_of_literal, wrap
+from .values import float_of_literal, int_of_literal, ocaml_string, wrap
 
 
 class ParseError(Exception):
@@ -80,7 +80,11 @@ OPERATOR_NAMES = {
 SIMPLE_EXPR_START = {
     "INT", "FLOAT", "CHAR", "STRING", "TRUE", "FALSE", "LIDENT", "UIDENT",
     "LPAREN", "BEGIN", "LBRACKET", "LBRACE", "BACKQUOTE", "PREFIXOP", "BANG",
+    "LBRACKETBAR", "WHILE", "FOR",
 }
+
+# Prefix keywords of applications (they cannot start an argument).
+APPLICATION_KEYWORDS = {"ASSERT", "LAZY"}
 
 # Keywords starting an expression that extends as far right as possible.
 KEYWORD_EXPR_START = {"LET", "FUN", "FUNCTION", "MATCH", "TRY", "IF"}
@@ -89,7 +93,7 @@ KEYWORD_EXPR_START = {"LET", "FUN", "FUNCTION", "MATCH", "TRY", "IF"}
 SIMPLE_PATTERN_START = {
     "UNDERSCORE", "LIDENT", "UIDENT", "LPAREN", "LBRACKET", "LBRACE",
     "BACKQUOTE", "INT", "FLOAT", "CHAR", "STRING", "TRUE", "FALSE", "MINUS",
-    "PLUS",
+    "PLUS", "LBRACKETBAR",
 }
 
 # Brackets, for skipping balanced token sequences (attributes, and some
@@ -108,6 +112,14 @@ CLOSING_BRACKETS = {
 # Tokens that can appear before a type parameter: variance and injectivity
 # annotations (+ - ! +! -! !+ !-).
 VARIANCE_TOKENS = {"PLUS", "MINUS", "BANG", "PREFIXOP", "INFIXOP2"}
+
+# Indexing: brackets after a DOTOP, and the suffix of the operator's name.
+INDEX_BRACKETS = {"LPAREN": "()", "LBRACKET": "[]", "LBRACE": "{}"}
+
+# `e1.(e2) <- e3` is `Array.set e1 e2 e3`, `e1.%(e2) <- e3` is
+# `( .%()<- ) e1 e2 e3`, etc.
+INDEX_SETTERS = {"Array.get": "Array.set", "String.get": "String.set"}
+
 
 # Name of the parameter introduced by `function`; it cannot clash with
 # a real identifier since it contains a space.
@@ -243,15 +255,26 @@ class Parser:
     def starts_expr(self):
         k = self.kind()
         return (k in SIMPLE_EXPR_START or k in KEYWORD_EXPR_START
+                or k in APPLICATION_KEYWORDS
                 or k in ("MINUS", "MINUSDOT", "PLUS", "PLUSDOT"))
 
     def parse_expr(self):
-        """An expression without `;` at the top: `:=` and below."""
+        """An expression without `;` at the top: `:=`, `<-` and below."""
         lhs = self.parse_tuple()
         if self.kind() == "COLONEQUAL":
             self.advance()
             rhs = self.parse_expr()
             return S.Apply(S.Var(":="), [lhs, rhs])
+        if self.kind() == "LESSMINUS":
+            tok = self.advance()
+            rhs = self.parse_expr()
+            if type(lhs) is S.Field:
+                return S.SetField(lhs.expr, lhs.name, rhs)
+            if (type(lhs) is S.Apply and type(lhs.func) is S.Var
+                    and is_index_getter(lhs.func.name)):
+                return S.Apply(S.Var(index_setter(lhs.func.name)),
+                               lhs.args + [rhs])
+            raise ParseError("invalid left-hand side for <-", tok)
         return lhs
 
     def parse_tuple(self):
@@ -289,13 +312,20 @@ class Parser:
         return self.parse_application()
 
     def parse_application(self):
-        if self.kind() == "UIDENT":
+        k = self.kind()
+        if k == "UIDENT" and not self.at_value_path():
             # Constructor application: `C arg` takes one simple expression.
-            name = self.advance().value
+            name = self.parse_constructor_path()
             arg = None
             if self.kind() in SIMPLE_EXPR_START:
                 arg = self.parse_simple_expr()
             head = S.Construct(name, arg)
+        elif k in APPLICATION_KEYWORDS:
+            tok = self.advance()
+            arg = self.parse_simple_expr()
+            if k == "ASSERT":
+                return S.Assert(arg, location(tok))
+            return S.Lazy(arg)
         elif self.kind() == "BACKQUOTE":
             tag = self.parse_variant_tag()
             arg = None
@@ -321,12 +351,42 @@ class Parser:
         return tok.value
 
     def parse_simple_expr(self):
-        """A simple expression, followed by any number of field accesses."""
+        """A simple expression, followed by any number of field accesses
+        `e.f` and indexing operations `e.(i)`, `e.[i]`, `e.%(i)`."""
         e = self.parse_simple_expr_base()
-        while self.kind() == "DOT" and self.kind(1) == "LIDENT":
-            self.advance()
-            e = S.Field(e, self.advance().value)
+        while True:
+            k, k1 = self.kind(), self.kind(1)
+            if k == "DOT" and k1 == "LIDENT":
+                self.advance()
+                e = S.Field(e, self.advance().value)
+            elif k == "DOT" and k1 in ("LPAREN", "LBRACKET"):
+                self.advance()
+                getter = "Array.get" if k1 == "LPAREN" else "String.get"
+                e = S.Apply(S.Var(getter), [e, self.parse_index()])
+            elif k == "DOTOP" and k1 in INDEX_BRACKETS:
+                # user-defined indexing operator, e.g. .%() or .%{}
+                op = self.advance().value
+                name = "." + op + INDEX_BRACKETS[k1]
+                e = S.Apply(S.Var(name), [e, self.parse_index()])
+            else:
+                return e
+
+    def parse_index(self):
+        """`(e)`, `[e]` or `{e}` after a dot."""
+        close = {"LPAREN": "RPAREN", "LBRACKET": "RBRACKET",
+                 "LBRACE": "RBRACE"}[self.advance().kind]
+        e = self.parse_seq_expr()
+        self.expect(close)
         return e
+
+    def at_value_path(self):
+        """Are we at `M.N.x` (a value path, as opposed to a constructor)?"""
+        i = 0
+        while self.kind(i) == "UIDENT" and self.kind(i + 1) == "DOT":
+            if self.kind(i + 2) == "LIDENT":
+                return True
+            i += 2
+        return False
 
     def parse_simple_expr_base(self):
         tok = self.advance()
@@ -340,10 +400,46 @@ class Parser:
         if k == "LIDENT":
             return S.Var(tok.value)
         if k == "UIDENT":
-            return S.Construct(tok.value, None)
+            self.pos -= 1
+            if self.at_value_path():
+                # M.x: a dotted name for now, until modules (step 9)
+                names = []
+                while self.kind() == "UIDENT":
+                    names.append(self.advance().value)
+                    self.expect("DOT")
+                names.append(self.expect("LIDENT").value)
+                return S.Var(".".join(names))
+            return S.Construct(self.parse_constructor_path(), None)
         if k == "BACKQUOTE":
             self.pos -= 1
             return S.Variant(self.parse_variant_tag(), None)
+        if k == "LBRACKETBAR":
+            items = []
+            while self.kind() != "BARRBRACKET":
+                items.append(self.parse_expr())
+                if not self.accept("SEMI"):
+                    break
+            self.expect("BARRBRACKET")
+            return S.Array(items)
+        if k == "WHILE":
+            cond = self.parse_seq_expr()
+            self.expect("DO")
+            body = self.parse_seq_expr()
+            self.expect("DONE")
+            return S.While(cond, body)
+        if k == "FOR":
+            var = None if self.accept("UNDERSCORE") else \
+                self.expect("LIDENT").value
+            self.expect("EQUAL")
+            start = self.parse_seq_expr()
+            upward = self.advance()
+            if upward.kind not in ("TO", "DOWNTO"):
+                raise ParseError("expected to or downto", upward)
+            stop = self.parse_seq_expr()
+            self.expect("DO")
+            body = self.parse_seq_expr()
+            self.expect("DONE")
+            return S.For(var, start, stop, upward.kind == "TO", body)
         if k in ("PREFIXOP", "BANG"):
             arg = self.parse_simple_expr()
             return S.Apply(S.Var(operator_name(tok)), [arg])
@@ -427,7 +523,7 @@ class Parser:
             return float_of_literal(lit)
         if k == "CHAR":
             return ord(tok.value)
-        return tok.value[0].encode("latin-1")
+        return ocaml_string(tok.value[0])
 
     def parse_keyword_expr(self):
         tok = self.advance()
@@ -588,12 +684,16 @@ class Parser:
             tok = self.advance()
             return S.PException(self.parse_constructor_pattern(),
                                 location(tok))
-        if self.kind() == "UIDENT":
+        if self.kind() == "LAZY":
             tok = self.advance()
+            return S.PLazy(self.parse_simple_pattern(), location(tok))
+        if self.kind() == "UIDENT":
+            tok = self.peek()
+            name = self.parse_constructor_path()
             arg = None
             if self.kind() in SIMPLE_PATTERN_START:
                 arg = self.parse_simple_pattern()
-            return S.PConstruct(tok.value, arg, location(tok))
+            return S.PConstruct(name, arg, location(tok))
         if self.kind() == "BACKQUOTE":
             tok = self.peek()
             tag = self.parse_variant_tag()
@@ -612,10 +712,19 @@ class Parser:
         if k == "LIDENT":
             return S.PVar(tok.value, loc)
         if k == "UIDENT":
-            return S.PConstruct(tok.value, None, loc)
+            self.pos -= 1
+            return S.PConstruct(self.parse_constructor_path(), None, loc)
         if k == "BACKQUOTE":
             self.pos -= 1
             return S.PVariant(self.parse_variant_tag(), None, loc)
+        if k == "LBRACKETBAR":
+            items = []
+            while self.kind() != "BARRBRACKET":
+                items.append(self.parse_pattern())
+                if not self.accept("SEMI"):
+                    break
+            self.expect("BARRBRACKET")
+            return S.PArray(items, loc)
         if k == "LBRACE":
             return self.parse_record_pattern(loc)
         if k == "TRUE":
@@ -974,6 +1083,17 @@ def make_fun(params, body):
     """`fun params -> body`; just `body` if there are no parameters (which
     happens with `fun (type a) -> body`)."""
     return S.Fun(params, body) if params else body
+
+
+def is_index_getter(name):
+    """Is `name` the function `e1.(e2)` and the like stand for?"""
+    return name in INDEX_SETTERS or (
+        name.startswith(".") and name[-2:] in INDEX_BRACKETS.values())
+
+
+def index_setter(name):
+    """The setter of an indexing operator: `.%()` -> `.%()<-`."""
+    return INDEX_SETTERS.get(name, name + "<-")
 
 
 def operator_name(tok):

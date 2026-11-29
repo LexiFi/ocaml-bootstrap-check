@@ -22,7 +22,7 @@ def show(e):
     e_ = e
     match e:
         case S.Const(v):
-            return v.decode() if type(v) is bytes else repr(v)
+            return v.decode() if type(v) is bytearray else repr(v)
         case S.Var(name):
             return name
         case S.Construct(name, None):
@@ -53,6 +53,24 @@ def show(e):
                                                     show(body))
         case S.PException(p):
             return "(exception %s)" % show(p)
+        case S.SetField(e, name, v):
+            return "(%s.%s <- %s)" % (show(e), name, show(v))
+        case S.Array(items):
+            return "[|%s|]" % "; ".join(show(x) for x in items)
+        case S.While(c, body):
+            return "(while %s do %s)" % (show(c), show(body))
+        case S.For(var, a, b, up, body):
+            return "(for %s = %s %s %s do %s)" % (
+                var or "_", show(a), "to" if up else "downto", show(b),
+                show(body))
+        case S.Assert(c):
+            return "(assert %s)" % show(c)
+        case S.Lazy(e):
+            return "(lazy %s)" % show(e)
+        case S.PArray(items):
+            return "[|%s|]" % "; ".join(show(x) for x in items)
+        case S.PLazy(p):
+            return "(lazy %s)" % show(p)
         case S.Apply(f, args):
             return "(%s)" % " ".join(show(x) for x in [f] + args)
         case S.Fun(params, body):
@@ -81,7 +99,7 @@ def show(e):
         case S.PTuple(items):
             return "(%s)" % ", ".join(show(x) for x in items)
         case S.PConst(v):
-            return v.decode() if type(v) is bytes else repr(v)
+            return v.decode() if type(v) is bytearray else repr(v)
         case S.PRange(low, high):
             return "%r..%r" % (chr(low), chr(high))
         case S.PAlias(p, name):
@@ -248,8 +266,42 @@ class TestPrecedence(unittest.TestCase):
         self.assertEqual(items[2].alias, "M.F")
         self.assertEqual([d.name for d in items[3].decls], ["A", "B"])
 
+    def test_imperative(self):
+        self.check("a.(i)", "(Array.get a i)")
+        self.check("a.(i).(j)", "(Array.get (Array.get a i) j)")
+        self.check("s.[i + 1]", "(String.get s (+ i 1))")
+        self.check("f a.(i) r.x", "(f (Array.get a i) r.x)")
+        self.check("a.(i) <- x + 1", "(Array.set a i (+ x 1))")
+        self.check("r.x <- 1, 2", "(r.x <- (1, 2))")
+        self.check("r.x.y <- v", "(r.x.y <- v)")
+        self.check("a.%(i)", "(.%() a i)")
+        self.check("a.%{i} <- v", "(.%{}<- a i v)")
+        self.check("if c then r.x <- 1; y", "((if c then (r.x <- 1)); y)")
+        self.check("x := !y + 1", "(:= x (+ (! y) 1))")
+        self.check("for i = 1 to n - 1 do f i; g i done",
+                   "(for i = 1 to (- n 1) do ((f i); (g i)))")
+        self.check("for _ = n downto 0 do () done",
+                   "(for _ = n downto 0 do ())")
+        self.check("while !x > 0 do decr x done",
+                   "(while (> (! x) 0) do (decr x))")
+        self.check("assert (x = 1) && b", "(&& (assert (= x 1)) b)")
+        self.check("f (lazy x) [| 1; 2 |] [||]",
+                   "(f (lazy x) [|1; 2|] [||])")
+        self.check("Array.make n 0", "(Array.make n 0)")
+        self.check("M.N.x + M.C", "(+ M.N.x M.C)")
+        self.check("M.C (1, 2)", "(M.C (1, 2))")
+
+    def test_imperative_patterns(self):
+        def pat(source):
+            return expr("match x with %s -> ()" % source)[14:-7]
+        self.assertEqual(pat("[| a; _ |]"), "[|a; _|]")
+        self.assertEqual(pat("lazy (Some x)"), "(lazy (Some x))")
+        self.assertEqual(pat("lazy x :: t"), "(:: ((lazy x), t))")
+        self.assertEqual(pat("M.C x"), "(M.C x)")
+
     def test_errors(self):
-        for source in ["1 +", "let x = in x", "(a", "fun -> x", "f )"]:
+        for source in ["1 +", "let x = in x", "(a", "fun -> x", "f )",
+                       "f x <- 1", "for i = 1 do () done"]:
             with self.assertRaises(ParseError, msg=source):
                 parse_implementation(source)
 

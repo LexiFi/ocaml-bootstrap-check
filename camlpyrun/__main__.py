@@ -3,6 +3,7 @@
 import os
 import sys
 import threading
+import traceback
 
 from . import prims
 from .eval import eval_structure, initial_env
@@ -60,6 +61,12 @@ def main(argv):
             prims.stdout.flush()
             print("Fatal error: exception Stack_overflow", file=sys.stderr)
             status = 2
+        except Exception:
+            # A bug in the interpreter
+            prims.stdout.flush()
+            print("Internal error:", file=sys.stderr)
+            traceback.print_exc()
+            status = 3
         prims.stdout.flush()
 
     sys.setrecursionlimit(RECURSION_LIMIT)

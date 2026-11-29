@@ -7,7 +7,7 @@ later on Marshal and Hashtbl.hash can behave exactly like the real thing:
   int, char, bool, unit      int (63-bit range; false = 0, true = 1, () = 0)
   constant constructors      int
   float                      float
-  string                     bytes
+  string, bytes              bytearray (both: Bytes.unsafe_to_string shares)
   tuples, non-constant       Block(tag, fields)
     constructors
   exceptions                 see below
@@ -132,7 +132,25 @@ class Block:
         return "Block(%d, %r)" % (self.tag, self.fields)
 
 
-OBJECT_TAG = 248
+# Tags of special blocks (runtime/caml/mlvalues.h).
+FORCING_TAG = 244       # a lazy value being forced
+LAZY_TAG = 246          # a lazy value not forced yet: [closure]
+OBJECT_TAG = 248        # objects and exception slots
+FORWARD_TAG = 250       # a forced lazy value: [value]
+DOUBLE_ARRAY_TAG = 254  # float arrays
+
+# The empty array (an "atom": all empty arrays are physically equal).
+EMPTY_ARRAY = Block(0, [])
+
+
+def make_array(values):
+    """An array of the given values. As in the runtime (caml_make_array),
+    an array whose first element is a float is a float array."""
+    if not values:
+        return EMPTY_ARRAY
+    if type(values[0]) is float:
+        return Block(DOUBLE_ARRAY_TAG, values)
+    return Block(0, values)
 
 
 # -- Exceptions ----------------------------------------------------------------
@@ -155,9 +173,14 @@ def fresh_oo_id():
     return next_oo_id - 1
 
 
+def ocaml_string(s):
+    """An OCaml string from a Python str (each char standing for a byte)."""
+    return bytearray(s.encode("latin-1"))
+
+
 def exception_slot(name):
     """A new exception slot (see the module docstring)."""
-    return Block(OBJECT_TAG, [name.encode("latin-1"), fresh_oo_id()])
+    return Block(OBJECT_TAG, [ocaml_string(name), fresh_oo_id()])
 
 
 # The predefined exceptions, in the order of runtime/caml/fail.h; the
@@ -170,7 +193,7 @@ PREDEFINED_EXCEPTIONS = [
     ("Undefined_recursive_module", 1),
 ]
 PREDEFINED_SLOTS = {
-    name: Block(OBJECT_TAG, [name.encode("latin-1"), -i - 1])
+    name: Block(OBJECT_TAG, [ocaml_string(name), -i - 1])
     for i, (name, _) in enumerate(PREDEFINED_EXCEPTIONS)
 }
 
@@ -186,7 +209,7 @@ def location_exception(name, loc):
     """Match_failure or Assert_failure at `loc` = (file, line, column)."""
     file, line, col = loc
     return predefined_exception(
-        name, Block(0, [file.encode("latin-1"), line, col]))
+        name, Block(0, [ocaml_string(file), line, col]))
 
 
 def format_exception(exn):
@@ -208,7 +231,7 @@ def format_exception(exn):
     for v in args:
         if type(v) is int:
             shown.append(str(v))
-        elif type(v) is bytes:
+        elif type(v) is bytearray:
             shown.append('"%s"' % v.decode("latin-1"))
         else:
             shown.append("_")
@@ -286,7 +309,7 @@ def compare(a, b, total):
             if c != 0:
                 return c
             continue
-        if ta is bytes and tb is bytes:
+        if ta is bytearray and tb is bytearray:
             if a != b:
                 return -1 if a < b else 1
             continue

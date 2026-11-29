@@ -9,12 +9,18 @@ the stdlib can be linked against this table directly.
 import math
 import sys
 
-from .values import (MAX_INT, PREDEFINED_SLOTS, UNORDERED, Block,
-                     OCamlException, Prim, compare, exception_slot,
-                     format_float_g12, predefined_exception, wrap)
+from .values import (FORCING_TAG, FORWARD_TAG, LAZY_TAG, MAX_INT,
+                     PREDEFINED_SLOTS, UNORDERED, Block, OCamlException, Prim,
+                     compare, exception_slot, make_array,
+                     format_float_g12, ocaml_string, predefined_exception,
+                     wrap)
 
 # Standard output. Flushed by the driver at exit.
 stdout = sys.stdout.buffer
+
+# Applying an OCaml function value to a list of arguments: set by eval.py
+# (to avoid a circular import); used by primitives that call OCaml code.
+apply = None
 
 
 def bool_value(b):
@@ -25,6 +31,98 @@ def bool_value(b):
 
 def raise_exception(exn):
     raise OCamlException(exn)
+
+
+def invalid_argument(message):
+    return OCamlException(Block(0, [PREDEFINED_SLOTS["Invalid_argument"],
+                                    ocaml_string(message)]))
+
+
+# -- Blocks, arrays, strings ------------------------------------------------
+
+def set_field0(block, value):
+    block.fields[0] = value
+    return 0
+
+
+def incr(block, delta):
+    block.fields[0] = wrap(block.fields[0] + delta)
+    return 0
+
+
+def check_index(seq, i):
+    if not 0 <= i < len(seq):
+        raise invalid_argument("index out of bounds")
+
+
+def array_get(a, i):
+    check_index(a.fields, i)
+    return a.fields[i]
+
+
+def array_set(a, i, v):
+    check_index(a.fields, i)
+    a.fields[i] = v
+    return 0
+
+
+def make_vect(n, v):
+    """caml_make_vect: Array.make"""
+    if n < 0:
+        raise invalid_argument("Array.make")
+    return make_array([v] * n)
+
+
+def string_get(s, i):
+    check_index(s, i)
+    return s[i]
+
+
+def bytes_set(s, i, c):
+    check_index(s, i)
+    s[i] = c
+    return 0
+
+
+def create_bytes(n):
+    if n < 0:
+        raise invalid_argument("Bytes.create")
+    return bytearray(n)
+
+
+# -- Lazy values -------------------------------------------------------------
+
+# CamlinternalLazy.Undefined
+UNDEFINED_SLOT = exception_slot("CamlinternalLazy.Undefined")
+
+
+def lazy_force(v):
+    """%lazy_force, as CamlinternalLazy.force_lazy_block: a forced value
+    becomes a Forward block; if forcing raises an exception, forcing again
+    raises it again; forcing a value during its own forcing raises
+    Undefined.
+    TODO (step 13): call CamlinternalLazy from the real stdlib instead."""
+    if type(v) is not Block:
+        return v
+    if v.tag == FORWARD_TAG:
+        return v.fields[0]
+    if v.tag == FORCING_TAG:
+        raise OCamlException(UNDEFINED_SLOT)
+    if v.tag != LAZY_TAG:
+        return v
+    v.tag = FORCING_TAG
+    closure = v.fields[0]
+    v.fields[0] = 0
+    try:
+        result = apply(closure, [0])
+    except OCamlException as e:
+        exn = e.value
+        v.fields[0] = Prim("raise", 1, lambda _: raise_exception(exn))
+        v.tag = LAZY_TAG
+        raise
+    v.fields[0] = result
+    v.tag = FORWARD_TAG
+    return result
 
 
 def div_int(a, b):
@@ -126,6 +224,24 @@ PRIMITIVES = {
     # Blocks
     "%field0": (1, lambda b: b.fields[0]),
     "%field1": (1, lambda b: b.fields[1]),
+    "%makemutable": (1, lambda v: Block(0, [v])),
+    "%setfield0": (2, set_field0),
+    "%incr": (1, lambda b: incr(b, 1)),
+    "%decr": (1, lambda b: incr(b, -1)),
+    # Arrays
+    "%array_length": (1, lambda a: len(a.fields)),
+    "%array_safe_get": (2, array_get),
+    "%array_safe_set": (3, array_set),
+    "caml_make_vect": (2, make_vect),
+    # Strings and bytes
+    "%string_length": (1, len),
+    "%string_safe_get": (2, string_get),
+    "%bytes_length": (1, len),
+    "%bytes_safe_get": (2, string_get),
+    "%bytes_safe_set": (3, bytes_set),
+    "caml_create_bytes": (1, create_bytes),
+    # Lazy values
+    "%lazy_force": (1, lazy_force),
     # Exceptions
     "%raise": (1, raise_exception),
     "%reraise": (1, raise_exception),
@@ -195,17 +311,28 @@ PRELUDE_PRIMITIVES = {
     "ignore": "%ignore", "int_of_char": "%identity",
     "fst": "%field0", "snd": "%field1",
     "raise": "%raise", "raise_notrace": "%raise_notrace",
+    "ref": "%makemutable", "!": "%field0", ":=": "%setfield0",
+    "incr": "%incr", "decr": "%decr",
+    "Array.length": "%array_length", "Array.get": "%array_safe_get",
+    "Array.set": "%array_safe_set", "Array.make": "caml_make_vect",
+    "String.length": "%string_length", "String.get": "%string_safe_get",
+    "Bytes.length": "%bytes_length", "Bytes.get": "%bytes_safe_get",
+    "Bytes.set": "%bytes_safe_set", "Bytes.create": "caml_create_bytes",
+    "Lazy.force": "%lazy_force",
 }
 
 PRELUDE_FUNCTIONS = {
     "^": (2, lambda a, b: a + b),
     "@": (2, list_append),
+    "Bytes.to_string": (1, bytearray),       # a copy
+    "Bytes.of_string": (1, bytearray),       # a copy
+    "Bytes.make": (2, lambda n, c: bytearray([c]) * n),
     "failwith": (1, lambda s: raise_exception(
         Block(0, [PREDEFINED_SLOTS["Failure"], s]))),
     "invalid_arg": (1, lambda s: raise_exception(
         Block(0, [PREDEFINED_SLOTS["Invalid_argument"], s]))),
-    "string_of_int": (1, lambda n: b"%d" % n),
-    "string_of_float": (1, lambda x: format_float_g12(x).encode()),
+    "string_of_int": (1, lambda n: bytearray(b"%d" % n)),
+    "string_of_float": (1, lambda x: ocaml_string(format_float_g12(x))),
     "print_string": (1, print_bytes),
     "print_int": (1, lambda n: print_bytes(b"%d" % n)),
     "print_float": (1, lambda x: print_bytes(format_float_g12(x).encode())),
