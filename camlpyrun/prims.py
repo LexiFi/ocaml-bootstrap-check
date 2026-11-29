@@ -9,8 +9,9 @@ the stdlib can be linked against this table directly.
 import math
 import sys
 
-from .values import (MAX_INT, UNORDERED, Block, OCamlError, Prim, compare,
-                     format_float_g12, wrap)
+from .values import (MAX_INT, PREDEFINED_SLOTS, UNORDERED, Block,
+                     OCamlException, Prim, compare, exception_slot,
+                     format_float_g12, predefined_exception, wrap)
 
 # Standard output. Flushed by the driver at exit.
 stdout = sys.stdout.buffer
@@ -22,10 +23,14 @@ def bool_value(b):
 
 # -- Integers --------------------------------------------------------------
 
+def raise_exception(exn):
+    raise OCamlException(exn)
+
+
 def div_int(a, b):
     """Division rounding toward zero, as in C."""
     if b == 0:
-        raise OCamlError("Division_by_zero")
+        raise predefined_exception("Division_by_zero")
     q = abs(a) // abs(b)
     return wrap(q if (a < 0) == (b < 0) else -q)
 
@@ -33,7 +38,7 @@ def div_int(a, b):
 def mod_int(a, b):
     """Remainder with the sign of the dividend, as in C."""
     if b == 0:
-        raise OCamlError("Division_by_zero")
+        raise predefined_exception("Division_by_zero")
     r = abs(a) % abs(b)
     return r if a >= 0 else -r
 
@@ -121,6 +126,10 @@ PRIMITIVES = {
     # Blocks
     "%field0": (1, lambda b: b.fields[0]),
     "%field1": (1, lambda b: b.fields[1]),
+    # Exceptions
+    "%raise": (1, raise_exception),
+    "%reraise": (1, raise_exception),
+    "%raise_notrace": (1, raise_exception),
     # Misc
     "%identity": (1, lambda a: a),
     "%ignore": (1, lambda a: 0),
@@ -185,11 +194,16 @@ PRELUDE_PRIMITIVES = {
     "||": "%sequor", "or": "%sequor",
     "ignore": "%ignore", "int_of_char": "%identity",
     "fst": "%field0", "snd": "%field1",
+    "raise": "%raise", "raise_notrace": "%raise_notrace",
 }
 
 PRELUDE_FUNCTIONS = {
     "^": (2, lambda a, b: a + b),
     "@": (2, list_append),
+    "failwith": (1, lambda s: raise_exception(
+        Block(0, [PREDEFINED_SLOTS["Failure"], s]))),
+    "invalid_arg": (1, lambda s: raise_exception(
+        Block(0, [PREDEFINED_SLOTS["Invalid_argument"], s]))),
     "string_of_int": (1, lambda n: b"%d" % n),
     "string_of_float": (1, lambda x: format_float_g12(x).encode()),
     "print_string": (1, print_bytes),
@@ -199,6 +213,10 @@ PRELUDE_FUNCTIONS = {
     "print_endline": (1, lambda s: print_bytes(s) or print_newline(0)),
     "print_newline": (1, print_newline),
 }
+
+
+# Stdlib.Exit, defined in OCaml in the real stdlib.
+EXIT_SLOT = exception_slot("Stdlib.Exit")
 
 
 def prelude():

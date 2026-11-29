@@ -5,7 +5,8 @@ tests/NAME.expected. The test passes when running
 
     python3 -m camlpyrun tests/NAME.ml
 
-exits with status 0 and prints exactly the expected output.
+(run in the tests/ directory) exits with status 0 and prints exactly the
+expected output.
 
 Usage: python3 run_tests.py [SUBSTRING]   (only run tests whose name contains it)
 """
@@ -27,9 +28,14 @@ def run_test(ml_path):
         return "missing " + os.path.relpath(expected_path, ROOT)
     with open(expected_path, "rb") as f:
         expected = f.read()
+    # Run in the directory of the test, on its base name, as
+    # tools/expected.py does with ocamlc: file names in error locations
+    # (e.g. Match_failure) are then the same.
+    env = dict(os.environ, PYTHONPATH=ROOT)
     proc = subprocess.run(
-        [sys.executable, "-m", "camlpyrun", ml_path],
-        cwd=ROOT, capture_output=True, timeout=60,
+        [sys.executable, "-m", "camlpyrun", os.path.basename(ml_path)],
+        cwd=os.path.dirname(ml_path), env=env, capture_output=True,
+        timeout=60,
     )
     if proc.returncode != 0:
         return "exit status %d\n%s" % (

@@ -1,0 +1,26 @@
+caught E
+caught F 42
+caught G g1
+caught H h7
+caught H h28
+Failure boom
+Invalid_argument bad
+Division_by_zero
+Division_by_zero (mod)
+Not_found
+Exit
+outer got F 1
+re-raised
+wildcard
+10 -3
+small
+E F1 Gx NF 
+equalities ok
+found 3
+not found
+body exceptions are not caught
+5
+alias
+AB2C
+333667
+ba

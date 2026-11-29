@@ -105,10 +105,26 @@ class Case:
 
 @dataclass(slots=True)
 class Match:
-    """`match scrutinee with cases`."""
+    """`match scrutinee with cases`. The cases with an exception pattern
+    (`| exception p -> e`) are in `exn_cases`, with the pattern `p`."""
     scrutinee: object
     cases: list
     loc: object = None
+    exn_cases: object = None        # list of Case, or None
+
+
+@dataclass(slots=True)
+class Try:
+    """`try body with cases`."""
+    body: object
+    cases: list
+
+
+@dataclass(slots=True)
+class LetException:
+    """`let exception C in body`."""
+    decl: object        # ConstructorDecl
+    body: object
 
 
 @dataclass(slots=True)
@@ -187,6 +203,14 @@ class PRecord:
 
 
 @dataclass(slots=True)
+class PException:
+    """`exception p`, only allowed at the top of a match case (the parser
+    moves such cases to Match.exn_cases)."""
+    pat: object
+    loc: object = None
+
+
+@dataclass(slots=True)
 class PAlias:
     """`pat as name`."""
     pat: object
@@ -238,6 +262,20 @@ class TypeDecl:
 class SType:
     """`type t1 = ... and ... and tn = ...`."""
     decls: list
+
+
+@dataclass(slots=True)
+class SException:
+    """`exception C ...` or `exception C = Path` (then `alias` is the name
+    of the existing constructor)."""
+    decl: object        # ConstructorDecl
+    alias: object = None
+
+
+@dataclass(slots=True)
+class STypeExtension:
+    """`type t += C1 | ... | Cn`."""
+    decls: list         # of ConstructorDecl
 
 
 @dataclass(slots=True)

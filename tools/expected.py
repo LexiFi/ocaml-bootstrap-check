@@ -25,8 +25,11 @@ def ocaml_output(ml_path):
         src = os.path.join(tmp, os.path.basename(ml_path))
         with open(ml_path, "rb") as f, open(src, "wb") as g:
             g.write(f.read())
+        # Compile the base name, as run_tests.py runs our interpreter on
+        # it: file names in error locations are then the same.
         subprocess.run(["opam", "exec", "--switch=" + ROOT, "--",
-                        "ocamlc", "-w", "-a", src, "-o", exe],
+                        "ocamlc", "-w", "-a", os.path.basename(src),
+                        "-o", exe],
                        check=True, cwd=tmp)
         return subprocess.run([exe], capture_output=True, cwd=tmp).stdout
 

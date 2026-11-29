@@ -1,5 +1,6 @@
 """Command-line entry point: python3 -m camlpyrun FILE.ml"""
 
+import os
 import sys
 import threading
 
@@ -7,7 +8,7 @@ from . import prims
 from .eval import eval_structure, initial_env
 from .lexer import LexError
 from .parser import ParseError, parse_implementation
-from .values import OCamlError
+from .values import OCamlError, OCamlException, format_exception
 
 # OCaml programs recurse deeply (e.g. List.map on a long list), and every
 # OCaml call takes several Python frames. We run the interpreter in a thread
@@ -21,7 +22,16 @@ def run_file(path):
     with open(path, "rb") as f:
         text = f.read().decode("latin-1")
     items = parse_implementation(text, path)
-    eval_structure(items, initial_env())
+    eval_structure(items, initial_env(), unit_name(path))
+
+
+def unit_name(path):
+    """The name of the compilation unit of a source file: foo/bar.ml is
+    Bar."""
+    name = os.path.basename(path)
+    if "." in name:
+        name = name[:name.index(".")]
+    return name[:1].upper() + name[1:]
 
 
 def main(argv):
@@ -37,13 +47,18 @@ def main(argv):
         except (LexError, ParseError) as e:
             print("Error: %s" % e, file=sys.stderr)
             status = 2
+        except OCamlException as e:
+            prims.stdout.flush()
+            print("Fatal error: exception %s" % format_exception(e.value),
+                  file=sys.stderr)
+            status = 2
         except OCamlError as e:
             prims.stdout.flush()
             print("Fatal error: %s" % e, file=sys.stderr)
             status = 2
         except RecursionError:
             prims.stdout.flush()
-            print("Fatal error: Stack_overflow", file=sys.stderr)
+            print("Fatal error: exception Stack_overflow", file=sys.stderr)
             status = 2
         prims.stdout.flush()
 

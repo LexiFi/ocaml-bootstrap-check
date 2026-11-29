@@ -83,7 +83,7 @@ SIMPLE_EXPR_START = {
 }
 
 # Keywords starting an expression that extends as far right as possible.
-KEYWORD_EXPR_START = {"LET", "FUN", "FUNCTION", "MATCH", "IF"}
+KEYWORD_EXPR_START = {"LET", "FUN", "FUNCTION", "MATCH", "TRY", "IF"}
 
 # Tokens that can start a simple pattern (e.g. a function parameter).
 SIMPLE_PATTERN_START = {
@@ -206,8 +206,20 @@ class Parser:
             return S.SEval(S.Construct("()", None))
         if k == "TYPE":
             self.advance()
+            extension = self.try_parse_type_extension()
+            if extension is not None:
+                return extension
             return S.SType(self.parse_type_declarations())
-        if k == "LET":
+        if k == "EXCEPTION":
+            self.advance()
+            self.skip_attributes()
+            decl = self.parse_constructor_declaration()
+            alias = None
+            if self.accept("EQUAL"):
+                alias = self.parse_constructor_path()
+            self.skip_attributes(("LBRACKETATAT",))
+            return S.SException(decl, alias)
+        if k == "LET" and self.kind(1) != "EXCEPTION":
             let = self.advance()
             self.skip_attributes()
             rec = bool(self.accept("REC"))
@@ -422,6 +434,10 @@ class Parser:
         k = tok.kind
         self.skip_attributes()              # e.g. let[@inline] ...
         if k == "LET":
+            if self.accept("EXCEPTION"):
+                decl = self.parse_constructor_declaration()
+                self.expect("IN")
+                return S.LetException(decl, self.parse_seq_expr())
             rec = bool(self.accept("REC"))
             bindings = self.parse_let_bindings()
             self.expect("IN")
@@ -443,7 +459,12 @@ class Parser:
         if k == "MATCH":
             scrutinee = self.parse_seq_expr()
             self.expect("WITH")
-            return S.Match(scrutinee, self.parse_cases(), location(tok))
+            cases, exn_cases = split_exception_cases(self.parse_cases())
+            return S.Match(scrutinee, cases, location(tok), exn_cases)
+        if k == "TRY":
+            body = self.parse_seq_expr()
+            self.expect("WITH")
+            return S.Try(body, self.parse_cases())
         if k == "IF":
             cond = self.parse_seq_expr()
             self.expect("THEN")
@@ -563,6 +584,10 @@ class Parser:
         return p
 
     def parse_constructor_pattern(self):
+        if self.kind() == "EXCEPTION":
+            tok = self.advance()
+            return S.PException(self.parse_constructor_pattern(),
+                                location(tok))
         if self.kind() == "UIDENT":
             tok = self.advance()
             arg = None
@@ -799,6 +824,29 @@ class Parser:
         self.skip_attributes(("LBRACKETATAT",))
         return decl
 
+    def try_parse_type_extension(self):
+        """After `type`: `[params] path += [private] C1 | ... | Cn`, if that
+        is what follows; otherwise return None without consuming anything."""
+        start = self.pos
+        self.parse_type_params()
+        if self.kind() in ("LIDENT", "UIDENT"):
+            self.parse_type_path()
+            if self.accept("PLUSEQ"):
+                self.accept("PRIVATE")
+                decls = self.parse_constructor_declarations()
+                self.skip_attributes(("LBRACKETATAT",))
+                return S.STypeExtension(decls)
+        self.pos = start
+        return None
+
+    def parse_constructor_path(self):
+        """`C` or `M.N.C`: return the name, with dots."""
+        names = [self.expect("UIDENT").value]
+        while self.kind() == "DOT" and self.kind(1) == "UIDENT":
+            self.advance()
+            names.append(self.advance().value)
+        return ".".join(names)
+
     def parse_type_params(self):
         """`'a`, `_`, `+'a`, `('a, -'b)` or nothing."""
         def param():
@@ -908,6 +956,18 @@ class Parser:
             self.skip_attributes()
         self.expect("RBRACE")
         return fields
+
+
+def split_exception_cases(cases):
+    """Separate the cases `| exception p -> e` of a match from the others;
+    return (value cases, exception cases or None)."""
+    values, exceptions = [], []
+    for c in cases:
+        if type(c.pat) is S.PException:
+            exceptions.append(S.Case(c.pat.pat, c.guard, c.body))
+        else:
+            values.append(c)
+    return values, (exceptions or None)
 
 
 def make_fun(params, body):

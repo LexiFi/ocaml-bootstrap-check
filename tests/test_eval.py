@@ -1,17 +1,21 @@
 """Unit tests for the evaluator that are awkward as program tests."""
 
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 
 from camlpyrun.eval import eval_structure, initial_env
 from camlpyrun.parser import parse_implementation
-from camlpyrun.values import Block, OCamlError, hash_variant
+from camlpyrun.values import (Block, OCamlException, format_exception,
+                              hash_variant)
 
 
-def run(source):
+def run(source, path=None):
     """Evaluate `source`; return the final environment."""
     return eval_structure(parse_implementation(source),
-                          initial_env())
+                          initial_env(), path)
 
 
 class TestTailCalls(unittest.TestCase):
@@ -94,16 +98,66 @@ class TestRepresentation(unittest.TestCase):
         self.assertEqual(show(self.value("`A 1")), "[0: 65 1]")
 
 
+class TestExceptions(unittest.TestCase):
+
+    def test_stack_overflow_can_be_caught(self):
+        saved = sys.getrecursionlimit()
+        sys.setrecursionlimit(2000)
+        try:
+            env = run("let rec f x = 1 + f x\n"
+                      "let r = try f 0 with Stack_overflow -> -1")
+        finally:
+            sys.setrecursionlimit(saved)
+        self.assertEqual(env.lookup("r"), -1)
+
+    def test_slots(self):
+        env = run("exception E\nexception F of int\n"
+                  "let e = E and f = F 1\n"
+                  "let g = let exception G in G", "Foo")
+        e, f, g = env.lookup("e"), env.lookup("f"), env.lookup("g")
+        self.assertEqual((e.tag, e.fields[0]), (248, b"Foo.E"))
+        self.assertEqual(f.fields[0].fields[0], b"Foo.F")
+        self.assertEqual(g.fields[0], b"G")
+        # ids are allocated in order
+        self.assertEqual(f.fields[0].fields[1], e.fields[1] + 1)
+        self.assertEqual(g.fields[1], e.fields[1] + 2)
+        # predefined exceptions
+        nf = run("let v = Not_found").lookup("v")
+        self.assertEqual(nf.fields, [b"Not_found", -7])
+
+    def test_uncaught(self):
+        """Same output and exit status as ocamlc-compiled programs."""
+        cases = [
+            ('exception E of int * string * float\n'
+             'let () = print_string "out"; raise (E (1, "s", 1.0))',
+             b"out", 'Fatal error: exception Foo.E(1, "s", _)\n'),
+            ("let () = match 1 with 2 -> ()", b"",
+             'Fatal error: exception Match_failure("foo.ml", 1, 9)\n'),
+            ('let () = failwith "x y"', b"",
+             'Fatal error: exception Failure("x y")\n'),
+        ]
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with tempfile.TemporaryDirectory() as tmp:
+            for source, out, err in cases:
+                with open(os.path.join(tmp, "foo.ml"), "w") as f:
+                    f.write(source)
+                proc = subprocess.run(
+                    [sys.executable, "-m", "camlpyrun", "foo.ml"], cwd=tmp,
+                    env=dict(os.environ, PYTHONPATH=root),
+                    capture_output=True)
+                self.assertEqual((proc.returncode, proc.stdout,
+                                  proc.stderr.decode()), (2, out, err))
+
+
 class TestMatchFailureLocations(unittest.TestCase):
-    """Locations reported by Match_failure, as observed with ocamlc 5.5.2.
-    TODO (step 6): turn into a program test using try ... with."""
+    """Locations reported by Match_failure, as observed with ocamlc 5.5.2
+    (see also tests/019_match_failure.ml)."""
 
     def check(self, source, line, col):
-        with self.assertRaises(OCamlError) as cm:
+        with self.assertRaises(OCamlException) as cm:
             run(source)
-        self.assertEqual(str(cm.exception),
-                         'exception Match_failure("_none_", %d, %d)'
-                         % (line, col))
+        self.assertEqual(format_exception(cm.exception.value),
+                         'Match_failure("_none_", %d, %d)' % (line, col))
 
     def test_function(self):
         self.check("let f = function 1 -> ()\nlet () = f 2", 1, 8)

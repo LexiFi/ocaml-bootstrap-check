@@ -10,7 +10,16 @@ from camlpyrun import syntax as S
 from camlpyrun.parser import ParseError, parse_implementation
 
 
+def show_cases(cases):
+    return " | ".join("%s%s -> %s" % (show(c.pat),
+                                      "" if c.guard is None
+                                      else " when " + show(c.guard),
+                                      show(c.body))
+                      for c in cases)
+
+
 def show(e):
+    e_ = e
     match e:
         case S.Const(v):
             return v.decode() if type(v) is bytes else repr(v)
@@ -33,12 +42,17 @@ def show(e):
         case S.Variant(tag, arg):
             return "(`%s %s)" % (tag, show(arg))
         case S.Match(e, cases):
-            return "(match %s with %s)" % (show(e), " | ".join(
-                "%s%s -> %s" % (show(c.pat),
-                                "" if c.guard is None
-                                else " when " + show(c.guard),
-                                show(c.body))
-                for c in cases))
+            exn_cases = [S.Case(S.PException(c.pat), c.guard, c.body)
+                         for c in e_.exn_cases or []]
+            return "(match %s with %s)" % (show(e), show_cases(cases
+                                                              + exn_cases))
+        case S.Try(body, cases):
+            return "(try %s with %s)" % (show(body), show_cases(cases))
+        case S.LetException(decl, body):
+            return "(let exception %s/%d in %s)" % (decl.name, decl.arity,
+                                                    show(body))
+        case S.PException(p):
+            return "(exception %s)" % show(p)
         case S.Apply(f, args):
             return "(%s)" % " ".join(show(x) for x in [f] + args)
         case S.Fun(params, body):
@@ -217,6 +231,22 @@ class TestPrecedence(unittest.TestCase):
         self.check("(x :> t)", "x")
         self.check("fun (x : (int, 'a) t) (type a) -> x", "(fun x -> x)")
         self.check("fun (type a) -> x", "x")
+
+    def test_exceptions(self):
+        self.check("try a; b with E -> c | F x -> d; e",
+                   "(try (a; b) with E -> c | (F x) -> (d; e))")
+        self.check("1 + try a with _ -> b", "(+ 1 (try a with _ -> b))")
+        self.check("match x with A -> 1 | exception E -> 2 | B -> 3",
+                   "(match x with A -> 1 | B -> 3 | (exception E) -> 2)")
+        self.check("let exception E of int * int in raise E",
+                   "(let exception E/2 in (raise E))")
+        items = parse_implementation(
+            "exception E\nexception F of int [@@attr]\nexception G = M.F\n"
+            "type t += A | B of int\ntype 'a M.u += C")
+        self.assertEqual([type(i).__name__ for i in items],
+                         ["SException"] * 3 + ["STypeExtension"] * 2)
+        self.assertEqual(items[2].alias, "M.F")
+        self.assertEqual([d.name for d in items[3].decls], ["A", "B"])
 
     def test_errors(self):
         for source in ["1 +", "let x = in x", "(a", "fun -> x", "f )"]:

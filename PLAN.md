@@ -69,7 +69,10 @@ run_tests.py
    separately), field indices, `{r with ...}`, field access, polymorphic
    variants (`caml_hash_variant`). Type expressions and annotations are
    parsed and dropped; attributes are skipped.
-6. **Exceptions:** `exception`, `raise`, `try ... with`, predefined exceptions.
+6. **Exceptions:** `exception`, `raise`, `try ... with`, `match ... with
+   exception`, `let exception`, extensible types (`type t += ...`),
+   predefined exceptions with their runtime ids; Python's RecursionError is
+   Stack_overflow; uncaught exceptions are reported as by the runtime.
 7. **Imperative:** `ref`, `;`, `while`/`for`, mutable fields, `assert`, `lazy`.
 8. **Labelled and optional arguments:** closures record parameter labels;
    reordering, partial application, omitted optionals become `None` on full
@@ -146,6 +149,8 @@ run_tests.py
   error, it becomes a real OCaml exception in step 6.
 - [x] Step 5: type declarations. Module types (`module type S = ...`,
   `(module S)`) wait for step 10.
+- [x] Step 6: exceptions. Exception names are qualified by the compilation
+  unit (`Foo.E`); qualification by inner modules comes with step 9.
 
 ## Decisions (formerly open questions)
 

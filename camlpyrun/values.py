@@ -10,10 +10,17 @@ later on Marshal and Hashtbl.hash can behave exactly like the real thing:
   string                     bytes
   tuples, non-constant       Block(tag, fields)
     constructors
+  exceptions                 see below
   functions                  Closure or Prim
 
 For instance the list [1; 2] is Block(0, [1, Block(0, [2, 0])]) and
 `Some (1, 2)` is Block(0, [Block(0, [1, 2])]).
+
+Exceptions (and constructors of extensible types in general) are identified
+by a "slot": a block with tag OBJECT_TAG holding the name of the exception
+and a unique id. A constant exception is its slot; an exception with
+arguments is Block(0, [slot, arg1, ..., argn]). Matching compares slots
+physically.
 """
 
 import math
@@ -125,6 +132,89 @@ class Block:
         return "Block(%d, %r)" % (self.tag, self.fields)
 
 
+OBJECT_TAG = 248
+
+
+# -- Exceptions ----------------------------------------------------------------
+
+class OCamlException(Exception):
+    """An OCaml exception being raised; `value` is the exception value."""
+
+    def __init__(self, value):
+        Exception.__init__(self)
+        self.value = value
+
+
+# Ids of extension constructors, as allocated by caml_fresh_oo_id.
+next_oo_id = 0
+
+
+def fresh_oo_id():
+    global next_oo_id
+    next_oo_id += 1
+    return next_oo_id - 1
+
+
+def exception_slot(name):
+    """A new exception slot (see the module docstring)."""
+    return Block(OBJECT_TAG, [name.encode("latin-1"), fresh_oo_id()])
+
+
+# The predefined exceptions, in the order of runtime/caml/fail.h; the
+# compiler gives them the ids -1, -2, ... (Symtable.init).
+PREDEFINED_EXCEPTIONS = [
+    ("Out_of_memory", 0), ("Sys_error", 1), ("Failure", 1),
+    ("Invalid_argument", 1), ("End_of_file", 0), ("Division_by_zero", 0),
+    ("Not_found", 0), ("Match_failure", 1), ("Stack_overflow", 0),
+    ("Sys_blocked_io", 0), ("Assert_failure", 1),
+    ("Undefined_recursive_module", 1),
+]
+PREDEFINED_SLOTS = {
+    name: Block(OBJECT_TAG, [name.encode("latin-1"), -i - 1])
+    for i, (name, _) in enumerate(PREDEFINED_EXCEPTIONS)
+}
+
+
+def predefined_exception(name, *args):
+    """An OCamlException for a predefined exception: e.g.
+    predefined_exception("Failure", b"message")."""
+    slot = PREDEFINED_SLOTS[name]
+    return OCamlException(Block(0, [slot] + list(args)) if args else slot)
+
+
+def location_exception(name, loc):
+    """Match_failure or Assert_failure at `loc` = (file, line, column)."""
+    file, line, col = loc
+    return predefined_exception(
+        name, Block(0, [file.encode("latin-1"), line, col]))
+
+
+def format_exception(exn):
+    """Format an exception value as the runtime does for uncaught
+    exceptions (caml_format_exception in runtime/printexc.c)."""
+    if exn.tag != 0:
+        return exn.fields[0].decode("latin-1")
+    slot = exn.fields[0]
+    name = slot.fields[0].decode("latin-1")
+    special = slot in (PREDEFINED_SLOTS["Match_failure"],
+                       PREDEFINED_SLOTS["Assert_failure"],
+                       PREDEFINED_SLOTS["Undefined_recursive_module"])
+    if (len(exn.fields) == 2 and type(exn.fields[1]) is Block
+            and exn.fields[1].tag == 0 and special):
+        args = exn.fields[1].fields
+    else:
+        args = exn.fields[1:]
+    shown = []
+    for v in args:
+        if type(v) is int:
+            shown.append(str(v))
+        elif type(v) is bytes:
+            shown.append('"%s"' % v.decode("latin-1"))
+        else:
+            shown.append("_")
+    return "%s(%s)" % (name, ", ".join(shown))
+
+
 # -- Functions -------------------------------------------------------------
 
 class Closure:
@@ -180,6 +270,12 @@ def compare(a, b, total):
                 continue
             if a.tag != b.tag:
                 return -1 if a.tag < b.tag else 1
+            if a.tag == OBJECT_TAG:
+                # Objects (and exception slots) are compared by their id.
+                ia, ib = a.fields[1], b.fields[1]
+                if ia != ib:
+                    return -1 if ia < ib else 1
+                continue
             if len(a.fields) != len(b.fields):
                 return -1 if len(a.fields) < len(b.fields) else 1
             # Push the fields so that the first one is compared first.
