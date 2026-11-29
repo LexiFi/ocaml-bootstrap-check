@@ -22,6 +22,16 @@ def show(e):
             return "(%s %s)" % (name, show(arg))
         case S.Tuple(items):
             return "(%s)" % ", ".join(show(x) for x in items)
+        case S.Field(e, name):
+            return "%s.%s" % (show(e), name)
+        case S.Record(fields, base):
+            return "{%s%s}" % ("" if base is None else show(base) + " with ",
+                               "; ".join("%s = %s" % (n, show(v))
+                                         for n, v in fields))
+        case S.Variant(tag, None):
+            return "`" + tag
+        case S.Variant(tag, arg):
+            return "(`%s %s)" % (tag, show(arg))
         case S.Match(e, cases):
             return "(match %s with %s)" % (show(e), " | ".join(
                 "%s%s -> %s" % (show(c.pat),
@@ -190,10 +200,68 @@ class TestPrecedence(unittest.TestCase):
         [item] = parse_implementation("let f (a, b) c = a")
         self.assertEqual(show(item.bindings[0].expr), "(fun (a, b) c -> a)")
 
+    def test_records_and_variants(self):
+        self.check("r.x.y", "r.x.y")
+        self.check("f r.x", "(f r.x)")
+        self.check("!r.x", "(! r.x)")
+        self.check("{ x = 1; y }", "{x = 1; y = y}")
+        self.check("{ r with x = a, b; }", "{r with x = (a, b)}")
+        self.check("{ (f x) with x = 1 }", "{(f x) with x = 1}")
+        self.check("`A", "`A")
+        self.check("`A (1, 2)", "(`A (1, 2))")
+        self.check("f `A x", "(f `A x)")
+
+    def test_type_constraints_are_dropped(self):
+        self.check("(x : int)", "x")
+        self.check("(x : int list :> t)", "x")
+        self.check("(x :> t)", "x")
+        self.check("fun (x : (int, 'a) t) (type a) -> x", "(fun x -> x)")
+        self.check("fun (type a) -> x", "x")
+
     def test_errors(self):
         for source in ["1 +", "let x = in x", "(a", "fun -> x", "f )"]:
             with self.assertRaises(ParseError, msg=source):
                 parse_implementation(source)
+
+
+class TestTypeDeclarations(unittest.TestCase):
+
+    def decls(self, source):
+        [item] = parse_implementation(source)
+        assert isinstance(item, S.SType)
+        return item.decls
+
+    def constructors(self, source):
+        [decl] = self.decls(source)
+        return [(c.name, c.arity) for c in decl.constructors]
+
+    def test_variants(self):
+        self.assertEqual(
+            self.constructors("type t = A | B of int * int | C of (int * int)"
+                              " | D of int list * (int -> int) | E of 'a t"),
+            [("A", 0), ("B", 2), ("C", 1), ("D", 2), ("E", 1)])
+        self.assertEqual(
+            self.constructors("type 'a t = | A [@attr] | B of { a : int; "
+                              "mutable b : int } [@attr]"),
+            [("A", 0), ("B", 2)])
+
+    def test_gadts(self):
+        self.assertEqual(
+            self.constructors("type _ t = A : int -> int t | B : 'a t "
+                              "| C : int * int -> unit t | D : 'a. 'a -> 'a t"
+                              " | E : { x : int } -> int t"),
+            [("A", 1), ("B", 0), ("C", 2), ("D", 1), ("E", 1)])
+
+    def test_kinds(self):
+        a, b, c, d, e = self.decls(
+            "type a = int and b = M.t = X | Y and c = { mutable f : 'a. 'a; g"
+            " : int } and d = .. and ('a, -'b) e = private M.N.t")
+        self.assertEqual((a.constructors, a.fields), (None, None))
+        self.assertEqual([c_.name for c_ in b.constructors], ["X", "Y"])
+        self.assertEqual([(f.name, f.mutable) for f in c.fields],
+                         [("f", True), ("g", False)])
+        self.assertEqual(d.constructors, [])
+        self.assertEqual((e.constructors, e.fields), (None, None))
 
 
 if __name__ == "__main__":

@@ -89,6 +89,18 @@ def float_of_literal(lit):
     return float(s)
 
 
+def hash_variant(name):
+    """The value of the polymorphic variant tag `name`, as computed by
+    caml_hash_variant (runtime/hash.c)."""
+    h = 0
+    for c in name.encode("latin-1"):
+        h = wrap(223 * h + c)
+    h &= 0x7FFFFFFF
+    # sign extension of bit 30 (bit 31 of the tagged value), for
+    # compatibility between 32-bit and 64-bit platforms
+    return h - (1 << 31) if h >= (1 << 30) else h
+
+
 # -- Strings and floats -------------------------------------------------------
 
 def format_float_g12(x):

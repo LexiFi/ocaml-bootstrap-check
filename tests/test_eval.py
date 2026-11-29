@@ -3,16 +3,15 @@
 import sys
 import unittest
 
-from camlpyrun import prims
-from camlpyrun.eval import Env, eval_structure
+from camlpyrun.eval import eval_structure, initial_env
 from camlpyrun.parser import parse_implementation
-from camlpyrun.values import OCamlError
+from camlpyrun.values import Block, OCamlError, hash_variant
 
 
 def run(source):
     """Evaluate `source`; return the final environment."""
     return eval_structure(parse_implementation(source),
-                          Env(prims.prelude(), None))
+                          initial_env())
 
 
 class TestTailCalls(unittest.TestCase):
@@ -57,6 +56,42 @@ class TestTailCalls(unittest.TestCase):
         with self.assertRaises(RecursionError):
             run("let rec sum n = if n = 0 then 0 else n + sum (n - 1)\n"
                 "let r = sum 100_000")
+
+
+class TestRepresentation(unittest.TestCase):
+    """Values must be laid out exactly as in OCaml (for Marshal, Obj and
+    Hashtbl.hash later on)."""
+
+    def value(self, source):
+        return run("let v = " + source).lookup("v")
+
+    def test_variant_hash(self):
+        # Observed with ocamlc 5.5.2: (Obj.magic `Foo : int), etc.
+        self.assertEqual(hash_variant("Foo"), 3505894)
+        self.assertEqual(hash_variant("bar_Baz"), 377570831)
+        self.assertEqual(self.value("`Foo"), 3505894)
+
+    def test_constructor_tags(self):
+        env = run("type t = A | B of int | C | D of int * int | E of { x : int }")
+        tags = [(c.tag, c.arity) for c in
+                (env.constructor(n) for n in "ABCDE")]
+        self.assertEqual(tags, [(0, 0), (0, 1), (1, 0), (1, 2), (2, 1)])
+
+    def test_blocks(self):
+        def show(v):
+            if type(v) is Block:
+                return "[%d: %s]" % (v.tag, " ".join(show(f) for f in v.fields))
+            return repr(v)
+        self.assertEqual(show(self.value("[1; 2]")), "[0: 1 [0: 2 0]]")
+        self.assertEqual(show(self.value("Some (1, 2)")), "[0: [0: 1 2]]")
+        self.assertEqual(show(run("type t = A | B of int * int | C of { x : int; y : int }\n"
+                                  "let v = (A, B (1, 2), C { y = 4; x = 3 })")
+                              .lookup("v")),
+                         "[0: 0 [0: 1 2] [1: 3 4]]")
+        self.assertEqual(show(run("type r = { a : int; b : bool }\n"
+                                  "let v = { b = true; a = 2 }").lookup("v")),
+                         "[0: 2 1]")
+        self.assertEqual(show(self.value("`A 1")), "[0: 65 1]")
 
 
 class TestMatchFailureLocations(unittest.TestCase):

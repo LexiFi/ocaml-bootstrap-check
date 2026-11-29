@@ -14,3 +14,12 @@ let _ = [p "a"; p "b"; p "c"]; p "\n"
 let _ = p "a" :: p "b" :: []; p "\n"
 let _ = Some (p "a", p "b"); p "\n"
 let _ = match p "a"; 1 with 1 when (p "b"; false) -> p "c" | _ -> p "d"; p "\n"
+type r = { a : int; b : int; c : int }
+let _ = { a = (p "a"; 1); b = (p "b"; 2); c = (p "c"; 3) }; p "\n"
+let _ = { c = (p "c"; 3); a = (p "a"; 1); b = (p "b"; 2) }; p "\n"
+let r = { a = 1; b = 2; c = 3 }
+let _ = { (p "r"; r) with c = (p "c"; 2); a = (p "a"; 0) }; p "\n"
+type v = A of int * int | B of { x : int; y : int }
+let _ = A ((p "1"; 1), (p "2"; 2)); p "\n"
+let _ = B { y = (p "y"; 1); x = (p "x"; 2) }; p "\n"
+let _ = `Foo ((p "1"; 1), (p "2"; 2)); p "\n"

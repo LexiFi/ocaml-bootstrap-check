@@ -45,6 +45,27 @@ class Tuple:
 
 
 @dataclass(slots=True)
+class Variant:
+    """A polymorphic variant, possibly applied: `` `A ``, `` `B e ``."""
+    tag: str
+    arg: object         # expression or None
+
+
+@dataclass(slots=True)
+class Record:
+    """`{ f1 = e1; ...; fn = en }` or `{ base with f1 = e1; ... }`."""
+    fields: list        # of (field name, expression)
+    base: object        # expression or None
+
+
+@dataclass(slots=True)
+class Field:
+    """Field access `expr.name`."""
+    expr: object
+    name: str
+
+
+@dataclass(slots=True)
 class Apply:
     """Function application `func arg1 ... argn`, n >= 1."""
     func: object
@@ -151,6 +172,21 @@ class PConstruct:
 
 
 @dataclass(slots=True)
+class PVariant:
+    """`` `A `` or `` `A p ``."""
+    tag: str
+    arg: object         # pattern or None
+    loc: object = None
+
+
+@dataclass(slots=True)
+class PRecord:
+    """`{ f1 = p1; ...; fn = pn [; _] }`."""
+    fields: list        # of (field name, pattern)
+    loc: object = None
+
+
+@dataclass(slots=True)
 class PAlias:
     """`pat as name`."""
     pat: object
@@ -166,7 +202,43 @@ class POr:
     loc: object = None
 
 
+# -- Type declarations ------------------------------------------------------
+#
+# Type expressions are parsed and dropped. Of type declarations, only what
+# matters at run time is kept: the constructors and record fields.
+
+@dataclass(slots=True)
+class ConstructorDecl:
+    """A constructor of a variant type. `arity` is its number of arguments
+    (0 for a constant constructor); `record` is the list of FieldDecl of an
+    inline record argument (`C of { ... }`), or None."""
+    name: str
+    arity: int
+    record: object = None
+
+
+@dataclass(slots=True)
+class FieldDecl:
+    name: str
+    mutable: bool
+
+
+@dataclass(slots=True)
+class TypeDecl:
+    """`type name = ...`. `constructors` (for a variant type) and `fields`
+    (for a record type) are None for other kinds of types."""
+    name: str
+    constructors: object = None     # list of ConstructorDecl, or None
+    fields: object = None           # list of FieldDecl, or None
+
+
 # -- Structure items --------------------------------------------------------
+
+@dataclass(slots=True)
+class SType:
+    """`type t1 = ... and ... and tn = ...`."""
+    decls: list
+
 
 @dataclass(slots=True)
 class SLet:

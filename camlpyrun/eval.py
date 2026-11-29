@@ -12,12 +12,20 @@ components of tuples and constructor arguments, are evaluated right to left
 right.
 """
 
+from . import prims
 from . import syntax as S
-from .values import Block, Closure, OCamlError, Prim
+from .values import Block, Closure, OCamlError, Prim, hash_variant
+
+# Namespaces other than values are distinguished by a prefix of the key
+# in environments. (Prefixes contain a space, so they can't clash with
+# identifiers.)
+CONSTRUCTOR = "constructor "
+FIELD = "field "
 
 
 class Env:
-    """An environment: a chain of frames mapping names to values."""
+    """An environment: a chain of frames, each mapping names to values (or
+    to descriptions of constructors and fields)."""
     __slots__ = ("vars", "parent")
 
     def __init__(self, vars, parent):
@@ -25,6 +33,7 @@ class Env:
         self.parent = parent
 
     def lookup(self, name):
+        """The value of the value identifier `name`."""
         env = self
         while env is not None:
             vars = env.vars
@@ -33,24 +42,107 @@ class Env:
             env = env.parent
         raise OCamlError("Unbound value %s" % name)
 
+    def lookup_in(self, namespace, name):
+        try:
+            return self.lookup(namespace + name)
+        except OCamlError:
+            raise OCamlError("Unbound %s%s" % (namespace, name)) from None
 
-# Constructors: name -> (tag, arity). A constant constructor (arity 0) is
-# represented by the int `tag`; the others by a Block with that tag and one
-# field per argument. Constant and non-constant constructors of a type are
-# numbered separately, in the order of the type definition: for
-# `type 'a option = None | Some of 'a`, None is 0 and Some has tag 0.
-PREDEFINED_CONSTRUCTORS = {
-    "false": (0, 0), "true": (1, 0), "()": (0, 0),
-    "[]": (0, 0), "::": (0, 2),
-    "None": (0, 0), "Some": (0, 1),
-}
+    def constructor(self, name):
+        return self.lookup_in(CONSTRUCTOR, name)
+
+    def field(self, name):
+        return self.lookup_in(FIELD, name)
 
 
-def constructor(name):
-    try:
-        return PREDEFINED_CONSTRUCTORS[name]
-    except KeyError:
-        raise OCamlError("Unbound constructor %s" % name) from None
+# -- Constructors and records ------------------------------------------------
+
+class Constructor:
+    """A constructor of a variant type. A constant constructor (arity 0) is
+    represented by the int `tag`; the others by a Block with that tag and
+    one field per argument. Constant and non-constant constructors of a
+    type are numbered separately, in the order of the type definition: for
+    `type 'a option = None | Some of 'a`, None is 0 and Some has tag 0.
+
+    For a constructor with an inline record argument (`C of { ... }`),
+    `record` is its RecordType: the fields are those of the block."""
+    __slots__ = ("name", "tag", "arity", "record")
+
+    def __init__(self, name, tag, arity, record=None):
+        self.name = name
+        self.tag = tag
+        self.arity = arity
+        self.record = record
+
+
+class RecordType:
+    """A record type: its fields in order. Records are blocks with tag 0
+    and one field per record field, in the order of the definition."""
+    __slots__ = ("names", "mutable")
+
+    def __init__(self, field_decls):
+        self.names = [f.name for f in field_decls]
+        self.mutable = [f.mutable for f in field_decls]
+
+    def index(self, name):
+        try:
+            return self.names.index(name)
+        except ValueError:
+            raise OCamlError("no field %s in this record" % name) from None
+
+
+class Field:
+    """A record field: its record type and position."""
+    __slots__ = ("record", "index")
+
+    def __init__(self, record, index):
+        self.record = record
+        self.index = index
+
+
+def declare_types(decls, env):
+    """Bring the constructors and fields of type declarations in scope;
+    return the new environment."""
+    vars = {}
+    for decl in decls:
+        if decl.constructors is not None:
+            constant_tag = block_tag = 0
+            for c in decl.constructors:
+                if c.arity == 0:
+                    tag, constant_tag = constant_tag, constant_tag + 1
+                else:
+                    tag, block_tag = block_tag, block_tag + 1
+                record = None
+                if c.record is not None:
+                    record = RecordType(c.record)
+                    # TODO: in OCaml, the fields of an inline record are not
+                    # in scope; resolving `r.x` needs type information.
+                    for i, name in enumerate(record.names):
+                        vars[FIELD + name] = Field(record, i)
+                vars[CONSTRUCTOR + c.name] = Constructor(c.name, tag, c.arity,
+                                                         record)
+        if decl.fields is not None:
+            record = RecordType(decl.fields)
+            for i, name in enumerate(record.names):
+                vars[FIELD + name] = Field(record, i)
+    return Env(vars, env)
+
+
+PREDEFINED_CONSTRUCTORS = [
+    Constructor("false", 0, 0), Constructor("true", 1, 0),
+    Constructor("()", 0, 0),
+    Constructor("[]", 0, 0), Constructor("::", 0, 2),
+    Constructor("None", 0, 0), Constructor("Some", 0, 1),
+]
+
+
+def initial_env():
+    """The initial environment: predefined constructors and the (temporary)
+    prelude."""
+    vars = prims.prelude()
+    for c in PREDEFINED_CONSTRUCTORS:
+        vars[CONSTRUCTOR + c.name] = c
+    return Env(vars, None)
 
 
 def match_failure(loc):
@@ -71,15 +163,32 @@ def eval_expr(expr, env):
                 return env.lookup(name)
 
             case S.Construct(name, arg):
-                tag, arity = constructor(name)
-                if arity == 0:
-                    return tag
-                if arity == 1:
-                    return Block(tag, [eval_expr(arg, env)])
-                if type(arg) is not S.Tuple or len(arg.items) != arity:
+                c = env.constructor(name)
+                if c.arity == 0:
+                    return c.tag
+                if c.record is not None:
+                    if type(arg) is not S.Record:
+                        raise OCamlError("constructor %s expects a record"
+                                         % name)
+                    return eval_record(arg, env, c.record, c.tag)
+                if c.arity == 1:
+                    return Block(c.tag, [eval_expr(arg, env)])
+                if type(arg) is not S.Tuple or len(arg.items) != c.arity:
                     raise OCamlError("constructor %s expects %d arguments"
-                                     % (name, arity))
-                return Block(tag, eval_right_to_left(arg.items, env))
+                                     % (name, c.arity))
+                return Block(c.tag, eval_right_to_left(arg.items, env))
+
+            case S.Variant(tag, arg):
+                if arg is None:
+                    return hash_variant(tag)
+                return Block(0, [hash_variant(tag), eval_expr(arg, env)])
+
+            case S.Record(fields):
+                record = env.field(fields[0][0]).record
+                return eval_record(expr, env, record, 0)
+
+            case S.Field(e, name):
+                return eval_expr(e, env).fields[env.field(name).index]
 
             case S.Tuple(items):
                 return Block(0, eval_right_to_left(items, env))
@@ -107,7 +216,7 @@ def eval_expr(expr, env):
                 value = eval_expr(scrutinee, env)
                 for c in cases:
                     vars = {}
-                    if match_pattern(c.pat, value, vars):
+                    if match_pattern(c.pat, value, vars, env):
                         case_env = Env(vars, env)
                         if c.guard is None or eval_expr(c.guard, case_env):
                             env = case_env
@@ -141,6 +250,25 @@ def eval_expr(expr, env):
 
             case _:
                 raise OCamlError("cannot evaluate %r" % (expr,))
+
+
+def eval_record(record_expr, env, record, tag):
+    """Evaluate `{ f1 = e1; ... }` or `{ base with f1 = e1; ... }` for the
+    given RecordType, as a block with the given tag.
+
+    As in ocamlc, the base is evaluated first, then the fields in reverse
+    order of the type definition (whatever their order in the source)."""
+    if record_expr.base is None:
+        if len(record_expr.fields) != len(record.names):
+            raise OCamlError("some record fields are undefined")
+        fields = [None] * len(record.names)
+    else:
+        fields = list(eval_expr(record_expr.base, env).fields)
+    by_index = sorted((record.index(name), e)
+                      for name, e in record_expr.fields)
+    for i, e in reversed(by_index):
+        fields[i] = eval_expr(e, env)
+    return Block(tag, fields)
 
 
 def eval_right_to_left(exprs, env):
@@ -199,16 +327,17 @@ def bind_params(closure, values):
     first len(values) parameters bound to `values`."""
     vars = {}
     for pat, value in zip(closure.params, values):
-        if not match_pattern(pat, value, vars):
+        if not match_pattern(pat, value, vars, closure.env):
             raise match_failure(pat.loc)
     return Env(vars, closure.env)
 
 
 # -- Patterns -----------------------------------------------------------------
 
-def match_pattern(pat, value, vars):
+def match_pattern(pat, value, vars, env):
     """Match `value` against `pat`, adding the variables it binds to the dict
-    `vars`. Returns whether it matched."""
+    `vars`. Constructors and fields are looked up in `env`. Returns whether
+    it matched."""
     match pat:
         case S.PAny():
             return True
@@ -220,34 +349,54 @@ def match_pattern(pat, value, vars):
         case S.PRange(low, high):
             return type(value) is int and low <= value <= high
         case S.PTuple(items):
-            return all(match_pattern(p, v, vars)
+            return all(match_pattern(p, v, vars, env)
                        for p, v in zip(items, value.fields))
         case S.PConstruct(name, arg):
-            tag, arity = constructor(name)
-            if arity == 0:
-                return type(value) is int and value == tag
-            if type(value) is not Block or value.tag != tag:
+            c = env.constructor(name)
+            if c.arity == 0:
+                return type(value) is int and value == c.tag
+            if type(value) is not Block or value.tag != c.tag:
                 return False
-            if arity == 1:
-                return match_pattern(arg, value.fields[0], vars)
+            if c.record is not None:
+                if type(arg) is S.PRecord:
+                    return match_record(arg, value, vars, env, c.record)
+                # C r: r is the block itself (or C _)
+                return match_pattern(arg, value, vars, env)
+            if c.arity == 1:
+                return match_pattern(arg, value.fields[0], vars, env)
             if type(arg) is S.PAny:         # C _ for any number of args
                 return True
-            if type(arg) is not S.PTuple or len(arg.items) != arity:
+            if type(arg) is not S.PTuple or len(arg.items) != c.arity:
                 raise OCamlError("constructor %s expects %d arguments"
-                                 % (name, arity))
-            return all(match_pattern(p, v, vars)
+                                 % (name, c.arity))
+            return all(match_pattern(p, v, vars, env)
                        for p, v in zip(arg.items, value.fields))
+        case S.PVariant(tag, arg):
+            h = hash_variant(tag)
+            if arg is None:
+                return type(value) is int and value == h
+            return (type(value) is Block and value.fields[0] == h
+                    and match_pattern(arg, value.fields[1], vars, env))
+        case S.PRecord(fields):
+            record = env.field(fields[0][0]).record
+            return match_record(pat, value, vars, env, record)
         case S.PAlias(p, name):
-            if not match_pattern(p, value, vars):
+            if not match_pattern(p, value, vars, env):
                 return False
             vars[name] = value
             return True
         case S.POr(left, right):
             # Both sides bind the same variables, so bindings left over by
             # a failed attempt on the left are overwritten on the right.
-            return (match_pattern(left, value, vars)
-                    or match_pattern(right, value, vars))
+            return (match_pattern(left, value, vars, env)
+                    or match_pattern(right, value, vars, env))
     raise OCamlError("cannot match pattern %r" % (pat,))
+
+
+def match_record(pat, value, vars, env, record):
+    """Match a record pattern `{ f1 = p1; ... }` against a block."""
+    return all(match_pattern(p, value.fields[record.index(name)], vars, env)
+               for name, p in pat.fields)
 
 
 # -- Let ------------------------------------------------------------------
@@ -270,7 +419,7 @@ def eval_let(rec, bindings, env, loc=None):
         return new_env
     for b in bindings:
         value = eval_expr(b.expr, env)
-        if not match_pattern(b.pat, value, vars):
+        if not match_pattern(b.pat, value, vars, env):
             single = loc is not None and len(bindings) == 1
             raise match_failure(loc if single else b.pat.loc)
     return new_env
@@ -287,6 +436,8 @@ def eval_structure(items, env):
                 env = eval_let(rec, bindings, env)
             case S.SEval(expr):
                 eval_expr(expr, env)
+            case S.SType(decls):
+                env = declare_types(decls, env)
             case _:
                 raise OCamlError("cannot evaluate %r" % (item,))
     return env

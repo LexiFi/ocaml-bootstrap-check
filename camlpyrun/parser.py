@@ -33,6 +33,9 @@ For patterns, from loosest to tightest:
     ,
     ::                              right
     constructor application
+
+Type expressions are parsed (to know where they end) and then dropped.
+Attributes ([@...], [@@...], [@@@...]) are skipped.
 """
 
 from . import syntax as S
@@ -76,7 +79,7 @@ OPERATOR_NAMES = {
 # Tokens that can start an argument of an application (a "simple" expr).
 SIMPLE_EXPR_START = {
     "INT", "FLOAT", "CHAR", "STRING", "TRUE", "FALSE", "LIDENT", "UIDENT",
-    "LPAREN", "BEGIN", "LBRACKET", "PREFIXOP", "BANG",
+    "LPAREN", "BEGIN", "LBRACKET", "LBRACE", "BACKQUOTE", "PREFIXOP", "BANG",
 }
 
 # Keywords starting an expression that extends as far right as possible.
@@ -84,9 +87,27 @@ KEYWORD_EXPR_START = {"LET", "FUN", "FUNCTION", "MATCH", "IF"}
 
 # Tokens that can start a simple pattern (e.g. a function parameter).
 SIMPLE_PATTERN_START = {
-    "UNDERSCORE", "LIDENT", "UIDENT", "LPAREN", "LBRACKET", "INT", "FLOAT",
-    "CHAR", "STRING", "TRUE", "FALSE", "MINUS", "PLUS",
+    "UNDERSCORE", "LIDENT", "UIDENT", "LPAREN", "LBRACKET", "LBRACE",
+    "BACKQUOTE", "INT", "FLOAT", "CHAR", "STRING", "TRUE", "FALSE", "MINUS",
+    "PLUS",
 }
+
+# Brackets, for skipping balanced token sequences (attributes, and some
+# type expressions).
+OPENING_BRACKETS = {
+    "LBRACKET", "LBRACKETBAR", "LBRACKETLESS", "LBRACKETGREATER",
+    "LBRACKETAT", "LBRACKETATAT", "LBRACKETATATAT", "LBRACKETPERCENT",
+    "LBRACKETPERCENTPERCENT", "LPAREN", "LBRACE", "LBRACELESS", "BEGIN",
+    "STRUCT", "SIG", "OBJECT",
+}
+CLOSING_BRACKETS = {
+    "RBRACKET", "BARRBRACKET", "GREATERRBRACKET", "RPAREN", "RBRACE",
+    "GREATERRBRACE", "END",
+}
+
+# Tokens that can appear before a type parameter: variance and injectivity
+# annotations (+ - ! +! -! !+ !-).
+VARIANCE_TOKENS = {"PLUS", "MINUS", "BANG", "PREFIXOP", "INFIXOP2"}
 
 # Name of the parameter introduced by `function`; it cannot clash with
 # a real identifier since it contains a space.
@@ -141,6 +162,26 @@ class Parser:
             message = "syntax error"
         raise ParseError("%s (at %r)" % (message, tok), tok)
 
+    def skip_balanced(self):
+        """Skip an opening bracket and everything up to the matching closing
+        bracket."""
+        depth = 0
+        while True:
+            tok = self.advance()
+            if tok.kind in OPENING_BRACKETS:
+                depth += 1
+            elif tok.kind in CLOSING_BRACKETS:
+                depth -= 1
+                if depth == 0:
+                    return
+            elif tok.kind == "EOF":
+                self.error("unbalanced brackets")
+
+    def skip_attributes(self, kinds=("LBRACKETAT",)):
+        """Skip attributes starting with one of the given tokens."""
+        while self.kind() in kinds:
+            self.skip_balanced()
+
     def at_operator_in_parens(self):
         """Are we at `op )`, after a `(`? (as in `( + )`)"""
         return self.kind() in OPERATOR_NAMES and self.kind(1) == "RPAREN"
@@ -158,8 +199,17 @@ class Parser:
             items.append(self.parse_structure_item())
 
     def parse_structure_item(self):
-        if self.kind() == "LET":
+        k = self.kind()
+        if k == "LBRACKETATATAT":
+            # A floating attribute: an item that does nothing.
+            self.skip_balanced()
+            return S.SEval(S.Construct("()", None))
+        if k == "TYPE":
+            self.advance()
+            return S.SType(self.parse_type_declarations())
+        if k == "LET":
             let = self.advance()
+            self.skip_attributes()
             rec = bool(self.accept("REC"))
             bindings = self.parse_let_bindings()
             if self.accept("IN"):
@@ -203,6 +253,7 @@ class Parser:
         """Precedence climbing over BINARY_OPERATORS."""
         lhs = self.parse_unary()
         while True:
+            self.skip_attributes()          # `expr [@attr]`
             tok = self.peek()
             info = BINARY_OPERATORS.get(tok.kind)
             if info is None or info[0] < min_prec:
@@ -233,6 +284,12 @@ class Parser:
             if self.kind() in SIMPLE_EXPR_START:
                 arg = self.parse_simple_expr()
             head = S.Construct(name, arg)
+        elif self.kind() == "BACKQUOTE":
+            tag = self.parse_variant_tag()
+            arg = None
+            if self.kind() in SIMPLE_EXPR_START:
+                arg = self.parse_simple_expr()
+            head = S.Variant(tag, arg)
         else:
             head = self.parse_simple_expr()
         args = []
@@ -242,7 +299,24 @@ class Parser:
             return S.Apply(head, args)
         return head
 
+    def parse_variant_tag(self):
+        """`` `Name ``: return the name."""
+        self.expect("BACKQUOTE")
+        tok = self.advance()
+        if tok.kind not in ("UIDENT", "LIDENT"):
+            self.pos -= 1
+            self.error("expected a polymorphic variant tag")
+        return tok.value
+
     def parse_simple_expr(self):
+        """A simple expression, followed by any number of field accesses."""
+        e = self.parse_simple_expr_base()
+        while self.kind() == "DOT" and self.kind(1) == "LIDENT":
+            self.advance()
+            e = S.Field(e, self.advance().value)
+        return e
+
+    def parse_simple_expr_base(self):
         tok = self.advance()
         k = tok.kind
         if k in ("INT", "FLOAT", "CHAR", "STRING"):
@@ -255,6 +329,9 @@ class Parser:
             return S.Var(tok.value)
         if k == "UIDENT":
             return S.Construct(tok.value, None)
+        if k == "BACKQUOTE":
+            self.pos -= 1
+            return S.Variant(self.parse_variant_tag(), None)
         if k in ("PREFIXOP", "BANG"):
             arg = self.parse_simple_expr()
             return S.Apply(S.Var(operator_name(tok)), [arg])
@@ -272,8 +349,15 @@ class Parser:
                 self.advance()
                 return S.Var(operator_name(op))
             e = self.parse_seq_expr()
+            # Type constraints and coercions: (e : t), (e :> t), (e : t :> u)
+            if self.accept("COLON"):
+                self.parse_core_type()
+            if self.accept("COLONGREATER"):
+                self.parse_core_type()
             self.expect("RPAREN")
             return relocate(e, tok)
+        if k == "LBRACE":
+            return self.parse_record_expr()
         if k == "LBRACKET":
             # [e1; ...; en] is e1 :: ... :: en :: []
             items = []
@@ -288,6 +372,28 @@ class Parser:
             return result
         self.pos -= 1
         self.error()
+
+    def parse_record_expr(self):
+        """After `{`: `f1 = e1; ...}` or `e with f1 = e1; ...}`. A field
+        without `= e` stands for `f = f` (punning)."""
+        base = None
+        if not (self.kind() == "LIDENT"
+                and self.kind(1) in ("EQUAL", "SEMI", "RBRACE", "COLON")):
+            base = self.parse_simple_expr()
+            self.expect("WITH")
+        fields = []
+        while self.kind() != "RBRACE":
+            name = self.expect("LIDENT").value
+            if self.accept("COLON"):
+                self.parse_core_type()
+            value = self.parse_expr() if self.accept("EQUAL") else S.Var(name)
+            fields.append((name, value))
+            if not self.accept("SEMI"):
+                break
+        self.expect("RBRACE")
+        if not fields:
+            self.error("expected a record field")
+        return S.Record(fields, base)
 
     def constant(self, tok):
         """The value of an INT, FLOAT, CHAR or STRING token."""
@@ -314,6 +420,7 @@ class Parser:
     def parse_keyword_expr(self):
         tok = self.advance()
         k = tok.kind
+        self.skip_attributes()              # e.g. let[@inline] ...
         if k == "LET":
             rec = bool(self.accept("REC"))
             bindings = self.parse_let_bindings()
@@ -321,11 +428,14 @@ class Parser:
             body = self.parse_seq_expr()
             return S.Let(rec, bindings, body, location(tok))
         if k == "FUN":
+            start = self.pos
             params = self.parse_params()
-            if not params:
+            if self.pos == start:
                 self.error("expected a parameter")
+            if self.accept("COLON"):        # fun x : t -> e
+                self.parse_app_type()
             self.expect("MINUSGREATER")
-            return S.Fun(params, self.parse_seq_expr())
+            return make_fun(params, self.parse_seq_expr())
         if k == "FUNCTION":
             cases = self.parse_cases()
             match = S.Match(S.Var(FUNCTION_PARAM), cases, location(tok))
@@ -365,19 +475,43 @@ class Parser:
         return bindings
 
     def parse_let_binding(self):
-        """`pat = e` or `f p1 ... pn = e` (sugar for `f = fun p1 ... pn -> e`)."""
+        """`pat [: t] = e` or `f p1 ... pn [: t] = e` (sugar for
+        `f = fun p1 ... pn -> e`)."""
         pat = self.parse_pattern()
-        if isinstance(pat, S.PVar) and self.kind() != "EQUAL":
+        if isinstance(pat, S.PVar) and self.kind() not in ("EQUAL", "COLON"):
             params = self.parse_params()
+            self.parse_optional_type_annotation()
             self.expect("EQUAL")
-            return S.Binding(pat, S.Fun(params, self.parse_seq_expr()))
-        self.expect("EQUAL")
-        return S.Binding(pat, self.parse_seq_expr())
+            body = self.parse_seq_expr()
+            binding = S.Binding(pat, make_fun(params, body))
+        else:
+            self.parse_optional_type_annotation()
+            self.expect("EQUAL")
+            binding = S.Binding(pat, self.parse_seq_expr())
+        self.skip_attributes(("LBRACKETATAT",))
+        return binding
+
+    def parse_optional_type_annotation(self):
+        """`: t`, `: 'a. t`, `: type a. t`, `:> t` or `: t :> u`, if present."""
+        if self.accept("COLON"):
+            if self.accept("TYPE"):
+                while self.accept("LIDENT"):
+                    pass
+                self.expect("DOT")
+                self.parse_core_type()
+            else:
+                self.parse_poly_type()
+        if self.accept("COLONGREATER"):
+            self.parse_core_type()
 
     def parse_params(self):
-        """Function parameters: simple patterns, as many as there are."""
+        """Function parameters: simple patterns, as many as there are.
+        Locally abstract types `(type a b)` are skipped."""
         params = []
         while self.kind() in SIMPLE_PATTERN_START:
+            if self.kind() == "LPAREN" and self.kind(1) == "TYPE":
+                self.skip_balanced()
+                continue
             params.append(self.parse_simple_pattern())
         return params
 
@@ -435,6 +569,13 @@ class Parser:
             if self.kind() in SIMPLE_PATTERN_START:
                 arg = self.parse_simple_pattern()
             return S.PConstruct(tok.value, arg, location(tok))
+        if self.kind() == "BACKQUOTE":
+            tok = self.peek()
+            tag = self.parse_variant_tag()
+            arg = None
+            if self.kind() in SIMPLE_PATTERN_START:
+                arg = self.parse_simple_pattern()
+            return S.PVariant(tag, arg, location(tok))
         return self.parse_simple_pattern()
 
     def parse_simple_pattern(self):
@@ -447,6 +588,11 @@ class Parser:
             return S.PVar(tok.value, loc)
         if k == "UIDENT":
             return S.PConstruct(tok.value, None, loc)
+        if k == "BACKQUOTE":
+            self.pos -= 1
+            return S.PVariant(self.parse_variant_tag(), None, loc)
+        if k == "LBRACE":
+            return self.parse_record_pattern(loc)
         if k == "TRUE":
             return S.PConstruct("true", None, loc)
         if k == "FALSE":
@@ -470,6 +616,8 @@ class Parser:
                 self.advance()
                 return S.PVar(operator_name(op), loc)
             p = self.parse_pattern()
+            if self.accept("COLON"):        # (p : t)
+                self.parse_core_type()
             self.expect("RPAREN")
             return relocate(p, tok)
         if k == "LBRACKET":
@@ -486,6 +634,286 @@ class Parser:
             return result
         self.pos -= 1
         self.error("expected a pattern")
+
+
+    def parse_record_pattern(self, loc):
+        """After `{`: `f1 = p1; ...; fn [= pn] [; _] }`."""
+        fields = []
+        while self.kind() != "RBRACE":
+            if self.accept("UNDERSCORE"):
+                pass
+            else:
+                tok = self.expect("LIDENT")
+                if self.accept("COLON"):
+                    self.parse_core_type()
+                if self.accept("EQUAL"):
+                    p = self.parse_pattern()
+                else:
+                    p = S.PVar(tok.value, location(tok))
+                fields.append((tok.value, p))
+            if not self.accept("SEMI"):
+                break
+        self.expect("RBRACE")
+        return S.PRecord(fields, loc)
+
+    # -- type expressions (parsed and dropped) ----------------------------
+
+    def parse_poly_type(self):
+        """A type, possibly with explicit polymorphism: `'a 'b. t`."""
+        i = 0
+        while self.kind(i) == "QUOTE" and self.kind(i + 1) in ("LIDENT",
+                                                               "UIDENT"):
+            i += 2
+        if i > 0 and self.kind(i) == "DOT":
+            for _ in range(i + 1):
+                self.advance()
+        self.parse_core_type()
+
+    def parse_core_type(self):
+        """`t as 'a` and below."""
+        self.parse_arrow_type()
+        while self.accept("AS"):
+            self.expect("QUOTE")
+            self.advance()
+
+    def parse_arrow_type(self):
+        """`[label:] t1 -> t2` (right associative) and below."""
+        labelled = False
+        if self.kind() == "LIDENT" and self.kind(1) == "COLON":
+            self.advance()
+            self.advance()
+            labelled = True
+        elif self.accept("OPTLABEL"):
+            labelled = True
+        elif (self.kind() == "QUESTION" and self.kind(1) == "LIDENT"
+              and self.kind(2) == "COLON"):
+            for _ in range(3):
+                self.advance()
+            labelled = True
+        self.parse_tuple_type()
+        if self.accept("MINUSGREATER"):
+            self.parse_arrow_type()
+        elif labelled:
+            self.error("expected ->")
+
+    def parse_tuple_type(self):
+        """`t1 * ... * tn`"""
+        self.parse_app_type()
+        while self.accept("STAR"):
+            self.parse_app_type()
+
+    def parse_app_type(self):
+        """An atomic type followed by type constructors: `int list option`."""
+        self.parse_atom_type()
+        while True:
+            self.skip_attributes()
+            if self.kind() in ("LIDENT", "UIDENT"):
+                self.parse_type_path()
+            elif self.kind() == "HASH":
+                self.advance()
+                self.parse_type_path()
+            else:
+                return
+
+    def parse_type_path(self):
+        """`t`, `M.t`, `M.N.t`, `M(N).t`"""
+        while self.kind() == "UIDENT":
+            self.advance()
+            if self.kind() == "LPAREN":
+                self.skip_balanced()        # functor application
+            self.expect("DOT")
+        self.expect("LIDENT")
+
+    def parse_atom_type(self):
+        k = self.kind()
+        if k == "QUOTE":
+            self.advance()
+            self.advance()
+        elif k == "UNDERSCORE":
+            self.advance()
+        elif k == "LPAREN":
+            if self.kind(1) == "MODULE":
+                self.skip_balanced()        # (module S with type ...)
+                return
+            self.advance()
+            self.parse_poly_type()
+            while self.accept("COMMA"):
+                self.parse_core_type()
+            self.expect("RPAREN")
+        elif k in ("LIDENT", "UIDENT"):
+            self.parse_type_path()
+        elif k == "HASH":
+            self.advance()
+            self.parse_type_path()
+        elif k in ("LBRACKET", "LBRACKETGREATER", "LBRACKETLESS",
+                   "LBRACKETPERCENT"):
+            self.skip_balanced()            # polymorphic variant types
+        elif k == "LESS":
+            self.skip_object_type()
+        else:
+            self.error("expected a type")
+
+    def skip_object_type(self):
+        """`< m1 : t1; ...; .. >`"""
+        self.expect("LESS")
+        depth = 1
+        while depth > 0:
+            tok = self.advance()
+            if tok.kind == "LESS":
+                depth += 1
+            elif tok.kind == "GREATER":
+                depth -= 1
+            elif tok.kind == "EOF":
+                self.error("unterminated object type")
+
+    # -- type declarations ---------------------------------------------------
+
+    def parse_type_declarations(self):
+        """After `type`: `[nonrec] decl and ... and decl`."""
+        self.skip_attributes()
+        self.accept("NONREC")
+        decls = [self.parse_type_declaration()]
+        while self.accept("AND"):
+            self.skip_attributes()
+            decls.append(self.parse_type_declaration())
+        return decls
+
+    def parse_type_declaration(self):
+        self.parse_type_params()
+        name = self.expect("LIDENT").value
+        decl = S.TypeDecl(name)
+        if self.accept("EQUAL") or self.accept("COLONEQUAL"):
+            self.accept("PRIVATE")
+            if not self.parse_type_representation(decl):
+                # A type abbreviation, possibly followed by a representation:
+                # type t = M.t = A | B
+                self.parse_core_type()
+                if self.accept("EQUAL"):
+                    self.accept("PRIVATE")
+                    if not self.parse_type_representation(decl):
+                        self.error("expected a type representation")
+        while self.accept("CONSTRAINT"):
+            self.parse_core_type()
+            self.expect("EQUAL")
+            self.parse_core_type()
+        self.skip_attributes(("LBRACKETATAT",))
+        return decl
+
+    def parse_type_params(self):
+        """`'a`, `_`, `+'a`, `('a, -'b)` or nothing."""
+        def param():
+            while self.kind() in VARIANCE_TOKENS:
+                self.advance()
+            if self.accept("UNDERSCORE"):
+                return
+            self.expect("QUOTE")
+            self.advance()
+        if self.kind() == "LPAREN":
+            self.advance()
+            param()
+            while self.accept("COMMA"):
+                param()
+            self.expect("RPAREN")
+        elif self.kind() in VARIANCE_TOKENS | {"QUOTE", "UNDERSCORE"}:
+            param()
+
+    def parse_type_representation(self, decl):
+        """A variant, record or extensible (`..`) type, if there is one;
+        fills `decl` and returns True. Otherwise returns False."""
+        k = self.kind()
+        if (k == "BAR" or k in ("TRUE", "FALSE")
+                or k == "UIDENT" and self.kind(1) != "DOT"
+                or k == "LBRACKET" and self.kind(1) == "RBRACKET"
+                or k == "LPAREN" and self.kind(1) == "COLONCOLON"):
+            decl.constructors = self.parse_constructor_declarations()
+            return True
+        if k == "LBRACE":
+            decl.fields = self.parse_record_declaration()
+            return True
+        if k == "DOTDOT":
+            self.advance()
+            decl.constructors = []
+            return True
+        return False
+
+    def parse_constructor_declarations(self):
+        self.accept("BAR")
+        decls = [self.parse_constructor_declaration()]
+        while self.accept("BAR"):
+            decls.append(self.parse_constructor_declaration())
+        return decls
+
+    def parse_constructor_declaration(self):
+        """`C`, `C of t1 * ... * tn`, `C of { fields }`, `C : t1 * ... -> t`"""
+        tok = self.advance()
+        if tok.kind == "UIDENT":
+            name = tok.value
+        elif tok.kind in ("TRUE", "FALSE"):
+            name = tok.kind.lower()
+        elif tok.kind == "LBRACKET":
+            self.expect("RBRACKET")
+            name = "[]"
+        elif tok.kind == "LPAREN":
+            self.expect("COLONCOLON")
+            self.expect("RPAREN")
+            name = "::"
+        else:
+            self.pos -= 1
+            self.error("expected a constructor")
+        self.skip_attributes()
+        decl = S.ConstructorDecl(name, 0)
+        if self.accept("OF"):
+            self.parse_constructor_arguments(decl)
+        elif self.accept("COLON"):
+            # GADT syntax: C : [ 'a. ] args -> result, or C : result
+            i = 0
+            while self.kind(i) == "QUOTE":
+                i += 2
+            if i > 0 and self.kind(i) == "DOT":
+                for _ in range(i + 1):
+                    self.advance()
+            self.parse_constructor_arguments(decl)
+            if self.accept("MINUSGREATER"):
+                self.parse_core_type()
+            else:
+                decl.arity, decl.record = 0, None   # it was the result type
+        self.skip_attributes()
+        return decl
+
+    def parse_constructor_arguments(self, decl):
+        """`t1 * ... * tn` or `{ fields }`: sets decl.arity (and record)."""
+        if self.kind() == "LBRACE":
+            decl.record = self.parse_record_declaration()
+            decl.arity = len(decl.record)
+            return
+        self.parse_app_type()
+        decl.arity = 1
+        while self.accept("STAR"):
+            self.parse_app_type()
+            decl.arity += 1
+
+    def parse_record_declaration(self):
+        """`{ [mutable] f1 : t1; ... }`: return the list of FieldDecl."""
+        self.expect("LBRACE")
+        fields = []
+        while self.kind() != "RBRACE":
+            mutable = bool(self.accept("MUTABLE"))
+            name = self.expect("LIDENT").value
+            self.expect("COLON")
+            self.parse_poly_type()
+            self.skip_attributes()
+            fields.append(S.FieldDecl(name, mutable))
+            if not self.accept("SEMI"):
+                break
+            self.skip_attributes()
+        self.expect("RBRACE")
+        return fields
+
+
+def make_fun(params, body):
+    """`fun params -> body`; just `body` if there are no parameters (which
+    happens with `fun (type a) -> body`)."""
+    return S.Fun(params, body) if params else body
 
 
 def operator_name(tok):

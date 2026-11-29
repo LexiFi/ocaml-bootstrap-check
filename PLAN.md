@@ -64,9 +64,11 @@ run_tests.py
 4. **Data and matching:** tuples, lists, `option`, `match`/`function`,
    `as`, or-patterns, `when`, constant and range patterns, `Match_failure`
    locations (as reported by ocamlc), polymorphic comparison on blocks.
-5. **Type declarations:** variants, records; tag computation (constant and
-   non-constant constructors numbered separately), field indices,
-   `{r with ...}`, paths.
+5. **Type declarations:** variants, records, inline records, GADT syntax;
+   tag computation (constant and non-constant constructors numbered
+   separately), field indices, `{r with ...}`, field access, polymorphic
+   variants (`caml_hash_variant`). Type expressions and annotations are
+   parsed and dropped; attributes are skipped.
 6. **Exceptions:** `exception`, `raise`, `try ... with`, predefined exceptions.
 7. **Imperative:** `ref`, `;`, `while`/`for`, mutable fields, `assert`, `lazy`.
 8. **Labelled and optional arguments:** closures record parameter labels;
@@ -113,7 +115,10 @@ run_tests.py
 - **Deep recursion.** Run in a thread with a large stack, raise
   `sys.setrecursionlimit`.
 - **Type-directed disambiguation** of constructors/fields in compiler sources:
-  handle case by case, documented.
+  handle case by case, documented. Related: fields of inline records
+  (`C of { x : int }`) are put in scope like ordinary record fields, so they
+  can shadow an ordinary field of the same name (in OCaml they are only
+  reachable through the type).
 - **Generated `parsing/parser.ml`** (Menhir output, checked in) is trusted
   as-is; out of scope, stated openly.
 
@@ -139,6 +144,8 @@ run_tests.py
   CPython 3.14, i.e. the naive speed; optimisation comes later.
 - [x] Step 4: data and matching. Match_failure is still a Python-level
   error, it becomes a real OCaml exception in step 6.
+- [x] Step 5: type declarations. Module types (`module type S = ...`,
+  `(module S)`) wait for step 10.
 
 ## Decisions (formerly open questions)
 

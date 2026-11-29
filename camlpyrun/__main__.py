@@ -4,7 +4,7 @@ import sys
 import threading
 
 from . import prims
-from .eval import Env, eval_structure
+from .eval import eval_structure, initial_env
 from .lexer import LexError
 from .parser import ParseError, parse_implementation
 from .values import OCamlError
@@ -21,7 +21,7 @@ def run_file(path):
     with open(path, "rb") as f:
         text = f.read().decode("latin-1")
     items = parse_implementation(text, path)
-    eval_structure(items, Env(prims.prelude(), None))
+    eval_structure(items, initial_env())
 
 
 def main(argv):
