@@ -9,7 +9,7 @@ the stdlib can be linked against this table directly.
 import math
 import sys
 
-from .values import (MAX_INT, UNORDERED, OCamlError, Prim, compare,
+from .values import (MAX_INT, UNORDERED, Block, OCamlError, Prim, compare,
                      format_float_g12, wrap)
 
 # Standard output. Flushed by the driver at exit.
@@ -118,6 +118,9 @@ PRIMITIVES = {
     "%boolnot": (1, lambda a: 1 - a),
     "%sequand": (2, lambda a, b: a and b),
     "%sequor": (2, lambda a, b: a or b),
+    # Blocks
+    "%field0": (1, lambda b: b.fields[0]),
+    "%field1": (1, lambda b: b.fields[1]),
     # Misc
     "%identity": (1, lambda a: a),
     "%ignore": (1, lambda a: 0),
@@ -148,6 +151,17 @@ def print_bytes(s):
     return 0
 
 
+def list_append(l1, l2):
+    """l1 @ l2"""
+    items = []
+    while l1 != 0:
+        items.append(l1.fields[0])
+        l1 = l1.fields[1]
+    for x in reversed(items):
+        l2 = Block(0, [x, l2])
+    return l2
+
+
 def print_newline(_):
     stdout.write(b"\n")
     stdout.flush()
@@ -170,10 +184,12 @@ PRELUDE_PRIMITIVES = {
     "not": "%boolnot", "&&": "%sequand", "&": "%sequand",
     "||": "%sequor", "or": "%sequor",
     "ignore": "%ignore", "int_of_char": "%identity",
+    "fst": "%field0", "snd": "%field1",
 }
 
 PRELUDE_FUNCTIONS = {
     "^": (2, lambda a, b: a + b),
+    "@": (2, list_append),
     "string_of_int": (1, lambda n: b"%d" % n),
     "string_of_float": (1, lambda x: format_float_g12(x).encode()),
     "print_string": (1, print_bytes),
@@ -192,5 +208,8 @@ def prelude():
         env[name] = Prim(name, arity, fn)
     env["max_int"] = MAX_INT
     env["min_int"] = wrap(MAX_INT + 1)
+    env["nan"] = math.nan
+    env["infinity"] = math.inf
+    env["neg_infinity"] = -math.inf
     return env
 

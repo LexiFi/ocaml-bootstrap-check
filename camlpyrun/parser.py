@@ -2,7 +2,7 @@
 operators.
 
 The grammar follows parsing/parser.mly; precedences and associativities are
-those of the table in the OCaml manual ("Expressions"), from loosest to
+those of the tables in the OCaml manual. For expressions, from loosest to
 tightest:
 
     let match fun function try      (extend as far to the right as possible)
@@ -19,12 +19,20 @@ tightest:
     *... /... %... mod land lor lxor  left
     **... lsl lsr asr               right
     - -. (prefix)
-    application                     left
+    application, constructor application  left
     !... ~... (prefix)
 
 Expressions starting with a keyword (let, fun, if, ...) may appear wherever
 an operand is expected, e.g. `x + let y = 1 in y` or `f @@ fun x -> x`; they
 then extend as far to the right as possible.
+
+For patterns, from loosest to tightest:
+
+    as
+    |                               left
+    ,
+    ::                              right
+    constructor application
 """
 
 from . import syntax as S
@@ -46,7 +54,7 @@ BINARY_OPERATORS = {
     "INFIXOP0": (3, False), "EQUAL": (3, False), "LESS": (3, False),
     "GREATER": (3, False),
     "INFIXOP1": (4, True),
-    # 5 is `::`, added with lists
+    "COLONCOLON": (5, True),
     "INFIXOP2": (6, False), "PLUS": (6, False), "MINUS": (6, False),
     "PLUSDOT": (6, False), "MINUSDOT": (6, False), "PLUSEQ": (6, False),
     "INFIXOP3": (7, False), "STAR": (7, False), "PERCENT": (7, False),
@@ -67,12 +75,34 @@ OPERATOR_NAMES = {
 
 # Tokens that can start an argument of an application (a "simple" expr).
 SIMPLE_EXPR_START = {
-    "INT", "FLOAT", "CHAR", "STRING", "TRUE", "FALSE", "LIDENT", "LPAREN",
-    "BEGIN", "PREFIXOP", "BANG",
+    "INT", "FLOAT", "CHAR", "STRING", "TRUE", "FALSE", "LIDENT", "UIDENT",
+    "LPAREN", "BEGIN", "LBRACKET", "PREFIXOP", "BANG",
 }
 
 # Keywords starting an expression that extends as far right as possible.
-KEYWORD_EXPR_START = {"LET", "FUN", "IF"}
+KEYWORD_EXPR_START = {"LET", "FUN", "FUNCTION", "MATCH", "IF"}
+
+# Tokens that can start a simple pattern (e.g. a function parameter).
+SIMPLE_PATTERN_START = {
+    "UNDERSCORE", "LIDENT", "UIDENT", "LPAREN", "LBRACKET", "INT", "FLOAT",
+    "CHAR", "STRING", "TRUE", "FALSE", "MINUS", "PLUS",
+}
+
+# Name of the parameter introduced by `function`; it cannot clash with
+# a real identifier since it contains a space.
+FUNCTION_PARAM = "function arg"
+
+
+def location(tok):
+    return (tok.file, tok.line, tok.col)
+
+
+def relocate(node, tok):
+    """Give `node` the location of `tok` (an opening parenthesis), if it
+    has a location (see the docstring of syntax.py)."""
+    if hasattr(node, "loc"):
+        node.loc = location(tok)
+    return node
 
 
 class Parser:
@@ -111,6 +141,10 @@ class Parser:
             message = "syntax error"
         raise ParseError("%s (at %r)" % (message, tok), tok)
 
+    def at_operator_in_parens(self):
+        """Are we at `op )`, after a `(`? (as in `( + )`)"""
+        return self.kind() in OPERATOR_NAMES and self.kind(1) == "RPAREN"
+
     # -- structures ------------------------------------------------------
 
     def parse_structure(self):
@@ -125,13 +159,13 @@ class Parser:
 
     def parse_structure_item(self):
         if self.kind() == "LET":
-            self.advance()
+            let = self.advance()
             rec = bool(self.accept("REC"))
             bindings = self.parse_let_bindings()
             if self.accept("IN"):
                 # Not a definition after all: `let ... in ...` expression.
                 body = self.parse_seq_expr()
-                return S.SEval(S.Let(rec, bindings, body))
+                return S.SEval(S.Let(rec, bindings, body, location(let)))
             return S.SLet(rec, bindings)
         return S.SEval(self.parse_seq_expr())
 
@@ -151,12 +185,19 @@ class Parser:
 
     def parse_expr(self):
         """An expression without `;` at the top: `:=` and below."""
-        lhs = self.parse_binary(0)
+        lhs = self.parse_tuple()
         if self.kind() == "COLONEQUAL":
             self.advance()
             rhs = self.parse_expr()
             return S.Apply(S.Var(":="), [lhs, rhs])
         return lhs
+
+    def parse_tuple(self):
+        """`e1, ..., en` (or just e1)."""
+        items = [self.parse_binary(0)]
+        while self.accept("COMMA"):
+            items.append(self.parse_binary(0))
+        return items[0] if len(items) == 1 else S.Tuple(items)
 
     def parse_binary(self, min_prec):
         """Precedence climbing over BINARY_OPERATORS."""
@@ -169,7 +210,10 @@ class Parser:
             prec, right = info
             self.advance()
             rhs = self.parse_binary(prec if right else prec + 1)
-            lhs = S.Apply(S.Var(operator_name(tok)), [lhs, rhs])
+            if tok.kind == "COLONCOLON":
+                lhs = S.Construct("::", S.Tuple([lhs, rhs]))
+            else:
+                lhs = S.Apply(S.Var(operator_name(tok)), [lhs, rhs])
 
     def parse_unary(self):
         k = self.kind()
@@ -182,7 +226,15 @@ class Parser:
         return self.parse_application()
 
     def parse_application(self):
-        head = self.parse_simple_expr()
+        if self.kind() == "UIDENT":
+            # Constructor application: `C arg` takes one simple expression.
+            name = self.advance().value
+            arg = None
+            if self.kind() in SIMPLE_EXPR_START:
+                arg = self.parse_simple_expr()
+            head = S.Construct(name, arg)
+        else:
+            head = self.parse_simple_expr()
         args = []
         while self.kind() in SIMPLE_EXPR_START:
             args.append(self.parse_simple_expr())
@@ -193,23 +245,16 @@ class Parser:
     def parse_simple_expr(self):
         tok = self.advance()
         k = tok.kind
-        if k == "INT":
-            return S.Const(self.int_constant(tok))
-        if k == "FLOAT":
-            lit, modifier = tok.value
-            if modifier is not None:
-                raise ParseError("unknown modifier in float literal", tok)
-            return S.Const(float_of_literal(lit))
-        if k == "CHAR":
-            return S.Const(ord(tok.value))
-        if k == "STRING":
-            return S.Const(tok.value[0].encode("latin-1"))
+        if k in ("INT", "FLOAT", "CHAR", "STRING"):
+            return S.Const(self.constant(tok))
         if k == "TRUE":
             return S.Construct("true", None)
         if k == "FALSE":
             return S.Construct("false", None)
         if k == "LIDENT":
             return S.Var(tok.value)
+        if k == "UIDENT":
+            return S.Construct(tok.value, None)
         if k in ("PREFIXOP", "BANG"):
             arg = self.parse_simple_expr()
             return S.Apply(S.Var(operator_name(tok)), [arg])
@@ -218,46 +263,78 @@ class Parser:
                 return S.Construct("()", None)
             e = self.parse_seq_expr()
             self.expect("END")
-            return e
+            return relocate(e, tok)
         if k == "LPAREN":
             if self.accept("RPAREN"):
                 return S.Construct("()", None)
-            if self.kind() in OPERATOR_NAMES and self.kind(1) == "RPAREN":
+            if self.at_operator_in_parens():
                 op = self.advance()
                 self.advance()
                 return S.Var(operator_name(op))
             e = self.parse_seq_expr()
             self.expect("RPAREN")
-            return e
+            return relocate(e, tok)
+        if k == "LBRACKET":
+            # [e1; ...; en] is e1 :: ... :: en :: []
+            items = []
+            while self.kind() != "RBRACKET":
+                items.append(self.parse_expr())
+                if not self.accept("SEMI"):
+                    break
+            self.expect("RBRACKET")
+            result = S.Construct("[]", None)
+            for item in reversed(items):
+                result = S.Construct("::", S.Tuple([item, result]))
+            return result
         self.pos -= 1
         self.error()
 
-    def int_constant(self, tok):
-        lit, modifier = tok.value
-        if modifier is not None:
-            raise ParseError("int32/int64/nativeint literals are not "
-                             "supported yet", tok)
-        n = int_of_literal(lit)
-        if n is None:
-            raise ParseError("integer literal exceeds the range of "
-                             "representable integers", tok)
-        return n
+    def constant(self, tok):
+        """The value of an INT, FLOAT, CHAR or STRING token."""
+        k = tok.kind
+        if k == "INT":
+            lit, modifier = tok.value
+            if modifier is not None:
+                raise ParseError("int32/int64/nativeint literals are not "
+                                 "supported yet", tok)
+            n = int_of_literal(lit)
+            if n is None:
+                raise ParseError("integer literal exceeds the range of "
+                                 "representable integers", tok)
+            return n
+        if k == "FLOAT":
+            lit, modifier = tok.value
+            if modifier is not None:
+                raise ParseError("unknown modifier in float literal", tok)
+            return float_of_literal(lit)
+        if k == "CHAR":
+            return ord(tok.value)
+        return tok.value[0].encode("latin-1")
 
     def parse_keyword_expr(self):
         tok = self.advance()
-        if tok.kind == "LET":
+        k = tok.kind
+        if k == "LET":
             rec = bool(self.accept("REC"))
             bindings = self.parse_let_bindings()
             self.expect("IN")
             body = self.parse_seq_expr()
-            return S.Let(rec, bindings, body)
-        if tok.kind == "FUN":
+            return S.Let(rec, bindings, body, location(tok))
+        if k == "FUN":
             params = self.parse_params()
             if not params:
                 self.error("expected a parameter")
             self.expect("MINUSGREATER")
             return S.Fun(params, self.parse_seq_expr())
-        if tok.kind == "IF":
+        if k == "FUNCTION":
+            cases = self.parse_cases()
+            match = S.Match(S.Var(FUNCTION_PARAM), cases, location(tok))
+            return S.Fun([S.PVar(FUNCTION_PARAM)], match)
+        if k == "MATCH":
+            scrutinee = self.parse_seq_expr()
+            self.expect("WITH")
+            return S.Match(scrutinee, self.parse_cases(), location(tok))
+        if k == "IF":
             cond = self.parse_seq_expr()
             self.expect("THEN")
             then_ = self.parse_expr()
@@ -265,6 +342,20 @@ class Parser:
             return S.If(cond, then_, else_)
         self.pos -= 1
         self.error()
+
+    def parse_cases(self):
+        """`[|] p1 [when g1] -> e1 | ... | pn [when gn] -> en`"""
+        self.accept("BAR")
+        cases = [self.parse_case()]
+        while self.accept("BAR"):
+            cases.append(self.parse_case())
+        return cases
+
+    def parse_case(self):
+        pat = self.parse_pattern()
+        guard = self.parse_seq_expr() if self.accept("WHEN") else None
+        self.expect("MINUSGREATER")
+        return S.Case(pat, guard, self.parse_seq_expr())
 
     def parse_let_bindings(self):
         """`b1 and b2 and ...` after `let [rec]`."""
@@ -275,7 +366,7 @@ class Parser:
 
     def parse_let_binding(self):
         """`pat = e` or `f p1 ... pn = e` (sugar for `f = fun p1 ... pn -> e`)."""
-        pat = self.parse_simple_pattern()
+        pat = self.parse_pattern()
         if isinstance(pat, S.PVar) and self.kind() != "EQUAL":
             params = self.parse_params()
             self.expect("EQUAL")
@@ -286,29 +377,113 @@ class Parser:
     def parse_params(self):
         """Function parameters: simple patterns, as many as there are."""
         params = []
-        while self.kind() in ("UNDERSCORE", "LIDENT", "LPAREN"):
+        while self.kind() in SIMPLE_PATTERN_START:
             params.append(self.parse_simple_pattern())
         return params
 
     # -- patterns --------------------------------------------------------
 
+    def parse_pattern(self):
+        """A full pattern: `as` and below."""
+        start = self.peek()
+        p = self.parse_or_pattern()
+        while self.accept("AS"):
+            name = self.expect("LIDENT").value
+            p = S.PAlias(p, name, location(start))
+            # `p as x | q` and `p as x, q` are allowed
+            if self.accept("BAR"):
+                p = S.POr(p, self.parse_pattern(), location(start))
+            elif self.accept("COMMA"):
+                p = S.PTuple([p] + self.parse_tuple_pattern_items(),
+                             location(start))
+        return p
+
+    def parse_or_pattern(self):
+        start = self.peek()
+        p = self.parse_tuple_pattern()
+        while self.accept("BAR"):
+            p = S.POr(p, self.parse_tuple_pattern(), location(start))
+        return p
+
+    def parse_tuple_pattern(self):
+        start = self.peek()
+        p = self.parse_cons_pattern()
+        if self.accept("COMMA"):
+            return S.PTuple([p] + self.parse_tuple_pattern_items(),
+                            location(start))
+        return p
+
+    def parse_tuple_pattern_items(self):
+        """The patterns after the first comma of a tuple pattern."""
+        items = [self.parse_cons_pattern()]
+        while self.accept("COMMA"):
+            items.append(self.parse_cons_pattern())
+        return items
+
+    def parse_cons_pattern(self):
+        start = self.peek()
+        p = self.parse_constructor_pattern()
+        if self.accept("COLONCOLON"):
+            tail = self.parse_cons_pattern()
+            return S.PConstruct("::", S.PTuple([p, tail]), location(start))
+        return p
+
+    def parse_constructor_pattern(self):
+        if self.kind() == "UIDENT":
+            tok = self.advance()
+            arg = None
+            if self.kind() in SIMPLE_PATTERN_START:
+                arg = self.parse_simple_pattern()
+            return S.PConstruct(tok.value, arg, location(tok))
+        return self.parse_simple_pattern()
+
     def parse_simple_pattern(self):
         tok = self.advance()
         k = tok.kind
+        loc = location(tok)
         if k == "UNDERSCORE":
-            return S.PAny()
+            return S.PAny(loc)
         if k == "LIDENT":
-            return S.PVar(tok.value)
+            return S.PVar(tok.value, loc)
+        if k == "UIDENT":
+            return S.PConstruct(tok.value, None, loc)
+        if k == "TRUE":
+            return S.PConstruct("true", None, loc)
+        if k == "FALSE":
+            return S.PConstruct("false", None, loc)
+        if k in ("INT", "FLOAT", "CHAR", "STRING"):
+            value = self.constant(tok)
+            if k == "CHAR" and self.accept("DOTDOT"):
+                high = self.expect("CHAR")
+                return S.PRange(value, ord(high.value), loc)
+            return S.PConst(value, loc)
+        if k in ("MINUS", "PLUS") and self.kind() in ("INT", "FLOAT"):
+            value = self.constant(self.advance())
+            if k == "MINUS":
+                value = -value if type(value) is float else wrap(-value)
+            return S.PConst(value, loc)
         if k == "LPAREN":
             if self.accept("RPAREN"):
-                return S.PConstruct("()", None)
-            if self.kind() in OPERATOR_NAMES and self.kind(1) == "RPAREN":
+                return S.PConstruct("()", None, loc)
+            if self.at_operator_in_parens():
                 op = self.advance()
                 self.advance()
-                return S.PVar(operator_name(op))
-            p = self.parse_simple_pattern()
+                return S.PVar(operator_name(op), loc)
+            p = self.parse_pattern()
             self.expect("RPAREN")
-            return p
+            return relocate(p, tok)
+        if k == "LBRACKET":
+            # [p1; ...; pn] is p1 :: ... :: pn :: []
+            items = []
+            while self.kind() != "RBRACKET":
+                items.append(self.parse_pattern())
+                if not self.accept("SEMI"):
+                    break
+            self.expect("RBRACKET")
+            result = S.PConstruct("[]", None, loc)
+            for item in reversed(items):
+                result = S.PConstruct("::", S.PTuple([item, result]), loc)
+            return result
         self.pos -= 1
         self.error("expected a pattern")
 

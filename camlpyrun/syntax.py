@@ -3,7 +3,13 @@
 Loosely follows the compiler's Parsetree (parsing/parsetree.mli), but only
 keeps what evaluation needs: types are parsed and dropped, attributes are
 dropped, and syntactic sugar is expanded by the parser (e.g. `a + b` becomes
-an application of the identifier `+`).
+an application of the identifier `+`, `[a; b]` becomes `a :: b :: []`, and
+`function cases` becomes `fun x -> match x with cases`).
+
+Some nodes carry a location `loc` = (file, line, column), used for the
+exceptions Match_failure and Assert_failure. As in the compiler, the location
+of an expression or pattern in parentheses (or begin ... end) is extended to
+include the outermost parentheses.
 """
 
 from dataclasses import dataclass
@@ -26,9 +32,16 @@ class Var:
 
 @dataclass(slots=True)
 class Construct:
-    """A constructor, possibly applied: `None`, `Some e`, `()`, `true`."""
+    """A constructor, possibly applied: `None`, `Some e`, `()`, `true`,
+    `x :: l`. For a constructor with several arguments, `arg` is a Tuple."""
     name: str
     arg: object         # expression or None
+
+
+@dataclass(slots=True)
+class Tuple:
+    """`e1, ..., en`, n >= 2."""
+    items: list
 
 
 @dataclass(slots=True)
@@ -58,6 +71,23 @@ class Let:
     rec: bool
     bindings: list
     body: object
+    loc: object = None
+
+
+@dataclass(slots=True)
+class Case:
+    """`pat [when guard] -> body` in a match; guard is None if absent."""
+    pat: object
+    guard: object
+    body: object
+
+
+@dataclass(slots=True)
+class Match:
+    """`match scrutinee with cases`."""
+    scrutinee: object
+    cases: list
+    loc: object = None
 
 
 @dataclass(slots=True)
@@ -80,18 +110,60 @@ class Sequence:
 @dataclass(slots=True)
 class PAny:
     """`_`"""
+    loc: object = None
 
 
 @dataclass(slots=True)
 class PVar:
     name: str
+    loc: object = None
+
+
+@dataclass(slots=True)
+class PConst:
+    """A constant (same representation as in Const)."""
+    value: object
+    loc: object = None
+
+
+@dataclass(slots=True)
+class PRange:
+    """A character range `'a'..'z'` (bounds are char codes)."""
+    low: int
+    high: int
+    loc: object = None
+
+
+@dataclass(slots=True)
+class PTuple:
+    items: list
+    loc: object = None
 
 
 @dataclass(slots=True)
 class PConstruct:
-    """A constructor pattern, possibly with an argument: `()`, `Some p`."""
+    """A constructor pattern, possibly with an argument: `()`, `Some p`,
+    `p1 :: p2`. For a constructor with several arguments, `arg` is a
+    PTuple."""
     name: str
     arg: object         # pattern or None
+    loc: object = None
+
+
+@dataclass(slots=True)
+class PAlias:
+    """`pat as name`."""
+    pat: object
+    name: str
+    loc: object = None
+
+
+@dataclass(slots=True)
+class POr:
+    """`left | right`."""
+    left: object
+    right: object
+    loc: object = None
 
 
 # -- Structure items --------------------------------------------------------

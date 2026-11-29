@@ -6,13 +6,14 @@ calls in tail position) are evaluated by going around the loop instead of
 by a recursive call. OCaml programs rely heavily on tail calls for loops, so
 without this a long loop would exhaust the Python stack.
 
-Evaluation order follows ocamlc: the arguments of an application are
-evaluated right to left, then the function; `let ... and ...` bindings left
-to right.
+Evaluation order follows ocamlc: the arguments of an application, and the
+components of tuples and constructor arguments, are evaluated right to left
+(then the function, for applications); `let ... and ...` bindings left to
+right.
 """
 
 from . import syntax as S
-from .values import Closure, OCamlError, Prim
+from .values import Block, Closure, OCamlError, Prim
 
 
 class Env:
@@ -33,8 +34,31 @@ class Env:
         raise OCamlError("Unbound value %s" % name)
 
 
-# Values of the predefined constant constructors.
-CONSTANT_CONSTRUCTORS = {"()": 0, "false": 0, "true": 1}
+# Constructors: name -> (tag, arity). A constant constructor (arity 0) is
+# represented by the int `tag`; the others by a Block with that tag and one
+# field per argument. Constant and non-constant constructors of a type are
+# numbered separately, in the order of the type definition: for
+# `type 'a option = None | Some of 'a`, None is 0 and Some has tag 0.
+PREDEFINED_CONSTRUCTORS = {
+    "false": (0, 0), "true": (1, 0), "()": (0, 0),
+    "[]": (0, 0), "::": (0, 2),
+    "None": (0, 0), "Some": (0, 1),
+}
+
+
+def constructor(name):
+    try:
+        return PREDEFINED_CONSTRUCTORS[name]
+    except KeyError:
+        raise OCamlError("Unbound constructor %s" % name) from None
+
+
+def match_failure(loc):
+    """The Match_failure exception for location `loc`.
+    TODO (step 6): make it a real OCaml exception."""
+    file, line, col = loc
+    return OCamlError('exception Match_failure("%s", %d, %d)'
+                      % (file, line, col))
 
 
 def eval_expr(expr, env):
@@ -46,8 +70,19 @@ def eval_expr(expr, env):
             case S.Var(name):
                 return env.lookup(name)
 
-            case S.Construct(name, None):
-                return CONSTANT_CONSTRUCTORS[name]
+            case S.Construct(name, arg):
+                tag, arity = constructor(name)
+                if arity == 0:
+                    return tag
+                if arity == 1:
+                    return Block(tag, [eval_expr(arg, env)])
+                if type(arg) is not S.Tuple or len(arg.items) != arity:
+                    raise OCamlError("constructor %s expects %d arguments"
+                                     % (name, arity))
+                return Block(tag, eval_right_to_left(arg.items, env))
+
+            case S.Tuple(items):
+                return Block(0, eval_right_to_left(items, env))
 
             case S.Fun(params, body):
                 return Closure(params, body, env)
@@ -64,9 +99,22 @@ def eval_expr(expr, env):
                 eval_expr(first, env)
                 expr = second
 
-            case S.Let(rec, bindings, body):
-                env = eval_let(rec, bindings, env)
+            case S.Let(rec, bindings, body, loc):
+                env = eval_let(rec, bindings, env, loc)
                 expr = body
+
+            case S.Match(scrutinee, cases, loc):
+                value = eval_expr(scrutinee, env)
+                for c in cases:
+                    vars = {}
+                    if match_pattern(c.pat, value, vars):
+                        case_env = Env(vars, env)
+                        if c.guard is None or eval_expr(c.guard, case_env):
+                            env = case_env
+                            expr = c.body
+                            break
+                else:
+                    raise match_failure(loc)
 
             case S.Apply(func, args):
                 op = lazy_operator(func, args, env)
@@ -78,9 +126,7 @@ def eval_expr(expr, env):
                         return 1 - is_and
                     expr = args[1]
                     continue
-                values = [None] * len(args)
-                for i in range(len(args) - 1, -1, -1):
-                    values[i] = eval_expr(args[i], env)
+                values = eval_right_to_left(args, env)
                 f = eval_expr(func, env)
                 # Apply all but the last call; the last one is a tail call.
                 while type(f) is Closure and len(values) > len(f.params):
@@ -95,6 +141,14 @@ def eval_expr(expr, env):
 
             case _:
                 raise OCamlError("cannot evaluate %r" % (expr,))
+
+
+def eval_right_to_left(exprs, env):
+    """Evaluate a list of expressions, last first; return their values."""
+    values = [None] * len(exprs)
+    for i in range(len(exprs) - 1, -1, -1):
+        values[i] = eval_expr(exprs[i], env)
+    return values
 
 
 LAZY_OPERATOR_NAMES = {"&&", "||", "&", "or"}
@@ -146,7 +200,7 @@ def bind_params(closure, values):
     vars = {}
     for pat, value in zip(closure.params, values):
         if not match_pattern(pat, value, vars):
-            raise OCamlError("Match_failure")
+            raise match_failure(pat.loc)
     return Env(vars, closure.env)
 
 
@@ -161,15 +215,49 @@ def match_pattern(pat, value, vars):
         case S.PVar(name):
             vars[name] = value
             return True
-        case S.PConstruct(name, None):
-            return value == CONSTANT_CONSTRUCTORS[name]
+        case S.PConst(const):
+            return type(value) is type(const) and value == const
+        case S.PRange(low, high):
+            return type(value) is int and low <= value <= high
+        case S.PTuple(items):
+            return all(match_pattern(p, v, vars)
+                       for p, v in zip(items, value.fields))
+        case S.PConstruct(name, arg):
+            tag, arity = constructor(name)
+            if arity == 0:
+                return type(value) is int and value == tag
+            if type(value) is not Block or value.tag != tag:
+                return False
+            if arity == 1:
+                return match_pattern(arg, value.fields[0], vars)
+            if type(arg) is S.PAny:         # C _ for any number of args
+                return True
+            if type(arg) is not S.PTuple or len(arg.items) != arity:
+                raise OCamlError("constructor %s expects %d arguments"
+                                 % (name, arity))
+            return all(match_pattern(p, v, vars)
+                       for p, v in zip(arg.items, value.fields))
+        case S.PAlias(p, name):
+            if not match_pattern(p, value, vars):
+                return False
+            vars[name] = value
+            return True
+        case S.POr(left, right):
+            # Both sides bind the same variables, so bindings left over by
+            # a failed attempt on the left are overwritten on the right.
+            return (match_pattern(left, value, vars)
+                    or match_pattern(right, value, vars))
     raise OCamlError("cannot match pattern %r" % (pat,))
 
 
 # -- Let ------------------------------------------------------------------
 
-def eval_let(rec, bindings, env):
-    """Evaluate the bindings of a `let`; return the extended environment."""
+def eval_let(rec, bindings, env, loc=None):
+    """Evaluate the bindings of a `let`; return the extended environment.
+
+    If a pattern does not match, Match_failure is raised with the location
+    `loc` of the `let ... in` expression if it has a single binding, and the
+    location of the pattern otherwise (as ocamlc does)."""
     vars = {}
     new_env = Env(vars, env)
     if rec:
@@ -183,7 +271,8 @@ def eval_let(rec, bindings, env):
     for b in bindings:
         value = eval_expr(b.expr, env)
         if not match_pattern(b.pat, value, vars):
-            raise OCamlError("Match_failure")
+            single = loc is not None and len(bindings) == 1
+            raise match_failure(loc if single else b.pat.loc)
     return new_env
 
 

@@ -18,6 +18,17 @@ def show(e):
             return name
         case S.Construct(name, None):
             return name
+        case S.Construct(name, arg):
+            return "(%s %s)" % (name, show(arg))
+        case S.Tuple(items):
+            return "(%s)" % ", ".join(show(x) for x in items)
+        case S.Match(e, cases):
+            return "(match %s with %s)" % (show(e), " | ".join(
+                "%s%s -> %s" % (show(c.pat),
+                                "" if c.guard is None
+                                else " when " + show(c.guard),
+                                show(c.body))
+                for c in cases))
         case S.Apply(f, args):
             return "(%s)" % " ".join(show(x) for x in [f] + args)
         case S.Fun(params, body):
@@ -41,6 +52,18 @@ def show(e):
             return "_"
         case S.PConstruct(name, None):
             return name
+        case S.PConstruct(name, arg):
+            return "(%s %s)" % (name, show(arg))
+        case S.PTuple(items):
+            return "(%s)" % ", ".join(show(x) for x in items)
+        case S.PConst(v):
+            return v.decode() if type(v) is bytes else repr(v)
+        case S.PRange(low, high):
+            return "%r..%r" % (chr(low), chr(high))
+        case S.PAlias(p, name):
+            return "(%s as %s)" % (show(p), name)
+        case S.POr(left, right):
+            return "(%s | %s)" % (show(left), show(right))
     raise ValueError(e)
 
 
@@ -110,6 +133,62 @@ class TestPrecedence(unittest.TestCase):
                    "(let rec f = (fun () -> (f ())) in f)")
         self.check("begin a; b end; c", "((a; b); c)")
         self.check("(a; b;)", "(a; b)")
+
+    def test_tuples_and_lists(self):
+        self.check("a, b, c", "(a, b, c)")
+        self.check("a, b :: c", "(a, (:: (b, c)))")
+        self.check("a :: b :: c", "(:: (a, (:: (b, c))))")
+        self.check("1 + 2 :: l", "(:: ((+ 1 2), l))")
+        self.check("a @ b :: c", "(@ a (:: (b, c)))")
+        self.check("f x, g y", "((f x), (g y))")
+        self.check("x := a, b", "(:= x (a, b))")
+        self.check("[1; 2]", "(:: (1, (:: (2, []))))")
+        self.check("[]", "[]")
+        self.check("[a, b]", "(:: ((a, b), []))")
+        self.check("[f x; -1;]", "(:: ((f x), (:: (-1, []))))")
+        self.check("Some (a, b)", "(Some (a, b))")
+        self.check("Some x :: l", "(:: ((Some x), l))")
+        self.check("f None x", "(f None x)")
+        self.check("if a then b else c, d", "(if a then b else (c, d))")
+
+    def test_match(self):
+        self.check("match x with A -> 1 | B -> 2",
+                   "(match x with A -> 1 | B -> 2)")
+        self.check("match x with | A -> 1 | B -> match y with C -> 2 | D -> 3",
+                   "(match x with A -> 1 | B -> "
+                   "(match y with C -> 2 | D -> 3))")
+        self.check("match x with A -> a; b | B -> c",
+                   "(match x with A -> (a; b) | B -> c)")
+        self.check("match x with n when n > 0 -> n | _ -> 0",
+                   "(match x with n when (> n 0) -> n | _ -> 0)")
+        self.check("function A -> 1",
+                   "(fun function arg -> (match function arg with A -> 1))")
+        self.check("fun (a, b) [x] -> a",
+                   "(fun (a, b) (:: (x, [])) -> a)")
+
+    def test_patterns(self):
+        def pat(source):
+            return expr("match x with %s -> ()" % source)[14:-7]
+        self.assertEqual(pat("a, b | c, d"), "((a, b) | (c, d))")
+        self.assertEqual(pat("a :: b, c"), "((:: (a, b)), c)")
+        self.assertEqual(pat("a :: b :: c"), "(:: (a, (:: (b, c))))")
+        self.assertEqual(pat("Some x as y"), "((Some x) as y)")
+        self.assertEqual(pat("x :: _ as l"), "((:: (x, _)) as l)")
+        self.assertEqual(pat("a | b as c"), "((a | b) as c)")
+        self.assertEqual(pat("(a as b), c"), "((a as b), c)")
+        self.assertEqual(pat("C (a, b)"), "(C (a, b))")
+        self.assertEqual(pat("Some (Some x)"), "(Some (Some x))")
+        self.assertEqual(pat("-1 | 'a'..'z' | \"s\" | 1.5"),
+                         "(((-1 | 'a'..'z') | s) | 1.5)")
+        self.assertEqual(pat("[a; b]"), "(:: (a, (:: (b, []))))")
+        self.assertEqual(pat("()"), "()")
+        self.assertEqual(pat("true"), "true")
+
+    def test_let_patterns(self):
+        [item] = parse_implementation("let x, y = 1, 2")
+        self.assertEqual(show(item.bindings[0].pat), "(x, y)")
+        [item] = parse_implementation("let f (a, b) c = a")
+        self.assertEqual(show(item.bindings[0].expr), "(fun (a, b) c -> a)")
 
     def test_errors(self):
         for source in ["1 +", "let x = in x", "(a", "fun -> x", "f )"]:

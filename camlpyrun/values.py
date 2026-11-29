@@ -8,9 +8,12 @@ later on Marshal and Hashtbl.hash can behave exactly like the real thing:
   constant constructors      int
   float                      float
   string                     bytes
+  tuples, non-constant       Block(tag, fields)
+    constructors
   functions                  Closure or Prim
 
-Blocks (tuples, records, non-constant constructors) come in later steps.
+For instance the list [1; 2] is Block(0, [1, Block(0, [2, 0])]) and
+`Some (1, 2)` is Block(0, [Block(0, [1, 2])]).
 """
 
 import math
@@ -96,6 +99,20 @@ def format_float_g12(x):
     return s
 
 
+# -- Blocks ------------------------------------------------------------------
+
+class Block:
+    """A heap block: a tag (0..245) and a list of fields."""
+    __slots__ = ("tag", "fields")
+
+    def __init__(self, tag, fields):
+        self.tag = tag
+        self.fields = fields
+
+    def __repr__(self):
+        return "Block(%d, %r)" % (self.tag, self.fields)
+
+
 # -- Functions -------------------------------------------------------------
 
 class Closure:
@@ -126,26 +143,62 @@ UNORDERED = object()
 
 
 def compare(a, b, total):
-    """Polymorphic comparison, as caml_compare: returns -1, 0 or 1. When
-    `total` is false (for =, <, ...), comparisons involving nan return
-    UNORDERED; when true (for `compare`), nan is equal to itself and smaller
-    than any other float."""
-    if type(a) is float and type(b) is float:
-        if a < b:
-            return -1
-        if a > b:
+    """Polymorphic comparison, as caml_compare (runtime/compare.c): returns
+    -1, 0 or 1. When `total` is false (for =, <, ...), comparisons involving
+    nan return UNORDERED; when true (for `compare`), nan is equal to itself
+    and smaller than any other float.
+
+    Blocks are compared by tag, then size, then fields from left to right.
+    Like the runtime, this uses an explicit stack rather than recursion, so
+    that comparing long lists does not overflow the Python stack."""
+    stack = [(a, b)]
+    while stack:
+        a, b = stack.pop()
+        ta, tb = type(a), type(b)
+        if ta is int:
+            if tb is int:
+                if a != b:
+                    return -1 if a < b else 1
+                continue
+            return -1               # immediate < block
+        if tb is int:
             return 1
-        if a == b:
-            return 0
-        if not total:
-            return UNORDERED
-        # At least one nan
-        a_nan, b_nan = math.isnan(a), math.isnan(b)
-        if a_nan and b_nan:
-            return 0
-        return -1 if a_nan else 1
-    if type(a) is int and type(b) is int or type(a) is bytes and type(b) is bytes:
-        return -1 if a < b else (1 if a > b else 0)
-    if isinstance(a, (Closure, Prim)) or isinstance(b, (Closure, Prim)):
-        raise OCamlError("compare: functional value")
-    raise OCamlError("compare: unsupported values %r, %r" % (a, b))
+        if ta is Block and tb is Block:
+            if a is b and total:
+                continue
+            if a.tag != b.tag:
+                return -1 if a.tag < b.tag else 1
+            if len(a.fields) != len(b.fields):
+                return -1 if len(a.fields) < len(b.fields) else 1
+            # Push the fields so that the first one is compared first.
+            stack.extend(zip(reversed(a.fields), reversed(b.fields)))
+            continue
+        if ta is float and tb is float:
+            c = compare_floats(a, b, total)
+            if c != 0:
+                return c
+            continue
+        if ta is bytes and tb is bytes:
+            if a != b:
+                return -1 if a < b else 1
+            continue
+        if ta in (Closure, Prim) or tb in (Closure, Prim):
+            raise OCamlError("compare: functional value")
+        raise OCamlError("compare: unsupported values %r, %r" % (a, b))
+    return 0
+
+
+def compare_floats(a, b, total):
+    if a < b:
+        return -1
+    if a > b:
+        return 1
+    if a == b:
+        return 0
+    if not total:
+        return UNORDERED
+    # At least one nan
+    a_nan, b_nan = math.isnan(a), math.isnan(b)
+    if a_nan and b_nan:
+        return 0
+    return -1 if a_nan else 1

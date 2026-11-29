@@ -61,9 +61,9 @@ run_tests.py
    mini-prelude (`print_int`, `print_string`, ...). Parser follows the
    precedence table of the OCaml manual. Tail calls don't grow the stack;
    evaluation order matches ocamlc.
-4. **Data and matching:** tuples, lists, `match`/`function`, `as`,
-   or-patterns, `when`, `let rec`, `Match_failure`. Decide deep-recursion
-   strategy here (big thread stack + recursion limit).
+4. **Data and matching:** tuples, lists, `option`, `match`/`function`,
+   `as`, or-patterns, `when`, constant and range patterns, `Match_failure`
+   locations (as reported by ocamlc), polymorphic comparison on blocks.
 5. **Type declarations:** variants, records; tag computation (constant and
    non-constant constructors numbered separately), field indices,
    `{r with ...}`, paths.
@@ -137,6 +137,8 @@ run_tests.py
   normalisation/validation (deliberately not implemented).
 - [x] Step 3: core expressions. About 5 us per OCaml function call on
   CPython 3.14, i.e. the naive speed; optimisation comes later.
+- [x] Step 4: data and matching. Match_failure is still a Python-level
+  error, it becomes a real OCaml exception in step 6.
 
 ## Decisions (formerly open questions)
 
