@@ -1,6 +1,6 @@
 """Test runner.
 
-Each test is a file tests/NAME.ml with its expected standard output in
+First runs the unit tests (tests/test_*.py). Then the program tests: each test is a file tests/NAME.ml with its expected standard output in
 tests/NAME.expected. The test passes when running
 
     python3 -m camlpyrun tests/NAME.ml
@@ -14,6 +14,7 @@ import difflib
 import os
 import subprocess
 import sys
+import unittest
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.join(ROOT, "tests")
@@ -42,8 +43,16 @@ def run_test(ml_path):
     return None
 
 
+def run_unit_tests():
+    """Run tests/test_*.py; return the number of failures."""
+    suite = unittest.defaultTestLoader.discover(TESTS, top_level_dir=ROOT)
+    result = unittest.TextTestRunner(verbosity=0).run(suite)
+    return len(result.failures) + len(result.errors)
+
+
 def main(argv):
     pattern = argv[1] if len(argv) > 1 else ""
+    unit_failures = run_unit_tests() if not pattern else 0
     names = sorted(n for n in os.listdir(TESTS)
                    if n.endswith(".ml") and pattern in n)
     failures = 0
@@ -56,7 +65,7 @@ def main(argv):
             print("FAIL  " + name)
             print("      " + error.rstrip().replace("\n", "\n      "))
     print("%d passed, %d failed" % (len(names) - failures, failures))
-    return 1 if failures else 0
+    return 1 if failures or unit_failures else 0
 
 
 if __name__ == "__main__":

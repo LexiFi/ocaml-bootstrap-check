@@ -115,8 +115,23 @@ run_tests.py
 - **Generated `parsing/parser.ml`** (Menhir output, checked in) is trusted
   as-is; out of scope, stated openly.
 
+## Target and development setup
+
+- Target: **OCaml 5.5.2**. Sources are cloned (not committed) into `ocaml/`:
+  `git clone --depth 1 --branch 5.5.2 https://github.com/ocaml/ocaml.git ocaml`
+- A local opam switch (`opam switch create . ocaml-base-compiler.5.5.2`,
+  in `_opam/`) is used **only as a test oracle** during development (e.g.
+  `tools/compare_lexer.py`). It is never part of the bootstrap chain.
+- `python3 run_tests.py` runs the unit tests and the program tests.
+
+## Status
+
+- [x] Step 1: scaffolding
+- [x] Step 2: lexer. Agrees with the real lexer on all 2924 `.ml`/`.mli`
+  files of the 5.5.2 tree except 2 testsuite files exercising Unicode
+  normalisation/validation (deliberately not implemented).
+
 ## Open questions
 
-1. Target OCaml version (4.14 or a specific 5.x)?
-2. `.expected` files produced with a real OCaml, or written by hand?
-3. PyPy acceptable as a fallback? Minimum CPython version?
+1. `.expected` files produced with a real OCaml, or written by hand?
+2. PyPy acceptable as a fallback? Minimum CPython version?

@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+/ocaml/
+/_opam/
+tools/*.byte
+tools/*.cm*
