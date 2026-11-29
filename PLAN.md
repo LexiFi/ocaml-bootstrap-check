@@ -131,7 +131,76 @@ run_tests.py
   files of the 5.5.2 tree except 2 testsuite files exercising Unicode
   normalisation/validation (deliberately not implemented).
 
-## Open questions
+## Decisions (formerly open questions)
 
-1. `.expected` files produced with a real OCaml, or written by hand?
-2. PyPy acceptable as a fallback? Minimum CPython version?
+All three recommendations below were adopted (2026-11-30).
+
+### 1. Where do the `.expected` files come from?
+
+Each program test is `tests/NNN_name.ml` plus its expected output. Options:
+
+- **(a) Generated with the real OCaml** (the opam switch): run
+  `ocaml tests/NNN_name.ml` and save its output. Quick and correct by
+  construction. It also catches things that are easy to get wrong by hand:
+  float printing, `Printf` details, and especially **evaluation order**
+  (`ocamlc` evaluates function arguments, tuple components, etc. right to
+  left; a test like `f (print 1) (print 2)` checks that). It also guarantees
+  that every test is a well-typed OCaml program, which matters because our
+  interpreter does not type-check and would happily run ill-typed tests.
+- **(b) Written by hand.** The test suite then owes nothing to an existing
+  OCaml. Slower, error-prone, and misses the cases above.
+- **(c) Hybrid (recommended):** generate with OCaml, read the output before
+  committing it, and commit the `.expected` files. Running the tests never
+  needs OCaml; only adding or regenerating tests does. A script
+  (`tools/check_expected.py`) re-checks all committed files against OCaml.
+
+None of these weakens the bootstrap: test expectations never enter the
+bootstrap chain, and the final check is the byte-for-byte comparison with
+`boot/ocamlc`.
+
+### 2. Which Python(s)?
+
+**Speed.** A tree-walking interpreter on CPython running the whole compiler
+may take hours, possibly more; we will only know at step 20. PyPy is often
+several times faster on this kind of code.
+
+**Trust.** CPython is built from C source with a C compiler, which gives a
+clean story. PyPy is normally built by translating its RPython source with
+an existing Python (often PyPy itself), so it adds more binaries to trust.
+On the other hand, getting identical output under both CPython and PyPy is
+a cheap "diverse double compiling"-style check.
+
+**Minimum version.** The choice interacts with PyPy, whose language level
+lags behind CPython (3.11 at the time of my knowledge):
+
+- *3.10*: `match` statements (handy for dispatching on AST nodes), runs on
+  any recent PyPy, still shipped by some LTS distributions.
+- *3.11*: noticeably faster CPython, still PyPy-compatible, and plain
+  Python-to-Python calls no longer use the C stack, which makes deep
+  recursion (see Known risks) easier. Calls that go through C (builtins
+  calling back into Python, `__call__`) still do.
+- *3.12+*: no feature we need, and rules out PyPy for now.
+
+**Recommendation:** standard library only, no third-party packages;
+CPython 3.11 as the minimum and the reference; keep the code PyPy-compatible
+and use PyPy when speed matters; handle deep recursion with a large thread
+stack, which works on both. Ideally the final bootstrap run is done on both.
+
+### 3. Must stage 1 already be byte-identical? (new)
+
+Step 21 produces `ocamlc.stage1` by running the compiler in our interpreter;
+step 22 lets stage 1 rebuild itself and compares that with `boot/ocamlc`.
+
+The compiler draws fresh identifiers from global counters, so if our
+evaluation order differed from `ocamlc`'s, stage 1 could differ from
+`boot/ocamlc` while still being a correct compiler; stage 2 would then still
+match. So there are two possible success criteria:
+
+- **Stage 2 matches** (the classic fixpoint): required.
+- **Stage 1 already matches**: stronger, and catches interpreter bugs much
+  earlier and more precisely, but requires matching `ocamlc`'s evaluation
+  order everywhere.
+
+**Recommendation:** aim for stage 1 matching (match right-to-left evaluation
+order from the start, it costs little if done early), but treat stage 2 as
+the official criterion.
