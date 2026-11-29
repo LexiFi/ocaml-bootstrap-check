@@ -71,11 +71,21 @@ def show(e):
             return "[|%s|]" % "; ".join(show(x) for x in items)
         case S.PLazy(p):
             return "(lazy %s)" % show(p)
-        case S.Apply(f, args):
+        case S.Apply(f, args, None):
             return "(%s)" % " ".join(show(x) for x in [f] + args)
+        case S.Apply(f, args, labels):
+            return "(%s)" % " ".join(
+                [show(f)] + [label + (":" if label else "") + show(x)
+                             for label, x in zip(labels, args)])
         case S.Fun(params, body):
             return "(fun %s -> %s)" % (" ".join(show(p) for p in params),
                                        show(body))
+        case S.Param("", False, pat):
+            return show(pat)
+        case S.Param(label, optional, pat, default):
+            return "%s%s:%s%s" % ("?" if optional else "~", label, show(pat),
+                                  "" if default is None
+                                  else "=" + show(default))
         case S.Let(rec, bindings, body):
             return "(let%s %s in %s)" % (
                 " rec" if rec else "",
@@ -298,6 +308,17 @@ class TestPrecedence(unittest.TestCase):
         self.assertEqual(pat("lazy (Some x)"), "(lazy (Some x))")
         self.assertEqual(pat("lazy x :: t"), "(:: ((lazy x), t))")
         self.assertEqual(pat("M.C x"), "(M.C x)")
+
+    def test_labels(self):
+        self.check("f ~x ~y:1 ?z ?w:(g a) b",
+                   "(f ~x:x ~y:1 ?z:z ?w:(g a) b)")
+        self.check("f ~x:a.(0) ~y:r.f", "(f ~x:(Array.get a 0) ~y:r.f)")
+        self.check("f ~(x : int) ?(y : t)", "(f ~x:x ?y:y)")
+        self.check("fun ~x ?(y = 1) ?z:(a, b) ~(c : int) ?(d : int = 2) e -> x",
+                   "(fun ~x:x ?y:y=1 ?z:(a, b) ~c:c ?d:d=2 e -> x)")
+        self.check("fun ?x:(Some a = None) ~y:(b, c) -> a",
+                   "(fun ?x:(Some a)=None ~y:(b, c) -> a)")
+        self.check("let f ~x ?y () = x in f", "(let f = (fun ~x:x ?y:y () -> x) in f)")
 
     def test_errors(self):
         for source in ["1 +", "let x = in x", "(a", "fun -> x", "f )",

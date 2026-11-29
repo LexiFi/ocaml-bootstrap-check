@@ -33,3 +33,21 @@ let () = ignore ((p "a"; a).((p "i"; 0))); p "\n"
 let x = ref 0
 let () = (p "r"; x) := (p "v"; 1); p "\n"
 let _ = [| p "a"; p "b"; p "c" |]; p "\n"
+let nl () = print_newline ()
+let f ~x ~y = x + y
+let _ = f ~y:(p "y"; 1) ~x:(p "x"; 2); nl ()
+let _ = f ~x:(p "x"; 2) ~y:(p "y"; 1); nl ()
+let g ~x ~y z = x + y + z
+let _ = g (p "z"; 3) ~y:(p "y"; 1) ~x:(p "x"; 2); nl ()
+let _ = g ~y:(p "y"; 1) (p "z"; 3) ~x:(p "x"; 2); nl ()
+let h1 = g ~y:(p "y"; 1) (p "z"; 3);; nl ()
+let _ = h1 ~x:(p "x"; 2); nl ()
+let k = fun ~x -> p "K"; fun ~y -> x + y
+let _ = k ~y:(p "y"; 1) ~x:(p "x"; 2); nl ()
+let o ?(a = (p "d"; 1)) b = p "B"; a + b
+let _ = o (p "b"; 1); nl ()
+let _ = o ~a:(p "a"; 1) (p "b"; 1); nl ()
+let o2 ?a b c = 0
+let _ = o2 (p "b"; 1) (p "c"; 2); nl ()
+let pos ~x y = x - y
+let _ = pos (p "1"; 10) (p "2"; 1); nl ()

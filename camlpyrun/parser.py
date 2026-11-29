@@ -83,6 +83,10 @@ SIMPLE_EXPR_START = {
     "LBRACKETBAR", "WHILE", "FOR",
 }
 
+# Tokens starting a labelled argument (`~l`, `~l:e`, `?l`, `?l:e`), or a
+# labelled parameter.
+LABEL_START = {"LABEL", "OPTLABEL", "TILDE", "QUESTION"}
+
 # Prefix keywords of applications (they cannot start an argument).
 APPLICATION_KEYWORDS = {"ASSERT", "LAZY"}
 
@@ -334,12 +338,39 @@ class Parser:
             head = S.Variant(tag, arg)
         else:
             head = self.parse_simple_expr()
-        args = []
-        while self.kind() in SIMPLE_EXPR_START:
-            args.append(self.parse_simple_expr())
+        args, labels = [], []
+        while True:
+            k = self.kind()
+            if k in SIMPLE_EXPR_START:
+                labels.append("")
+                args.append(self.parse_simple_expr())
+            elif k in LABEL_START:
+                label, arg = self.parse_labelled_arg()
+                labels.append(label)
+                args.append(arg)
+            else:
+                break
         if args:
-            return S.Apply(head, args)
+            if all(label == "" for label in labels):
+                labels = None
+            return S.Apply(head, args, labels)
         return head
+
+    def parse_labelled_arg(self):
+        """`~l`, `~l:e`, `~(l : t)`, `?l`, `?l:e`, `?(l : t)`: return the
+        label ("~l" or "?l") and the expression."""
+        tok = self.advance()
+        prefix = "~" if tok.kind in ("LABEL", "TILDE") else "?"
+        if tok.kind in ("LABEL", "OPTLABEL"):
+            return prefix + tok.value, self.parse_simple_expr()
+        if self.accept("LPAREN"):           # ~(x : t)
+            name = self.expect("LIDENT").value
+            if self.accept("COLON"):
+                self.parse_core_type()
+            self.expect("RPAREN")
+        else:                               # ~x
+            name = self.expect("LIDENT").value
+        return prefix + name, S.Var(name)
 
     def parse_variant_tag(self):
         """`` `Name ``: return the name."""
@@ -551,7 +582,7 @@ class Parser:
         if k == "FUNCTION":
             cases = self.parse_cases()
             match = S.Match(S.Var(FUNCTION_PARAM), cases, location(tok))
-            return S.Fun([S.PVar(FUNCTION_PARAM)], match)
+            return S.Fun([S.Param("", False, S.PVar(FUNCTION_PARAM))], match)
         if k == "MATCH":
             scrutinee = self.parse_seq_expr()
             self.expect("WITH")
@@ -622,15 +653,52 @@ class Parser:
             self.parse_core_type()
 
     def parse_params(self):
-        """Function parameters: simple patterns, as many as there are.
+        """Function parameters, as many as there are: a list of Param.
         Locally abstract types `(type a b)` are skipped."""
         params = []
-        while self.kind() in SIMPLE_PATTERN_START:
-            if self.kind() == "LPAREN" and self.kind(1) == "TYPE":
+        while True:
+            k = self.kind()
+            if k == "LPAREN" and self.kind(1) == "TYPE":
                 self.skip_balanced()
-                continue
-            params.append(self.parse_simple_pattern())
-        return params
+            elif k in SIMPLE_PATTERN_START:
+                params.append(S.Param("", False, self.parse_simple_pattern()))
+            elif k in LABEL_START:
+                params.append(self.parse_labelled_param())
+            else:
+                return params
+
+    def parse_labelled_param(self):
+        """`~l`, `~l:p`, `~(l : t)`, `?l`, `?l:p`, `?(l [: t] [= e])`,
+        `?l:(p [: t] [= e])`."""
+        tok = self.advance()
+        optional = tok.kind in ("OPTLABEL", "QUESTION")
+        if tok.kind in ("LABEL", "OPTLABEL"):
+            label = tok.value
+            if optional and self.kind() == "LPAREN":
+                # ?l:(p = e) : the parentheses may hold a default
+                lparen = self.advance()
+                pat = self.parse_pattern()
+                if self.accept("COLON"):
+                    self.parse_core_type()
+                default = self.parse_expr() if self.accept("EQUAL") else None
+                self.expect("RPAREN")
+                return S.Param(label, True, relocate(pat, lparen), default)
+            return S.Param(label, optional, self.parse_simple_pattern())
+        if self.kind() == "LPAREN":
+            # ~(x : t), ?(x : t = e)
+            lparen = self.advance()
+            name_tok = self.expect("LIDENT")
+            if self.accept("COLON"):
+                self.parse_core_type()
+            default = None
+            if optional and self.accept("EQUAL"):
+                default = self.parse_expr()
+            self.expect("RPAREN")
+            pat = S.PVar(name_tok.value, location(lparen))
+            return S.Param(name_tok.value, optional, pat, default)
+        name_tok = self.expect("LIDENT")
+        return S.Param(name_tok.value, optional,
+                       S.PVar(name_tok.value, location(name_tok)))
 
     # -- patterns --------------------------------------------------------
 

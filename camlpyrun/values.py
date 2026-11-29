@@ -240,14 +240,29 @@ def format_exception(exn):
 
 # -- Functions -------------------------------------------------------------
 
-class Closure:
-    """A function value: parameter patterns, body and captured environment."""
-    __slots__ = ("params", "body", "env")
+# Marks a parameter of a partially applied closure that has no argument yet.
+MISSING = object()
 
-    def __init__(self, params, body, env):
+
+class Closure:
+    """A function value: parameters (syntax.Param), body and captured
+    environment.
+
+    A partially applied closure also has `filled`: the argument of each
+    parameter so far, or MISSING (arguments can come in any order, thanks to
+    labels); and `pending`: arguments, as (label, value), that were given
+    but are for the function this one returns. As in OCaml, parameters are
+    only bound (and default values of optional parameters computed) once
+    all of them have an argument."""
+    __slots__ = ("params", "body", "env", "labelled", "filled", "pending")
+
+    def __init__(self, params, body, env, filled=None, pending=None):
         self.params = params
         self.body = body
         self.env = env
+        self.labelled = any(p.label for p in params)
+        self.filled = filled
+        self.pending = pending
 
 
 class Prim:

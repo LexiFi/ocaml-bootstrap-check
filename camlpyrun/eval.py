@@ -15,7 +15,8 @@ right.
 from . import prims
 from . import syntax as S
 from .values import (DOUBLE_ARRAY_TAG, FORCING_TAG, FORWARD_TAG, LAZY_TAG,
-                     PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block, Closure,
+                     MISSING, PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block,
+                     Closure,
                      OCamlError, OCamlException, Prim, exception_slot,
                      hash_variant, location_exception, make_array)
 
@@ -333,7 +334,7 @@ def eval_expr(expr, env):
                 env = declare_extension_constructors([decl], env, None)
                 expr = body
 
-            case S.Apply(func, args):
+            case S.Apply(func, args, labels):
                 op = lazy_operator(func, args, env)
                 if op is not None:
                     # e1 && e2, e1 || e2: the second operand is in tail
@@ -343,18 +344,31 @@ def eval_expr(expr, env):
                         return 1 - is_and
                     expr = args[1]
                     continue
-                values = eval_right_to_left(args, env)
-                f = eval_expr(func, env)
-                # Apply all but the last call; the last one is a tail call.
-                while type(f) is Closure and len(values) > len(f.params):
-                    n = len(f.params)
-                    f = eval_expr(f.body, bind_params(f, values[:n]))
-                    values = values[n:]
-                if type(f) is Closure and len(values) == len(f.params):
-                    env = bind_params(f, values)
-                    expr = f.body
+                if labels is None:
+                    values = eval_right_to_left(args, env)
+                    f = eval_expr(func, env)
+                    assignment = None
                 else:
-                    return apply(f, values)
+                    f, values, assignment = eval_labelled_args(func, args,
+                                                               labels, env)
+                # Apply all but the last call; the last one is a tail call.
+                call_env = None
+                while type(f) is Closure:
+                    call_env, body, values, labels = saturate(
+                        f, values, labels, assignment)
+                    assignment = None
+                    if call_env is None:
+                        f = body            # partial application
+                        break
+                    if not values:
+                        break
+                    f = eval_expr(body, call_env)
+                if type(f) is Closure and call_env is not None and not values:
+                    env, expr = call_env, body
+                elif values:
+                    return apply(f, values, labels)
+                else:
+                    return f
 
             case _:
                 raise OCamlError("cannot evaluate %r" % (expr,))
@@ -378,7 +392,8 @@ def eval_lazy(e, env):
                 LAZY_TAG, FORWARD_TAG, FORCING_TAG)):
             return Block(FORWARD_TAG, [v])
         return v
-    return Block(LAZY_TAG, [Closure([S.PConstruct("()", None)], e, env)])
+    unit_param = S.Param("", False, S.PConstruct("()", None))
+    return Block(LAZY_TAG, [Closure([unit_param], e, env)])
 
 
 def select_case(cases, value, env):
@@ -440,38 +455,175 @@ def lazy_operator(func, args, env):
     return None
 
 
-def apply(f, args):
-    """Apply the function value `f` to the list of values `args`."""
+# -- Function application -----------------------------------------------------
+#
+# Labelled and optional arguments are matched with parameters at run time,
+# following what the type checker does at compile time (collect_apply_args
+# in typing/typecore.ml), with the parameters of the closure being applied
+# standing for the type of the function:
+#
+#   - each parameter, in order, takes the first argument with its label
+#     (the first unlabelled argument for an unlabelled parameter); `~l:e`
+#     given for an optional parameter `?l` is passed as `Some e`;
+#   - an optional parameter without an argument is "eliminated" (gets None)
+#     if an unlabelled argument remains to be matched at that point;
+#   - other parameters without an argument stay missing: the result is a
+#     partial application;
+#   - arguments not matched by any parameter are for the result of the
+#     function;
+#   - as an exception, if all arguments are unlabelled and there are at
+#     least as many of them as (non-optional) parameters, at least one of
+#     which is labelled, labels are ignored: arguments are matched in order,
+#     and optional parameters are eliminated.
+
+ELIMINATED = object()       # an optional parameter that gets None
+
+
+def label_name(label):
+    """"~l" or "?l" -> "l"; "" -> ""."""
+    return label[1:]
+
+
+def assign(params, filled, labels):
+    """Match arguments (given by their labels) with the parameters of a
+    closure (those still missing, if `filled` is not None). Returns a dict
+    mapping parameter indices to argument indices (or ELIMINATED), and the
+    list of the indices of the arguments left over, in order."""
+    missing = [i for i in range(len(params))
+               if filled is None or filled[i] is MISSING]
+    remaining = list(range(len(labels)))
+    assignment = {}
+    ignore_labels = (
+        all(label == "" for label in labels)
+        and any(params[i].label and not params[i].optional for i in missing)
+        and len(labels) >= sum(not params[i].optional for i in missing))
+    for i in missing:
+        if not remaining:
+            break
+        p = params[i]
+        if ignore_labels:
+            if p.optional:
+                assignment[i] = ELIMINATED
+            else:
+                assignment[i] = remaining.pop(0)
+            continue
+        for j in remaining:
+            if label_name(labels[j]) == p.label:
+                assignment[i] = j
+                remaining.remove(j)
+                break
+        else:
+            if p.optional and any(labels[j] == "" for j in remaining):
+                assignment[i] = ELIMINATED
+    return assignment, remaining
+
+
+def eval_labelled_args(func, args, labels, env):
+    """Evaluate the function and the arguments of an application with
+    labels. Returns the function, the values of the arguments, and their
+    assignment to the parameters of the function (if it is a closure), or
+    None.
+
+    As in ocamlc, arguments are evaluated right to left in the order of the
+    parameters they are matched with (whatever their order in the source),
+    after the arguments that are for the result of the function. To know
+    that order, the function is evaluated first, if this has no side effect
+    (it is a variable); otherwise, the arguments are evaluated right to left
+    in the order of the source, then the function."""
+    values = [None] * len(args)
+    if type(func) is S.Var:
+        f = eval_expr(func, env)
+        if type(f) is Closure:
+            assignment, leftover = assign(f.params, f.filled, labels)
+            matched = [assignment[i] for i in sorted(assignment)
+                       if assignment[i] is not ELIMINATED]
+            order = list(reversed(leftover)) + list(reversed(matched))
+            for j in order:
+                values[j] = eval_expr(args[j], env)
+            return f, values, assignment
+        return f, eval_right_to_left(args, env), None
+    values = eval_right_to_left(args, env)
+    return eval_expr(func, env), values, None
+
+
+def saturate(f, values, labels, assignment=None):
+    """Give arguments to the closure `f`. If all its parameters then have an
+    argument, returns the environment and body to evaluate, and the
+    arguments left over for the result (values, labels); otherwise returns
+    (None, partially applied closure, [], None). `assignment` is the result
+    of `assign` for these arguments if already known."""
+    params = f.params
+    n = len(params)
+    if f.filled is None and labels is None and not f.labelled:
+        # Fast path: no labels
+        if len(values) < n:
+            filled = values + [MISSING] * (n - len(values))
+            return None, Closure(params, f.body, f.env, filled), [], None
+        return bind_params(f, values[:n]), f.body, values[n:], None
+    if labels is None:
+        labels = [""] * len(values)
+    if assignment is None:
+        assignment, leftover = assign(params, f.filled, labels)
+    else:
+        used = set(assignment.values())
+        leftover = [j for j in range(len(values)) if j not in used]
+    filled = list(f.filled) if f.filled is not None else [MISSING] * n
+    for i, j in assignment.items():
+        if j is ELIMINATED:
+            filled[i] = 0                               # None
+        elif params[i].optional and labels[j].startswith("~"):
+            filled[i] = Block(0, [values[j]])           # Some v
+        else:
+            filled[i] = values[j]
+    rest = list(f.pending or []) + [(labels[j], values[j]) for j in leftover]
+    if any(v is MISSING for v in filled):
+        return None, Closure(params, f.body, f.env, filled, rest), [], None
+    rest_labels = [label for label, _ in rest]
+    rest_values = [v for _, v in rest]
+    if all(label == "" for label in rest_labels):
+        rest_labels = None
+    return bind_params(f, filled), f.body, rest_values, rest_labels
+
+
+def apply(f, values, labels=None):
+    """Apply the function value `f` to a list of values (with their labels,
+    see Apply in syntax.py)."""
     while True:
         if type(f) is Closure:
-            n = len(f.params)
-            if len(args) < n:
-                # Partial application: bind the first parameters now.
-                env = bind_params(f, args)
-                return Closure(f.params[len(args):], f.body, env)
-            result = eval_expr(f.body, bind_params(f, args[:n]))
-            args = args[n:]
+            call_env, body, values, labels = saturate(f, values, labels)
+            if call_env is None:
+                return body                 # partial application
+            result = eval_expr(body, call_env)
         elif type(f) is Prim:
-            args = list(f.args) + args
-            if len(args) < f.arity:
-                return Prim(f.name, f.arity, f.fn, tuple(args))
-            result = f.fn(*args[:f.arity])
-            args = args[f.arity:]
+            if labels is not None:
+                raise OCamlError("labelled arguments for primitive %s"
+                                 % f.name)
+            values = list(f.args) + values
+            if len(values) < f.arity:
+                return Prim(f.name, f.arity, f.fn, tuple(values))
+            result = f.fn(*values[:f.arity])
+            values = values[f.arity:]
         else:
             raise OCamlError("applying a non-function value %r" % (f,))
-        if not args:
+        if not values:
             return result
         f = result
 
 
 def bind_params(closure, values):
     """The environment in which to evaluate the body of `closure`, with its
-    first len(values) parameters bound to `values`."""
+    parameters bound to `values` (one per parameter). Default values of
+    optional parameters are computed here, in order, in the environment of
+    the previous parameters."""
     vars = {}
-    for pat, value in zip(closure.params, values):
-        if not match_pattern(pat, value, vars, closure.env):
-            raise match_failure(pat.loc)
-    return Env(vars, closure.env)
+    env = Env(vars, closure.env)
+    for p, value in zip(closure.params, values):
+        if p.default is not None:
+            value = (eval_expr(p.default, env) if value == 0
+                     else value.fields[0])
+        if not match_pattern(p.pat, value, vars, env):
+            raise match_failure(p.pat.loc)
+    return env
 
 
 # -- Patterns -----------------------------------------------------------------

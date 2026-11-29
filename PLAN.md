@@ -79,8 +79,12 @@ run_tests.py
    recursive values (`let rec l = 1 :: l`). Strings and bytes are both
    bytearray. Dotted names (`Array.get`) are plain names until step 9.
 8. **Labelled and optional arguments:** closures record parameter labels;
-   reordering, partial application, omitted optionals become `None` on full
-   application, `?(x = default)`.
+   arguments are matched at run time as the type checker does
+   (`collect_apply_args`), with the closure's parameters standing for the
+   function's type: reordering, partial application in any order,
+   eliminated optional arguments, labels omitted in total applications,
+   defaults computed when the function is fully applied. Arguments are
+   evaluated right to left in parameter order, as in ocamlc.
 
 ### Phase B: modules
 
@@ -157,6 +161,15 @@ run_tests.py
   unit (`Foo.E`); qualification by inner modules comes with step 9.
 - [x] Step 7: imperative features. `%lazy_force` is implemented in Python;
   with the real stdlib (step 13) it should go through CamlinternalLazy.
+- [x] Step 8: labels. Known approximations: (1) the evaluation order of
+  labelled arguments follows the parameters of the closure being applied
+  only if the function is a variable, and arguments for the closure it
+  returns are evaluated in source order; (2) a closure's parameters stand
+  for the function's type, so a function whose type has more arrows than
+  its syntax (e.g. `let f = g` where g has labels) behaves according to
+  the closure eventually reached, which agrees in well-typed programs
+  except in rare cases. Primitives don't accept labels yet (step 12,
+  `external` with labelled types).
 
 ## Decisions (formerly open questions)
 

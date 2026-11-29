@@ -113,15 +113,28 @@ class Lazy:
 
 @dataclass(slots=True)
 class Apply:
-    """Function application `func arg1 ... argn`, n >= 1."""
+    """Function application `func arg1 ... argn`, n >= 1. If some
+    arguments are labelled, `labels` gives the label of each argument:
+    "" (unlabelled), "~l" (`~l:e`) or "?l" (`?l:e`); otherwise it is None."""
     func: object
     args: list
+    labels: object = None
+
+
+@dataclass(slots=True)
+class Param:
+    """A function parameter: `p` (label ""), `~l:p`, `?l:p` or
+    `?l:(p = default)` (optional)."""
+    label: str
+    optional: bool
+    pat: object
+    default: object = None      # expression, for optional parameters
 
 
 @dataclass(slots=True)
 class Fun:
     """`fun p1 ... pn -> body`, n >= 1."""
-    params: list        # patterns
+    params: list        # of Param
     body: object
 
 
