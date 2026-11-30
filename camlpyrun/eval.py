@@ -593,10 +593,24 @@ def eval_expr(expr, env):
                     return hash_variant(tag)
                 return Block(0, [hash_variant(tag), eval_expr(arg, env)])
 
-            case S.Record(fields):
+            case S.Record(fields, None):
                 names = [name for name, _ in fields]
-                record = env.record_type(names, exact=expr.base is None)
-                return eval_record(expr, env, record, 0)
+                return eval_record(expr, env, env.record_type(names, True), 0)
+
+            case S.Record(fields, base):
+                # { base with ... }: the base is evaluated first; its
+                # record type is that of the result
+                b = eval_expr(base, env)
+                names = [name for name, _ in fields]
+                if type(b) is Block and b.rtype is not None and all(
+                        n.rpartition(".")[2] in b.rtype.names
+                        for n in names):
+                    record = b.rtype
+                else:
+                    record = env.record_type(
+                        names, False,
+                        len(b.fields) if type(b) is Block else None)
+                return eval_record(expr, env, record, 0, b)
 
             case S.Field(e, name):
                 r = eval_expr(e, env)
@@ -886,16 +900,17 @@ def eval_field(record, name, e, env):
     return eval_expr(e, env)
 
 
-def eval_record(record_expr, env, record, tag):
+def eval_record(record_expr, env, record, tag, base=None):
     """Evaluate `{ f1 = e1; ... }` or `{ base with f1 = e1; ... }` for the
-    given RecordType, as a block with the given tag.
+    given RecordType, as a block with the given tag. The value of the base,
+    if any, may be given (already evaluated).
 
     As in ocamlc, the base is evaluated first, then the fields in reverse
     order of the type definition (whatever their order in the source)."""
+    if record_expr.base is not None and base is None:
+        base = eval_expr(record_expr.base, env)
     if record.unboxed:
         # a single field: the record is its value
-        if record_expr.base is not None:
-            eval_expr(record_expr.base, env)
         name, e = record_expr.fields[0]
         return eval_field(record, name, e, env)
     if record_expr.base is None:
@@ -903,7 +918,6 @@ def eval_record(record_expr, env, record, tag):
             raise OCamlError("some record fields are undefined")
         fields = [None] * (record.offset + len(record.names))
     else:
-        base = eval_expr(record_expr.base, env)
         fields = list(base.fields)
     by_index = sorted((record.index(name), name, e)
                       for name, e in record_expr.fields)

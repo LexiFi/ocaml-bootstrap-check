@@ -225,11 +225,15 @@ run_tests.py
   ocamllex's output on lex/lexer.mll and on parsing/lexer.mll (the
   compiler's lexer, ~110 s). Ports of caml_lex_engine, caml_new_lex_engine
   and caml_parse_engine (`prim_engines.py`).
-- [ ] Step 20 (in progress): ocamlc runs in the interpreter
-  (`bootstrap/ocamlc.py`). It compiles camlinternalFormatBasics.ml{i}
-  (about 2 minutes): the .cmi is byte-identical to what a compiler without
-  zstd writes, the .cmo too except for the interface CRC, which digests the
-  .cmi file and so depends on compression.
+- [x] Step 20: ocamlc runs in the interpreter (`bootstrap/ocamlc.py`:
+  `prepare`, then `hello`, ~3 minutes): it compiles camlinternalFormatBasics,
+  stdlib, std_exit and a hello world, links them, and ocamlrun (built from
+  C) runs the result. Compared with the real ocamlc 5.5.2: .cmi files are
+  byte-identical to what it writes without zstd; .cmo files differ only by
+  the CRCs of interfaces (which digest the .cmi files, compressed or not);
+  in the executable, the CODE, DATA, PRIM and SYMB sections are identical,
+  CRCS differs for the same reason, and the launcher header contains the
+  configured installation path of ocamlrun.
   **To decide:** the real compiler and ocamlrun use zstd when available
   (configure), which changes CRCs embedded in .cmo files and executables.
   For byte-identical bootstrap outputs, probably configure without zstd.

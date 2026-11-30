@@ -7,9 +7,14 @@ interpreter.
     python3 bootstrap/ocamlc.py run [-- ARG...]
         Run the interpreted ocamlc with the given arguments (in the
         current directory).
+    python3 bootstrap/ocamlc.py hello
+        Compile a hello world with the interpreted ocamlc, compiling the
+        part of the standard library it needs first, and run it with
+        ocamlrun (in bootstrap/_build/hello; a few minutes).
 
 Needs a configured OCaml tree (cd ocaml && ./configure) with
-runtime/primitives (make runtime/primitives) and yacc/ocamlyacc.
+runtime/primitives and runtime/ocamlrun (make runtime/ocamlrun) and
+yacc/ocamlyacc (make yacc/ocamlyacc).
 """
 
 import os
@@ -126,7 +131,55 @@ def run(args):
         + ["--"] + args, env=dict(os.environ, PYTHONPATH=ROOT)).returncode
 
 
+def hello():
+    """Compile and run hello world with the interpreted ocamlc."""
+    sys.path.insert(0, ROOT)
+    from camlpyrun.driver import Stdlib, expand_module_aliases, read_source
+    stdlib = Stdlib()
+    directory = os.path.join(ROOT, "bootstrap", "_build", "hello")
+    os.makedirs(directory, exist_ok=True)
+
+    def put(name, text):
+        with open(os.path.join(directory, name), "w") as f:
+            f.write(text)
+    # The sources, preprocessed as by stdlib/Makefile
+    for name in ("camlinternalFormatBasics.ml", "camlinternalFormatBasics.mli",
+                 "std_exit.ml"):
+        put(name, read_source(path("stdlib", name)))
+    put("stdlib.ml", stdlib.source("stdlib"))
+    put("stdlib.mli",
+        expand_module_aliases(read_source(path("stdlib", "stdlib.mli"))))
+    put("hello.ml", 'let () = print_endline "Hello, world!"\n')
+    # runtime-launch-info (the header of executables): C, built by make
+    subprocess.run(["make", "-s", "-C", "stdlib", "runtime-launch-info"],
+                   cwd=OCAML, check=True)
+    shutil.copy(path("stdlib", "runtime-launch-info"), directory)
+    no_stdlib = ["-nostdlib", "-nopervasives"]
+    steps = [
+        no_stdlib + ["-c", "camlinternalFormatBasics.mli"],
+        no_stdlib + ["-c", "camlinternalFormatBasics.ml"],
+        no_stdlib + ["-no-alias-deps", "-w", "-49", "-c", "stdlib.mli"],
+        no_stdlib + ["-no-alias-deps", "-w", "-49", "-c", "stdlib.ml"],
+        ["-nostdlib", "-I", ".", "-c", "std_exit.ml"],
+        ["-nostdlib", "-I", ".", "-c", "hello.ml"],
+        no_stdlib + ["-I", ".", "camlinternalFormatBasics.cmo",
+                     "stdlib.cmo", "hello.cmo", "std_exit.cmo",
+                     "-o", "hello"],
+    ]
+    for args in steps:
+        print("+ ocamlc " + " ".join(args), flush=True)
+        if subprocess.run(
+                [sys.executable, "-m", "camlpyrun", "--hints", HINTS]
+                + sources() + ["--"] + args, cwd=directory,
+                env=dict(os.environ, PYTHONPATH=ROOT)).returncode != 0:
+            return 1
+    return subprocess.run([path("runtime", "ocamlrun"), "./hello"],
+                          cwd=directory).returncode
+
+
 def main(argv):
+    if argv[1:2] == ["hello"]:
+        return hello()
     if argv[1:2] == ["prepare"]:
         prepare()
         return 0
