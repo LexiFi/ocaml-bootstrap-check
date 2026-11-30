@@ -6,7 +6,8 @@ import math
 from . import prims
 from .prims import primitive
 from .values import (DOUBLE_ARRAY_TAG, EMPTY_ARRAY, FORCING_TAG, FORWARD_TAG,
-                     LAZY_TAG, Block, BoxedInt, Closure, Functor, Module, Prim,
+                     LAZY_TAG, Block, BoxedInt, Closure, Functor, Int32, Int64,
+                     Module, Nativeint, Prim,
                      make_array, wrap)
 
 
@@ -463,3 +464,41 @@ primitive("caml_raw_backtrace_length", 1)(lambda bt: 0)
 primitive("caml_raw_backtrace_next_slot", 1)(lambda slot: 0)
 primitive("caml_restore_raw_backtrace", 2)(lambda exn, bt: 0)
 primitive("caml_ml_debug_info_status", 1)(lambda _: 0)
+
+
+# -- Binary access to strings and bytes (little-endian, as on x86) ------------
+
+def make_binary_access(size, signed_box):
+    def get(s, i):
+        if not 0 <= i <= len(s) - size:
+            raise prims.invalid_argument("index out of bounds")
+        n = int.from_bytes(s[i:i + size], "little", signed=signed_box is not None)
+        return n if signed_box is None else signed_box(n)
+
+    def set_(s, i, v):
+        if not 0 <= i <= len(s) - size:
+            raise prims.invalid_argument("index out of bounds")
+        n = v if signed_box is None else v.value
+        s[i:i + size] = (n & ((1 << (8 * size)) - 1)).to_bytes(size, "little")
+        return 0
+    return get, set_
+
+
+for _size, _box in ((2, None), (4, Int32), (8, Int64)):
+    _get, _set = make_binary_access(_size, _box)
+    _bits = 8 * _size
+    for _p in ("%caml_bytes_get", "%caml_string_get", "caml_bytes_get",
+               "caml_string_get"):
+        primitive("%s%d" % (_p, _bits), 2)(_get)
+        primitive("%s%du" % (_p, _bits), 2)(_get)
+    for _p in ("%caml_bytes_set", "caml_bytes_set"):
+        primitive("%s%d" % (_p, _bits), 3)(_set)
+        primitive("%s%du" % (_p, _bits), 3)(_set)
+
+primitive("%bswap16", 1)(lambda n: ((n & 0xFF) << 8) | ((n >> 8) & 0xFF))
+primitive("%bswap_int32", 1)(lambda n: Int32(int.from_bytes(
+    (n.value & 0xFFFFFFFF).to_bytes(4, "little"), "big")))
+primitive("%bswap_int64", 1)(lambda n: Int64(int.from_bytes(
+    (n.value & ((1 << 64) - 1)).to_bytes(8, "little"), "big")))
+primitive("%bswap_native", 1)(lambda n: Nativeint(int.from_bytes(
+    (n.value & ((1 << 64) - 1)).to_bytes(8, "little"), "big")))

@@ -349,8 +349,12 @@ def lookup_primitive(name, arity):
         return Prim(name, arity, missing)
     table_arity, fn = PRIMITIVES[name]
     if table_arity != arity:
-        raise OCamlError("primitive %s has arity %d, not %d"
-                         % (name, table_arity, arity))
+        # Only an error if called: e.g. bigarray.ml declares primitives
+        # with dummy types, just so that they are linked.
+        def wrong_arity(*args):
+            raise OCamlError("primitive %s has arity %d, not %d"
+                             % (name, table_arity, arity))
+        return Prim(name, arity, wrong_arity)
     return Prim(name, arity, fn)
 
 
@@ -450,4 +454,5 @@ def prelude():
 
 
 # The other primitives are in these modules, which register them here.
-from . import hash, prim_format, prim_io, prim_misc  # noqa: E402,F401
+from . import (hash, marshal, prim_bigarray, prim_format, prim_io,  # noqa
+               prim_misc)
