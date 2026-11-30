@@ -36,14 +36,15 @@ class Token:
     anything else     None
     """
 
-    __slots__ = ("kind", "value", "file", "line", "col")
+    __slots__ = ("kind", "value", "file", "line", "col", "end_col")
 
-    def __init__(self, kind, value, file, line, col):
+    def __init__(self, kind, value, file, line, col, end_col=None):
         self.kind = kind
         self.value = value
         self.file = file
         self.line = line
         self.col = col
+        self.end_col = end_col      # column after the token (same line)
 
     def __repr__(self):
         if self.value is None:
@@ -226,7 +227,8 @@ class Lexer:
         self.bol = end
 
     def token(self, kind, value, start, line, bol):
-        return Token(kind, value, self.file, line, start - bol)
+        return Token(kind, value, self.file, line, start - bol,
+                     self.pos - bol)
 
     # -- main entry point ------------------------------------------------
 

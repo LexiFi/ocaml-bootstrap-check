@@ -12,11 +12,14 @@ components of tuples and constructor arguments, are evaluated right to left
 right.
 """
 
+import os
+
 from . import prims
 from . import syntax as S
 from .values import (DOUBLE_ARRAY_TAG, FORCING_TAG, FORWARD_TAG, LAZY_TAG,
                      MISSING, PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block,
-                     Closure, Functor, FunctorSig, Module, Signature,
+                     Closure, Functor, FunctorSig, LocPrim, Module,
+                     Signature, ocaml_string,
                      OCamlError, OCamlException, Prim, exception_slot,
                      hash_variant, location_exception, make_array)
 
@@ -291,11 +294,13 @@ def eval_expr(expr, env):
             case S.Const(value):
                 return value
 
-            case S.Var(name, None):
-                return env.lookup(name)
+            case S.Var(name, None, loc):
+                v = env.lookup(name)
+                return location_value(v.kind, loc) if type(v) is LocPrim else v
 
-            case S.Var(name, path):
-                return lookup_component(env.module_path(path), "", name)
+            case S.Var(name, path, loc):
+                v = lookup_component(env.module_path(path), "", name)
+                return location_value(v.kind, loc) if type(v) is LocPrim else v
 
             case S.Construct(name, arg):
                 c = env.constructor(name)
@@ -443,7 +448,14 @@ def eval_expr(expr, env):
                         return 1 - is_and
                     expr = args[1]
                     continue
-                if labels is None:
+                if labels is None and is_apply_operator(func, args, env):
+                    # x |> f and f @@ x are compiled as f x by ocamlc: x is
+                    # evaluated first, then f.
+                    x, f = args if func.name == "|>" else reversed(args)
+                    values = [eval_expr(x, env)]
+                    f = eval_expr(f, env)
+                    assignment = None
+                elif labels is None:
                     values = eval_right_to_left(args, env)
                     f = eval_expr(func, env)
                     assignment = None
@@ -535,6 +547,35 @@ def eval_right_to_left(exprs, env):
     return values
 
 
+def is_apply_operator(func, args, env):
+    """Is this a full application of %revapply (|>) or %apply (@@)?"""
+    if type(func) is not S.Var or len(args) != 2 or \
+            func.name not in ("|>", "@@"):
+        return False
+    f = eval_expr(func, env)
+    return (type(f) is Prim and not f.args
+            and f.name == ("%revapply" if func.name == "|>" else "%apply"))
+
+
+def location_value(kind, loc):
+    """The value of __LOC__ and the like at location `loc` (as computed
+    by Translprim.lambda_of_loc)."""
+    file, line, start, end = loc
+    if kind == "FILE":
+        return ocaml_string(file)
+    if kind == "LINE":
+        return line
+    if kind == "LOC":
+        return ocaml_string('File "%s", line %d, characters %d-%d'
+                            % (file, line, start, end))
+    if kind == "POS":
+        return Block(0, [ocaml_string(file), line, start, end])
+    if kind == "MODULE":
+        name = os.path.basename(file).split(".")[0]
+        return ocaml_string(name[:1].upper() + name[1:])
+    raise OCamlError("unsupported primitive %%loc_%s" % kind)
+
+
 LAZY_OPERATOR_NAMES = {"&&", "||", "&", "or"}
 
 
@@ -545,10 +586,10 @@ def lazy_operator(func, args, env):
     TODO (step 12): in OCaml, only a direct use of the identifier bound by
     the `external` declaration is lazy; `let ( &&& ) = ( && )` is strict.
     """
-    if (type(func) is not S.Var or len(args) != 2 or func.path is not None
+    if (type(func) is not S.Var or len(args) != 2
             or func.name not in LAZY_OPERATOR_NAMES):
         return None
-    f = env.lookup(func.name)
+    f = eval_expr(func, env)
     if type(f) is Prim and not f.args and f.name in ("%sequand", "%sequor"):
         return f.name
     return None
@@ -886,6 +927,8 @@ def eval_items(items, env, path):
                           env)
             case S.STypeExtension(decls):
                 env = declare_extension_constructors(decls, env, path)
+            case S.SExternal(name, params, prim):
+                env = Env({name: make_external(prim, params)}, env)
             case S.SModule(name, mexpr):
                 module = eval_module_expr(mexpr, env, subpath(path, name))
                 env = Env({MODULE + name: module}, env)
@@ -904,6 +947,24 @@ def eval_items(items, env, path):
         if exported:
             exports.update(env.vars)
     return env, exports
+
+
+def make_external(prim, params):
+    """The value of `external name : type = "prim"`, where the type has the
+    given parameters ((label, optional) pairs)."""
+    if not params:
+        if not prim.startswith("%loc_"):
+            raise OCamlError("external %s without parameters" % prim)
+        return LocPrim(prim[len("%loc_"):])
+    p = prims.lookup_primitive(prim, len(params))
+    if all(label == "" for label, _ in params):
+        return p
+    # With labels: a closure calling the primitive.
+    names = ["x%d" % i for i in range(len(params))]
+    fun_params = [S.Param(label, optional, S.PVar(name))
+                  for (label, optional), name in zip(params, names)]
+    body = S.Apply(S.Const(p), [S.Var(name) for name in names])
+    return Closure(fun_params, body, Env({}, None))
 
 
 def subpath(path, name):

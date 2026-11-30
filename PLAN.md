@@ -102,8 +102,9 @@ run_tests.py
 
 ### Phase C: the real stdlib
 
-12. `external` declarations linked to `prims.py`: 63-bit ints, `Bytes` as
-    `bytearray`, C-style float formatting, buffered channels.
+12. `external` declarations linked to `prims.py` (arity from the arrows of
+    the type; labelled externals; unimplemented primitives fail when
+    called), `%loc_*` (`__LOC__`...), evaluation order of `|>` and `@@`.
 13. Load the real `stdlib.ml` and modules. *Milestone: earlier tests pass on
     the real stdlib.*
 14. **Format strings:** convert string literals to formats at run time via the
@@ -194,6 +195,8 @@ run_tests.py
   Classes and objects are not supported.
 - [x] Step 11: compilation units (`driver.py`). Multi-file tests are
   directories `tests/NAME/` with a `files` list.
+- [x] Step 12: `external`. The stdlib uses about 120 `%` primitives and
+  about 300 `caml_` ones; they get implemented as step 13 needs them.
 
 ## Decisions (formerly open questions)
 

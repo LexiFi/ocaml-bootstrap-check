@@ -10,7 +10,8 @@ import math
 import sys
 
 from .values import (FORCING_TAG, FORWARD_TAG, LAZY_TAG, MAX_INT,
-                     PREDEFINED_SLOTS, UNORDERED, Block, OCamlException, Prim,
+                     PREDEFINED_SLOTS, UNORDERED, Block, OCamlError,
+                     OCamlException, Prim,
                      compare, exception_slot, make_array,
                      format_float_g12, ocaml_string, predefined_exception,
                      wrap)
@@ -246,8 +247,12 @@ PRIMITIVES = {
     "%raise": (1, raise_exception),
     "%reraise": (1, raise_exception),
     "%raise_notrace": (1, raise_exception),
+    # Application (see also eval.py, for their evaluation order)
+    "%apply": (2, lambda f, x: apply(f, [x])),
+    "%revapply": (2, lambda x, f: apply(f, [x])),
     # Misc
     "%identity": (1, lambda a: a),
+    "%opaque": (1, lambda a: a),
     "%ignore": (1, lambda a: 0),
 }
 
@@ -262,6 +267,21 @@ def div_by_zero_float(a, b):
 
 def make_prim(name):
     arity, fn = PRIMITIVES[name]
+    return Prim(name, arity, fn)
+
+
+def lookup_primitive(name, arity):
+    """The primitive `name` of an `external` declaration whose type has
+    `arity` arrows. A primitive that is not implemented only raises an
+    error when called, so that declaring it is harmless."""
+    if name not in PRIMITIVES:
+        def missing(*args):
+            raise OCamlError("primitive %s is not implemented" % name)
+        return Prim(name, arity, missing)
+    table_arity, fn = PRIMITIVES[name]
+    if table_arity != arity:
+        raise OCamlError("primitive %s has arity %d, not %d"
+                         % (name, table_arity, arity))
     return Prim(name, arity, fn)
 
 
@@ -319,6 +339,7 @@ PRELUDE_PRIMITIVES = {
     "Bytes.length": "%bytes_length", "Bytes.get": "%bytes_safe_get",
     "Bytes.set": "%bytes_safe_set", "Bytes.create": "caml_create_bytes",
     "Lazy.force": "%lazy_force",
+    "|>": "%revapply", "@@": "%apply",
 }
 
 PRELUDE_FUNCTIONS = {

@@ -30,9 +30,11 @@ class Const:
 @dataclass(slots=True)
 class Var:
     """A value identifier, e.g. `x`, `( + )` or `M.N.x` (then `path` is
-    ("M", "N"))."""
+    ("M", "N")). `loc` is (file, line, start column, end column), for
+    __LOC__ and the like."""
     name: str
     path: object = None     # tuple of module names, or None
+    loc: object = None
 
 
 @dataclass(slots=True)
@@ -516,6 +518,15 @@ class SException:
     of the existing constructor)."""
     decl: object        # ConstructorDecl
     alias: object = None
+
+
+@dataclass(slots=True)
+class SExternal:
+    """`external name : type = "prim" ...`. `params` describes the
+    parameters given by the type: a list of (label, optional)."""
+    name: str
+    params: list
+    prim: str
 
 
 @dataclass(slots=True)

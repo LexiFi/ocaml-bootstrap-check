@@ -297,6 +297,16 @@ class Functor:
         self.result_sigs = result_sigs
 
 
+class LocPrim:
+    """The value of an `external` with a %loc_ primitive and no
+    parameter (__FILE__, __LINE__, __LOC__, __MODULE__, __POS__): it stands
+    for the location of each of its uses. `kind` is e.g. "LOC"."""
+    __slots__ = ("kind",)
+
+    def __init__(self, kind):
+        self.kind = kind
+
+
 # Marks a parameter of a partially applied closure that has no argument yet.
 MISSING = object()
 

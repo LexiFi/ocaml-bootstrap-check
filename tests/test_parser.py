@@ -444,5 +444,23 @@ class TestTypeDeclarations(unittest.TestCase):
         self.assertEqual((e.constructors, e.fields), (None, None))
 
 
+class TestExternals(unittest.TestCase):
+
+    def params(self, type_):
+        [item] = parse_implementation('external f : %s = "p" "q" [@@noalloc]'
+                                      % type_)
+        return item.params, item.prim
+
+    def test_arity(self):
+        self.assertEqual(self.params("int -> int"), ([("", False)], "p"))
+        self.assertEqual(len(self.params("int -> (int -> int)")[0]), 2)
+        self.assertEqual(len(self.params("(int -> int) -> int")[0]), 1)
+        self.assertEqual(len(self.params("int -> int * (int -> int)")[0]), 1)
+        self.assertEqual(len(self.params("'a. 'a -> ('a -> 'b) list")[0]), 1)
+        self.assertEqual(self.params("string")[0], [])
+        self.assertEqual(self.params("x:int -> ?y:int -> unit -> t")[0],
+                         [("x", False), ("y", True), ("", False)])
+
+
 if __name__ == "__main__":
     unittest.main()

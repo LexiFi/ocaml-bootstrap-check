@@ -224,6 +224,22 @@ class Parser:
             if extension is not None:
                 return extension
             return S.SType(self.parse_type_declarations())
+        if k == "EXTERNAL":
+            self.advance()
+            self.skip_attributes()
+            if self.accept("LPAREN"):
+                name = operator_name(self.advance())
+                self.expect("RPAREN")
+            else:
+                name = self.expect("LIDENT").value
+            self.expect("COLON")
+            params = self.parse_poly_type()
+            self.expect("EQUAL")
+            prim = self.expect("STRING").value[0]   # the bytecode primitive
+            while self.accept("STRING"):
+                pass
+            self.skip_attributes(("LBRACKETATAT",))
+            return S.SExternal(name, params, prim)
         if k == "EXCEPTION":
             self.advance()
             self.skip_attributes()
@@ -474,7 +490,9 @@ class Parser:
                 names.append(self.advance().value)
             elif k1 == "LIDENT":
                 self.advance()
-                return S.Var(self.advance().value, tuple(names))
+                tok = self.advance()
+                return S.Var(tok.value, tuple(names),
+                             (tok.file, tok.line, tok.col, tok.end_col))
             elif k1 == "LPAREN":
                 self.advance()
                 lparen = self.advance()
@@ -508,7 +526,8 @@ class Parser:
         if k == "FALSE":
             return S.Construct("false", None)
         if k == "LIDENT":
-            return S.Var(tok.value)
+            return S.Var(tok.value, None,
+                         (tok.file, tok.line, tok.col, tok.end_col))
         if k == "UIDENT":
             self.pos -= 1
             return self.parse_uident_expr()
@@ -1236,6 +1255,9 @@ class Parser:
 
     # -- type expressions (parsed and dropped) ----------------------------
 
+    # The functions parsing types return the parameters of the type, as
+    # given by its arrows (for `external`): a list of (label, optional).
+
     def parse_poly_type(self):
         """A type, possibly with explicit polymorphism: `'a 'b. t`."""
         i = 0
@@ -1245,44 +1267,48 @@ class Parser:
         if i > 0 and self.kind(i) == "DOT":
             for _ in range(i + 1):
                 self.advance()
-        self.parse_core_type()
+        return self.parse_core_type()
 
     def parse_core_type(self):
         """`t as 'a` and below."""
-        self.parse_arrow_type()
+        params = self.parse_arrow_type()
         while self.accept("AS"):
             self.expect("QUOTE")
             self.advance()
+        return params
 
     def parse_arrow_type(self):
         """`[label:] t1 -> t2` (right associative) and below."""
-        labelled = False
+        label, optional = "", False
         if self.kind() == "LIDENT" and self.kind(1) == "COLON":
+            label = self.advance().value
             self.advance()
-            self.advance()
-            labelled = True
-        elif self.accept("OPTLABEL"):
-            labelled = True
+        elif self.kind() == "OPTLABEL":
+            label, optional = self.advance().value, True
         elif (self.kind() == "QUESTION" and self.kind(1) == "LIDENT"
               and self.kind(2) == "COLON"):
-            for _ in range(3):
-                self.advance()
-            labelled = True
-        self.parse_tuple_type()
+            self.advance()
+            label, optional = self.advance().value, True
+            self.advance()
+        params = self.parse_tuple_type()
         if self.accept("MINUSGREATER"):
-            self.parse_arrow_type()
-        elif labelled:
+            return [(label, optional)] + self.parse_arrow_type()
+        if label:
             self.error("expected ->")
+        # `(a -> b)`: parentheses don't count, `t -> (a -> b)` has arity 2
+        return params
 
     def parse_tuple_type(self):
         """`t1 * ... * tn`"""
-        self.parse_app_type()
+        params = self.parse_app_type()
         while self.accept("STAR"):
             self.parse_app_type()
+            params = []
+        return params
 
     def parse_app_type(self):
         """An atomic type followed by type constructors: `int list option`."""
-        self.parse_atom_type()
+        params = self.parse_atom_type()
         while True:
             self.skip_attributes()
             if self.kind() in ("LIDENT", "UIDENT"):
@@ -1291,7 +1317,8 @@ class Parser:
                 self.advance()
                 self.parse_type_path()
             else:
-                return
+                return params
+            params = []
 
     def parse_type_path(self):
         """`t`, `M.t`, `M.N.t`, `M(N).t`"""
@@ -1312,12 +1339,14 @@ class Parser:
         elif k == "LPAREN":
             if self.kind(1) == "MODULE":
                 self.skip_balanced()        # (module S with type ...)
-                return
+                return []
             self.advance()
-            self.parse_poly_type()
+            params = self.parse_poly_type()
             while self.accept("COMMA"):
                 self.parse_core_type()
+                params = []
             self.expect("RPAREN")
+            return params
         elif k in ("LIDENT", "UIDENT"):
             self.parse_type_path()
         elif k == "HASH":
@@ -1330,6 +1359,7 @@ class Parser:
             self.skip_object_type()
         else:
             self.error("expected a type")
+        return []
 
     def skip_object_type(self):
         """`< m1 : t1; ...; .. >`"""
