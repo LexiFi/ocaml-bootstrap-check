@@ -132,9 +132,13 @@ def prepare():
     write("bytecomp/opcodes.ml", out)
 
 
-def run(args):
-    """Run the interpreted ocamlc."""
-    return subprocess.run(interpreter() + args,
+def run(args, argv0=None):
+    """Run the interpreted ocamlc (with the program name argv0, if given:
+    its Sys.argv.(0))."""
+    command = interpreter()
+    if argv0 is not None:
+        command = command[:3] + ["--argv0", argv0] + command[3:]
+    return subprocess.run(command + args,
                           env=dict(os.environ, PYTHONPATH=ROOT)).returncode
 
 

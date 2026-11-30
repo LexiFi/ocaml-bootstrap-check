@@ -125,6 +125,8 @@ def compare():
                 continue
             path = os.path.join(directory, f)
             relative = os.path.relpath(path, STAGE1)
+            if relative in ("boot/ocamlc", "boot/ocamllex"):
+                continue        # the scripts standing for them
             reference = os.path.join(REF, relative)
             if not os.path.exists(reference):
                 missing += 1

@@ -300,10 +300,11 @@ def prepare(paths, stdlib):
     return program, sources
 
 
-def run_files(paths, stdlib=None, args=()):
+def run_files(paths, stdlib=None, args=(), argv0=None):
     """Run the program made of the given .ml files, in that order, with the
-    given command-line arguments."""
-    prim_io.set_argv([program_name(paths)] + list(args))
+    given command-line arguments (and program name `argv0`, by default
+    that of the last file without extension)."""
+    prim_io.set_argv([argv0 or program_name(paths)] + list(args))
     if stdlib is not None:
         program, sources = prepare(paths, stdlib)
         for path, text in sources:

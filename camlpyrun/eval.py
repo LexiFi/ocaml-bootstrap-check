@@ -808,7 +808,15 @@ def eval_expr(expr, env):
 
         elif t is S.Match:
             if expr.exn_cases is None:
-                value = eval_expr(expr.scrutinee, env)
+                scrutinee = expr.scrutinee
+                if type(scrutinee) is S.Tuple:
+                    # match (e1, ..., en) with ...: ocamlc evaluates the
+                    # components left to right (Matching.for_multiple_match;
+                    # with exception cases, right to left, as tuples)
+                    value = Block(0, [eval_expr(e, env)
+                                      for e in scrutinee.items])
+                else:
+                    value = eval_expr(scrutinee, env)
             else:
                 # match ... with exception p -> ...: only exceptions
                 # raised by the scrutinee are caught.

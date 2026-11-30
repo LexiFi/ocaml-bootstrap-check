@@ -22,4 +22,4 @@ if socket:
     sys.exit(client.main([sys.argv[0], socket] + args, argv0))
 sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
 import ocamlc  # noqa: E402
-sys.exit(ocamlc.run(args))
+sys.exit(ocamlc.run(args, argv0))

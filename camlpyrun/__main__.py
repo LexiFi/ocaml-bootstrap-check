@@ -1,13 +1,14 @@
 """Command-line entry point:
 
-    python3 -m camlpyrun [--stdlib DIR | --prelude] [--hints FILE]
+    python3 -m camlpyrun [--stdlib DIR | --prelude] [--hints FILE] [--argv0 NAME]
                          FILE.ml... [-- ARG...]
 
 Runs the program made of the given .ml files, in link order (see
 driver.py), with the standard library from the OCaml sources in DIR
 (default: ocaml/stdlib in this repository), or with the small Python prelude
 of prims.py instead (--prelude). The ARGs are the program's command-line
-arguments (Sys.argv). --hints: see eval.load_hints.
+arguments (Sys.argv; --argv0: the program name). --hints: see
+eval.load_hints.
 
     python3 -m camlpyrun --serve SOCKET [OPTIONS] FILE.ml...
 
@@ -33,7 +34,7 @@ RECURSION_LIMIT = 1_000_000
 
 def main(argv):
     args = argv[1:]
-    stdlib_dir, prelude, serve_socket = None, False, None
+    stdlib_dir, prelude, serve_socket, argv0 = None, False, None, None
     while args and args[0].startswith("--"):
         option = args.pop(0)
         if option == "--prelude":
@@ -44,6 +45,8 @@ def main(argv):
             stdlib_dir = args.pop(0)
         elif option == "--hints" and args:
             load_hints(args.pop(0))
+        elif option == "--argv0" and args:
+            argv0 = args.pop(0)
         else:
             args = []
     if os.environ.get("CAMLPYRUN_ORACLE"):
@@ -64,7 +67,7 @@ def main(argv):
         from .server import serve
         return with_big_stack(lambda: serve(serve_socket, args, stdlib))
     return with_big_stack(
-        lambda: execute(lambda: run_files(args, stdlib, program_args)))
+        lambda: execute(lambda: run_files(args, stdlib, program_args, argv0)))
 
 
 def with_big_stack(fn):
