@@ -5,3 +5,4 @@ __pycache__/
 tools/*.byte
 tools/*.cm*
 /bootstrap/_build/
+/ocaml_ref/

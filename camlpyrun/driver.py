@@ -160,6 +160,7 @@ class Program:
     def __init__(self, stdlib=None):
         self.units = {}         # MODULE + name -> Module
         self.stdlib = stdlib
+        self.parsed = {}        # path -> (items, module names mentioned)
         if stdlib is not None:
             # As in a new process: the ids of exceptions (and objects) are
             # allocated from 0 (the Python prelude may have used some).
@@ -173,6 +174,18 @@ class Program:
         if pervasives:
             env = Env(self.units[MODULE + "Stdlib"].vars, env)    # open
         return env
+
+    def parse(self, path, text):
+        """The items of a source file (structure, or signature for a .mli)
+        and the names of the modules it mentions (see deps.py), computed
+        once."""
+        if path not in self.parsed:
+            if path.endswith(".mli"):
+                items = parse_interface(text, path)
+            else:
+                items = parse_implementation(text, path)
+            self.parsed[path] = (items, free_module_names(items))
+        return self.parsed[path]
 
     def load(self, path, text=None, name=None, pervasives=True):
         """Run the compilation unit of the .ml file `path`; return its
@@ -190,16 +203,16 @@ class Program:
             # come later in the link order).
             evaluator.UNIT_FILES[name] = os.path.splitext(path)[0]
             module = LazyModule(lambda: interface_module(
-                parse_interface(text, path), env))
+                self.parse(path, text)[0], env))
             self.units[MODULE + name] = module
             return module
-        items = parse_implementation(text, path)
+        items, mentioned = self.parse(path, text)
         evaluator.UNIT_FILES[name] = os.path.splitext(path)[0]
-        evaluator.FILE_UNITS[path] = free_module_names(items)
+        evaluator.FILE_UNITS[path] = mentioned
         module = Module(eval_items(items, env, name)[1])
         interface = os.path.splitext(path)[0] + ".mli"
         if os.path.exists(interface):
-            items = parse_interface(read_source(interface), interface)
+            items = self.parse(interface, read_source(interface))[0]
             module = coerce(module, eval_signature(items, env))
         self.units[MODULE + name] = module
         if name == "CamlinternalLazy":
@@ -225,7 +238,7 @@ class Program:
                 env = self.initial_env()
                 self.units[MODULE + name] = LazyModule(
                     lambda text=text, path=interface, env=env:
-                    interface_module(parse_interface(text, path), env))
+                    interface_module(self.parse(path, text)[0], env))
 
     def link_stdlib(self, sources):
         """Load the units of the standard library used by the program made
@@ -234,23 +247,23 @@ class Program:
         aliases = stdlib.aliases()
         index = {name: b for b, name in zip(stdlib.basenames,
                                             stdlib.unit_names)}
-        parsed = {}
+        def path_of(basename):
+            return os.path.join(stdlib.directory, basename + ".ml")
 
         def uses(basename):
-            if basename not in parsed:
-                parsed[basename] = parse_implementation(
-                    stdlib.source(basename), basename + ".ml")
-            return unit_uses(parsed[basename], stdlib.pervasives(basename))
+            mentioned = self.parse(path_of(basename),
+                                   stdlib.source(basename))[1]
+            return unit_uses(mentioned, stdlib.pervasives(basename))
 
-        def unit_uses(items, pervasives=True):
-            names = free_module_names(items)
+        def unit_uses(mentioned, pervasives=True):
+            names = set(mentioned)
             if pervasives:
                 names.add("Stdlib")
             return {aliases.get(n, n) for n in names} & set(index)
 
         needed = {"Stdlib"}
         for path, text in sources:
-            needed |= unit_uses(parse_implementation(text, path))
+            needed |= unit_uses(self.parse(path, text)[1])
         todo = list(needed)
         while todo:
             for name in uses(index[todo.pop()]):
@@ -259,8 +272,7 @@ class Program:
                     todo.append(name)
         for basename, name in zip(stdlib.basenames, stdlib.unit_names):
             if name in needed:
-                path = os.path.join(stdlib.directory, basename + ".ml")
-                self.load(path, stdlib.source(basename), name,
+                self.load(path_of(basename), stdlib.source(basename), name,
                           stdlib.pervasives(basename))
 
 
