@@ -276,22 +276,35 @@ class Program:
                           stdlib.pervasives(basename))
 
 
+def program_name(paths):
+    """Sys.argv.(0): the name of the last file, without .ml, as for an
+    executable built from it."""
+    return os.path.splitext(paths[-1])[0]
+
+
+def prepare(paths, stdlib):
+    """A Program for the given .ml files, with the units of the standard
+    library it uses (not run yet), and the list of sources to run, as (path,
+    text), including std_exit.ml."""
+    program = Program(stdlib)
+    sources = [(p, read_source(p)) for p in paths]
+    sources.append(("std_exit.ml", read_source(
+        os.path.join(stdlib.directory, "std_exit.ml"))))
+    program.link_stdlib(sources)
+    program.declare_interfaces(paths)
+    return program, sources
+
+
 def run_files(paths, stdlib=None, args=()):
     """Run the program made of the given .ml files, in that order, with the
-    given command-line arguments (Sys.argv.(0) is the name of the last
-    file, without .ml, as for an executable built from it)."""
-    prim_io.argv[:] = [ocaml_string(os.path.splitext(paths[-1])[0])] + \
-        [ocaml_string(a) for a in args]
-    program = Program(stdlib)
+    given command-line arguments."""
+    prim_io.set_argv([program_name(paths)] + list(args))
     if stdlib is not None:
-        sources = [(p, read_source(p)) for p in paths]
-        sources.append(("std_exit.ml", read_source(
-            os.path.join(stdlib.directory, "std_exit.ml"))))
-        program.link_stdlib(sources)
-        program.declare_interfaces(paths)
+        program, sources = prepare(paths, stdlib)
         for path, text in sources:
             program.load(path, text)
     else:
+        program = Program(None)
         for path in paths:
             program.load(path)
     return program

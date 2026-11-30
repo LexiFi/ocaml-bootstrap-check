@@ -464,13 +464,23 @@ def naked_pointers_checked(_):
     return 0
 
 
-# The program's argv (set by the driver) and executable name.
+# The program's argv (set by the driver, see set_argv): as in the runtime,
+# a single array, which Sys.argv is.
 argv = [ocaml_string("camlpyrun")]
+argv_array = make_array(list(argv))
+
+
+def set_argv(args):
+    """Set the program's arguments (args[0] is its name). The array of
+    Sys.argv is updated in place, so that this works after the program's
+    initialisation (see server.py)."""
+    argv[:] = [ocaml_string(a) for a in args]
+    argv_array.fields[:] = argv
 
 
 @primitive("caml_sys_argv")
 def sys_argv(_):
-    return make_array(list(argv))
+    return argv_array
 
 
 primitive("%sys_argv", 1)(sys_argv)

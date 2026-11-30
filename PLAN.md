@@ -234,9 +234,17 @@ run_tests.py
   in the executable, the CODE, DATA, PRIM and SYMB sections are identical,
   CRCS differs for the same reason, and the launcher header contains the
   configured installation path of ocamlrun.
-  **To decide:** the real compiler and ocamlrun use zstd when available
-  (configure), which changes CRCs embedded in .cmo files and executables.
-  For byte-identical bootstrap outputs, probably configure without zstd.
+  **Decided:** the real compiler and ocamlrun use zstd when available
+  (configure), which changes CRCs embedded in .cmo files and executables;
+  we configure without zstd (`./configure --without-zstd`, also for the
+  reference build in ocaml_ref/), so outputs can be byte-identical: with
+  this, every file of the hello world build (.cmi, .cmo and the
+  executable) is byte-identical to what the real ocamlc writes.
+- [x] Speed, part 1: each source file is parsed once; a fork server
+  (`--serve SOCKET`, `camlpyrun/server.py`, Unix only, the plain command
+  remains the portable path) initialises ocamlc's units once and forks a
+  child per compilation (`python3 -m camlpyrun.client SOCKET ARG...`).
+  The fixed cost of an ocamlc invocation goes from ~8 s to ~1 s.
   Type-directed disambiguation, without types, is now resolved by: the
   record type remembered in record blocks (`Block.rtype`), the declared
   types of record fields and constructor arguments, sibling constructors

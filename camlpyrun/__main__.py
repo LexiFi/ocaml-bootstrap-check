@@ -7,7 +7,11 @@ Runs the program made of the given .ml files, in link order (see
 driver.py), with the standard library from the OCaml sources in DIR
 (default: ocaml/stdlib in this repository), or with the small Python prelude
 of prims.py instead (--prelude). The ARGs are the program's command-line
-arguments (Sys.argv). --hints: see eval.load_hints."""
+arguments (Sys.argv). --hints: see eval.load_hints.
+
+    python3 -m camlpyrun --serve SOCKET [OPTIONS] FILE.ml...
+
+Prepares the program, then runs it for each client (see server.py)."""
 
 import os
 import signal
@@ -22,20 +26,20 @@ from .lexer import LexError
 from .parser import ParseError
 from .values import OCamlError, OCamlException, format_exception
 
-# OCaml programs recurse deeply (e.g. List.map on a long list), and every
-# OCaml call takes several Python frames. We run the interpreter in a thread
-# with a big stack and raise Python's recursion limit accordingly.
+# See with_big_stack.
 STACK_SIZE = 1 << 30            # 1 GiB (virtual memory, only used if needed)
 RECURSION_LIMIT = 1_000_000
 
 
 def main(argv):
     args = argv[1:]
-    stdlib_dir, prelude = None, False
+    stdlib_dir, prelude, serve_socket = None, False, None
     while args and args[0].startswith("--"):
         option = args.pop(0)
         if option == "--prelude":
             prelude = True
+        elif option == "--serve" and args:
+            serve_socket = args.pop(0)
         elif option == "--stdlib" and args:
             stdlib_dir = args.pop(0)
         elif option == "--hints" and args:
@@ -52,41 +56,64 @@ def main(argv):
         return 2
     stdlib = None if prelude else (
         Stdlib(stdlib_dir) if stdlib_dir else Stdlib())
-    status = 0
+    if serve_socket is not None:
+        from .server import serve
+        signal.signal(signal.SIGCHLD, signal.SIG_IGN)   # children: no zombies
+        return with_big_stack(lambda: serve(serve_socket, args, stdlib))
+    return with_big_stack(
+        lambda: execute(lambda: run_files(args, stdlib, program_args)))
 
-    def run():
-        nonlocal status
-        try:
-            status = run_program(args, stdlib, program_args)
-        except (LexError, ParseError) as e:
-            print("Error: %s" % e, file=sys.stderr)
-            status = 2
-        except OCamlError as e:
-            prims.stdout.flush()
-            print("Fatal error: %s" % e, file=sys.stderr)
-            if os.environ.get("CAMLPYRUN_TRACE"):
-                print_ocaml_backtrace(e.__traceback__)
-            status = 2
-        except RecursionError:
-            prims.stdout.flush()
-            print("Fatal error: exception Stack_overflow", file=sys.stderr)
-            status = 2
-        except Exception:
-            # A bug in the interpreter
-            prims.stdout.flush()
-            print("Internal error:", file=sys.stderr)
-            traceback.print_exc()
-            status = 3
-        prims.stdout.flush()
 
+def with_big_stack(fn):
+    """Run fn() in a thread with a big stack and a high recursion limit;
+    return its result. OCaml programs recurse deeply (e.g. List.map on a
+    long list), and every OCaml call takes several Python frames."""
     # Like an OCaml program, die silently when writing to a closed pipe
     # (Python ignores SIGPIPE by default).
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     sys.setrecursionlimit(RECURSION_LIMIT)
     threading.stack_size(STACK_SIZE)
-    thread = threading.Thread(target=run)
+    result = []
+    thread = threading.Thread(target=lambda: result.append(fn()))
     thread.start()
     thread.join()
+    return result[0] if result else 3
+
+
+def execute(action):
+    """Run action(), which runs OCaml code; return the exit status of the
+    program, reporting errors as the OCaml runtime does (and errors of the
+    interpreter)."""
+    try:
+        try:
+            action()
+            status = 0
+        except prim_io.ProgramExit as e:
+            status = e.code
+        except OCamlException as e:
+            status = uncaught_exception(e.value)
+    except (LexError, ParseError) as e:
+        print("Error: %s" % e, file=sys.stderr)
+        status = 2
+    except OCamlError as e:
+        prims.stdout.flush()
+        print("Fatal error: %s" % e, file=sys.stderr)
+        if os.environ.get("CAMLPYRUN_TRACE"):
+            print_ocaml_backtrace(e.__traceback__)
+        status = 2
+    except RecursionError:
+        prims.stdout.flush()
+        print("Fatal error: exception Stack_overflow", file=sys.stderr)
+        status = 2
+    except Exception:
+        # A bug in the interpreter
+        prims.stdout.flush()
+        print("Internal error:", file=sys.stderr)
+        traceback.print_exc()
+        status = 3
+    prims.stdout.flush()
+    sys.stdout.flush()
+    sys.stderr.flush()
     return status
 
 
@@ -116,17 +143,6 @@ def print_recent_calls(calls=None):
         name = ".".join((f.path or ()) + (f.name,))
         where = "%s:%d" % (f.loc[0], f.loc[1]) if f.loc else "?"
         print("  %s (%s)" % (name, where), file=sys.stderr)
-
-
-def run_program(files, stdlib, args):
-    """Run the program; return its exit status."""
-    try:
-        run_files(files, stdlib, args)
-        return 0
-    except prim_io.ProgramExit as e:
-        return e.code
-    except OCamlException as e:
-        return uncaught_exception(e.value)
 
 
 def uncaught_exception(exn):
