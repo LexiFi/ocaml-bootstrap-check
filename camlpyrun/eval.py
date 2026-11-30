@@ -170,28 +170,39 @@ class Constructor:
 
     Exceptions and other constructors of extensible types have a `slot`
     (see values.py) instead of a tag: a constant one is represented by its
-    slot, the others by Block(0, [slot, arg1, ..., argn])."""
-    __slots__ = ("name", "tag", "arity", "record", "slot")
+    slot, the others by Block(0, [slot, arg1, ..., argn]).
 
-    def __init__(self, name, tag, arity, record=None, slot=None):
+    The only constructor (with a single argument) of a type declared
+    [@@unboxed] is represented by its argument (`unboxed`)."""
+    __slots__ = ("name", "tag", "arity", "record", "slot", "unboxed")
+
+    def __init__(self, name, tag, arity, record=None, slot=None,
+                 unboxed=False):
         self.name = name
         self.tag = tag
         self.arity = arity
         self.record = record
         self.slot = slot
+        self.unboxed = unboxed
 
 
 class RecordType:
     """A record type: its fields in order. Records are blocks with tag 0
     and one field per record field, in the order of the definition.
     (Inline records of extension constructors are stored after the slot,
-    hence `offset`.)"""
-    __slots__ = ("names", "mutable", "offset")
+    hence `offset`.)
 
-    def __init__(self, field_decls, offset=0):
+    As in OCaml, a record whose fields are all floats is a float array
+    (tag 254), and a record with a single field declared [@@unboxed] is
+    represented by the value of its field."""
+    __slots__ = ("names", "mutable", "offset", "float", "unboxed")
+
+    def __init__(self, field_decls, offset=0, unboxed=False):
         self.names = [f.name for f in field_decls]
         self.mutable = [f.mutable for f in field_decls]
         self.offset = offset
+        self.float = offset == 0 and all(f.is_float for f in field_decls)
+        self.unboxed = unboxed
 
     def index(self, name):
         """The index of the field `name` (possibly qualified: "M.f") in the
@@ -250,12 +261,16 @@ def declare_types(decls, env):
                     tag, constant_tag = constant_tag, constant_tag + 1
                 else:
                     tag, block_tag = block_tag, block_tag + 1
-                record = inline_record(c, 0, vars)
-                constructor = Constructor(c.name, tag, c.arity, record)
+                unboxed = (decl.unboxed and len(decl.constructors) == 1
+                           and c.arity == 1)
+                record = inline_record(c, 0, vars, unboxed)
+                constructor = Constructor(c.name, tag, c.arity, record,
+                                          unboxed=unboxed)
                 vars[CONSTRUCTOR + c.name] = constructor
                 ALL_CONSTRUCTORS.setdefault(c.name, []).append(constructor)
         if decl.fields is not None:
-            record = RecordType(decl.fields)
+            record = RecordType(decl.fields,
+                                unboxed=decl.unboxed and len(decl.fields) == 1)
             for name in record.names:
                 field = Field(record, record.index(name))
                 vars[FIELD + name] = field
@@ -263,7 +278,7 @@ def declare_types(decls, env):
     return new_env
 
 
-def inline_record(decl, offset, vars):
+def inline_record(decl, offset, vars, unboxed=False):
     """The RecordType of the inline record argument of the constructor
     declaration `decl`, if it has one (else None). Its fields are added to
     `vars`.
@@ -271,7 +286,7 @@ def inline_record(decl, offset, vars):
     resolving `r.x` then needs type information."""
     if decl.record is None:
         return None
-    record = RecordType(decl.record, offset)
+    record = RecordType(decl.record, offset, unboxed)
     for name in record.names:
         vars[FIELD + name] = Field(record, record.index(name))
     return record
@@ -367,6 +382,9 @@ def eval_expr(expr, env):
                 c = env.constructor(name)
                 if c.arity == 0:
                     return c.tag if c.slot is None else c.slot
+                if c.unboxed and c.record is None:
+                    expr = arg              # the value is the argument
+                    continue
                 if c.record is not None:
                     if type(arg) is not S.Record:
                         raise OCamlError("constructor %s expects a record"
@@ -397,7 +415,10 @@ def eval_expr(expr, env):
                 return eval_record(expr, env, record, 0)
 
             case S.Field(e, name):
-                return eval_expr(e, env).fields[env.field(name).index]
+                field = env.field(name)
+                if field.record.unboxed:
+                    return eval_expr(e, env)
+                return eval_expr(e, env).fields[field.index]
 
             case S.SetField(e, name, value):
                 v = eval_expr(value, env)
@@ -599,16 +620,24 @@ def eval_record(record_expr, env, record, tag):
 
     As in ocamlc, the base is evaluated first, then the fields in reverse
     order of the type definition (whatever their order in the source)."""
+    if record.unboxed:
+        # a single field: the record is its value
+        if record_expr.base is not None:
+            eval_expr(record_expr.base, env)
+        return eval_expr(record_expr.fields[0][1], env)
     if record_expr.base is None:
         if len(record_expr.fields) != len(record.names):
             raise OCamlError("some record fields are undefined")
         fields = [None] * (record.offset + len(record.names))
     else:
-        fields = list(eval_expr(record_expr.base, env).fields)
+        base = eval_expr(record_expr.base, env)
+        fields = list(base.fields)
     by_index = sorted((record.index(name), e)
                       for name, e in record_expr.fields)
     for i, e in reversed(by_index):
         fields[i] = eval_expr(e, env)
+    if record.float and tag == 0:
+        tag = DOUBLE_ARRAY_TAG
     return Block(tag, fields)
 
 
@@ -863,6 +892,10 @@ def match_pattern(pat, value, vars, env):
             if type(value) is bytearray and c.name == "Format" and \
                     c.arity == 2:
                 value = string_to_format(value, c)
+            if c.unboxed:
+                if c.record is not None and type(arg) is S.PRecord:
+                    return match_record(arg, value, vars, env, c.record)
+                return match_pattern(arg, value, vars, env)
             if c.slot is None:
                 if c.arity == 0:
                     return type(value) is int and value == c.tag
@@ -965,6 +998,8 @@ def string_to_format(s, constructor):
 
 def match_record(pat, value, vars, env, record):
     """Match a record pattern `{ f1 = p1; ... }` against a block."""
+    if record.unboxed:
+        return all(match_pattern(p, value, vars, env) for _, p in pat.fields)
     return all(match_pattern(p, value.fields[record.index(name)], vars, env)
                for name, p in pat.fields)
 

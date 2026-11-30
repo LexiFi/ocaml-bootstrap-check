@@ -206,6 +206,12 @@ run_tests.py
   the type checker does). Printf, Format, Scanf work.
 - [x] Step 15: `caml_hash` (hash.py), exact; exception ids allocated as in
   OCaml (checked through Hashtbl.hash).
+- [x] Step 16: Marshal (`marshal.py`, port of extern.c/intern.c): byte-
+  exact output. Compression is ignored, as by a runtime without zstd
+  (the compiler asks for it when writing .cmi files).
+- [x] Step 17: float records (tag 254; "all fields float" is decided on
+  the field types as written: `float`, `Float.t`, `Stdlib.Float.t`),
+  `[@@unboxed]` records and constructors.
 - [x] Syntax of the compiler sources: all 511 .ml/.mli files of the
   compiler (utils/ parsing/ typing/ lambda/ bytecomp/ file_formats/
   driver/ lex/ boot/menhir/ middle_end/ tools/) and the standard library

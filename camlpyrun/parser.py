@@ -1554,7 +1554,14 @@ class Parser:
             self.parse_core_type()
             self.expect("EQUAL")
             self.parse_core_type()
-        self.skip_attributes(("LBRACKETATAT",))
+        while self.kind() == "LBRACKETATAT":
+            if self.kind(1) == "LIDENT" and self.peek(1).value == "unboxed" \
+                    or self.kind(1) == "LIDENT" and \
+                    self.peek(1).value == "ocaml" and \
+                    self.kind(3) == "LIDENT" and \
+                    self.peek(3).value == "unboxed":
+                decl.unboxed = True
+            self.skip_balanced()
         return decl
 
     def parse_manifest(self):
@@ -1734,9 +1741,13 @@ class Parser:
             mutable = bool(self.accept("MUTABLE"))
             name = self.expect("LIDENT").value
             self.expect("COLON")
+            start = self.pos
             self.parse_poly_type()
+            written = [t.value for t in self.tokens[start:self.pos]]
+            is_float = written in (["float"], ["Float", None, "t"],
+                                   ["Stdlib", None, "Float", None, "t"])
             self.skip_attributes()
-            fields.append(S.FieldDecl(name, mutable))
+            fields.append(S.FieldDecl(name, mutable, is_float))
             if not self.accept("SEMI"):
                 break
             self.skip_attributes()

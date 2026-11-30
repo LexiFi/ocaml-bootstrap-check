@@ -389,8 +389,11 @@ class ConstructorDecl:
 
 @dataclass(slots=True)
 class FieldDecl:
+    """A record field. `is_float`: its type is float (as written: we can't
+    expand abbreviations), which matters for the representation."""
     name: str
     mutable: bool
+    is_float: bool = False
 
 
 @dataclass(slots=True)
@@ -403,6 +406,7 @@ class TypeDecl:
     constructors: object = None     # list of ConstructorDecl, or None
     fields: object = None           # list of FieldDecl, or None
     variant: object = None          # (list of str, list of tuple) or None
+    unboxed: bool = False           # [@@unboxed]
 
 
 # -- Module expressions --------------------------------------------------------
