@@ -64,8 +64,12 @@ class Env:
     def module_path(self, names):
         """The module `M.N...` given as a sequence of names."""
         module = self.lookup_in(MODULE, names[0])
+        if type(module) is ModuleAlias:
+            module = module.resolve()
         for name in names[1:]:
             module = lookup_component(module, MODULE, name)
+            if type(module) is ModuleAlias:
+                module = module.resolve()
         return module
 
     def constructor(self, name):
@@ -121,6 +125,25 @@ def out_of_scope(registry, name, kind, representation):
         raise OCamlError("ambiguous %s %s (out of scope, %d candidates)"
                          % (kind, name, len(candidates)))
     return candidates[-1]
+
+
+class ModuleAlias:
+    """`module M = N.P`: as in OCaml with -no-alias-deps (as the standard
+    library is compiled), the path is only looked up when M is used (e.g.
+    stdlib.ml has aliases to all the units of the standard library, most of
+    which are usually not linked)."""
+    __slots__ = ("names", "env", "module")
+
+    def __init__(self, names, env):
+        self.names = names
+        self.env = env
+        self.module = None
+
+    def resolve(self):
+        if self.module is None:
+            self.module = self.env.module_path(self.names)
+            self.env = None
+        return self.module
 
 
 def lookup_component(module, namespace, name):
@@ -251,6 +274,16 @@ PREDEFINED_CONSTRUCTORS = [
 ]
 
 
+def predefined_env(units):
+    """The initial environment of a program linked with the real standard
+    library: just the predefined constructors (Predef in the compiler),
+    then the compilation units."""
+    vars = {}
+    for c in PREDEFINED_CONSTRUCTORS:
+        vars[CONSTRUCTOR + c.name] = c
+    return Env(vars, Env(units, None))
+
+
 def initial_env(units=None):
     """The initial environment: predefined constructors and the (temporary)
     prelude. `units`, if given, is the dict of the compilation units loaded
@@ -342,6 +375,9 @@ def eval_expr(expr, env):
                 v = eval_expr(value, env)
                 eval_expr(e, env).fields[env.field(name).index] = v
                 return 0
+
+            case S.AtomicLoc(e, name):
+                return Block(0, [eval_expr(e, env), env.field(name).index])
 
             case S.Array(items):
                 return make_array(eval_right_to_left(items, env))
@@ -929,6 +965,8 @@ def eval_items(items, env, path):
                 env = declare_extension_constructors(decls, env, path)
             case S.SExternal(name, params, prim):
                 env = Env({name: make_external(prim, params)}, env)
+            case S.SModule(name, S.MPath(names)):
+                env = Env({MODULE + name: ModuleAlias(names, env)}, env)
             case S.SModule(name, mexpr):
                 module = eval_module_expr(mexpr, env, subpath(path, name))
                 env = Env({MODULE + name: module}, env)
@@ -953,9 +991,12 @@ def make_external(prim, params):
     """The value of `external name : type = "prim"`, where the type has the
     given parameters ((label, optional) pairs)."""
     if not params:
-        if not prim.startswith("%loc_"):
-            raise OCamlError("external %s without parameters" % prim)
-        return LocPrim(prim[len("%loc_"):])
+        if prim.startswith("%loc_"):
+            return LocPrim(prim[len("%loc_"):])
+        # e.g. `external argv : string array = "%sys_argv"`: ocamlc
+        # compiles each use as a call with argument (), which here always
+        # gives the same value.
+        return prims.lookup_primitive(prim, 1).fn(0)
     p = prims.lookup_primitive(prim, len(params))
     if all(label == "" for label, _ in params):
         return p
@@ -1146,7 +1187,10 @@ def coerce(value, sig):
         elif key not in value.vars:
             raise OCamlError("the module has no component %s" % key)
         elif key.startswith(MODULE):
-            vars[key] = coerce(value.vars[key], sub)
+            component = value.vars[key]
+            if sub is not None and type(component) is ModuleAlias:
+                component = component.resolve()
+            vars[key] = coerce(component, sub)
         else:
             vars[key] = value.vars[key]
     return Module(vars)

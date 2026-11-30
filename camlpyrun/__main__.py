@@ -1,14 +1,19 @@
-"""Command-line entry point: python3 -m camlpyrun FILE.ml...
+"""Command-line entry point:
+
+    python3 -m camlpyrun [--stdlib DIR | --prelude] FILE.ml...
 
 Runs the program made of the given .ml files, in link order (see
-driver.py)."""
+driver.py), with the standard library from the OCaml sources in DIR
+(default: ocaml/stdlib in this repository), or with the small Python prelude
+of prims.py instead (--prelude)."""
 
 import sys
 import threading
 import traceback
 
-from . import prims
-from .driver import run_files
+from . import prim_io, prim_misc, prims
+from .driver import Stdlib, run_files
+from .eval import apply
 from .lexer import LexError
 from .parser import ParseError
 from .values import OCamlError, OCamlException, format_exception
@@ -21,23 +26,35 @@ RECURSION_LIMIT = 1_000_000
 
 
 def main(argv):
-    if len(argv) < 2:
-        print("usage: python3 -m camlpyrun FILE.ml...", file=sys.stderr)
+    args = argv[1:]
+    stdlib_dir, prelude = None, False
+    while args and args[0].startswith("--"):
+        option = args.pop(0)
+        if option == "--prelude":
+            prelude = True
+        elif option == "--stdlib" and args:
+            stdlib_dir = args.pop(0)
+        else:
+            args = []
+    if not args:
+        print("usage: python3 -m camlpyrun [--stdlib DIR | --prelude] "
+              "FILE.ml...", file=sys.stderr)
         return 2
     status = 0
 
     def run():
         nonlocal status
         try:
-            run_files(argv[1:])
+            stdlib = None if prelude else (
+                Stdlib(stdlib_dir) if stdlib_dir else Stdlib())
+            run_files(args, stdlib)
         except (LexError, ParseError) as e:
             print("Error: %s" % e, file=sys.stderr)
             status = 2
+        except prim_io.ProgramExit as e:
+            status = e.code
         except OCamlException as e:
-            prims.stdout.flush()
-            print("Fatal error: exception %s" % format_exception(e.value),
-                  file=sys.stderr)
-            status = 2
+            status = uncaught_exception(e.value)
         except OCamlError as e:
             prims.stdout.flush()
             print("Fatal error: %s" % e, file=sys.stderr)
@@ -53,6 +70,26 @@ def main(argv):
             traceback.print_exc()
             status = 3
         prims.stdout.flush()
+
+    def uncaught_exception(exn):
+        """As the runtime (caml_fatal_uncaught_exception): use the handler
+        registered by Printexc if there is one; otherwise run the at_exit
+        functions, then print the exception."""
+        prims.stdout.flush()
+        try:
+            handler = prim_misc.named_values.get(
+                "Printexc.handle_uncaught_exception")
+            if handler is not None:
+                apply(handler, [exn, 0])
+            else:
+                at_exit = prim_misc.named_values.get("Pervasives.do_at_exit")
+                if at_exit is not None:
+                    apply(at_exit, [0])
+                print("Fatal error: exception %s" % format_exception(exn),
+                      file=sys.stderr)
+        except prim_io.ProgramExit as e:
+            return e.code
+        return 2
 
     sys.setrecursionlimit(RECURSION_LIMIT)
     threading.stack_size(STACK_SIZE)

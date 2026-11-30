@@ -9,7 +9,9 @@ the stdlib can be linked against this table directly.
 import math
 import sys
 
-from .values import (FORCING_TAG, FORWARD_TAG, LAZY_TAG, MAX_INT,
+from .values import (FORCING_TAG, FORWARD_TAG, LAZY_TAG, MAX_INT, MIN_INT,
+                     Int32,
+                     Int64, Nativeint,
                      PREDEFINED_SLOTS, UNORDERED, Block, OCamlError,
                      OCamlException, Prim,
                      compare, exception_slot, make_array,
@@ -97,16 +99,23 @@ def create_bytes(n):
 UNDEFINED_SLOT = exception_slot("CamlinternalLazy.Undefined")
 
 
+# CamlinternalLazy.force_lazy_block, once the standard library is loaded
+# (set by the driver).
+force_lazy_block = None
+
+
 def lazy_force(v):
-    """%lazy_force, as CamlinternalLazy.force_lazy_block: a forced value
-    becomes a Forward block; if forcing raises an exception, forcing again
-    raises it again; forcing a value during its own forcing raises
-    Undefined.
-    TODO (step 13): call CamlinternalLazy from the real stdlib instead."""
+    """%lazy_force: as compiled by ocamlc, a forward block gives its value,
+    and a lazy block is forced by CamlinternalLazy.force_lazy_block. Without
+    the standard library, we do what it does: a forced value becomes a
+    Forward block; if forcing raises an exception, forcing again raises it
+    again; forcing a value during its own forcing raises Undefined."""
     if type(v) is not Block:
         return v
     if v.tag == FORWARD_TAG:
         return v.fields[0]
+    if force_lazy_block is not None and v.tag in (LAZY_TAG, FORCING_TAG):
+        return apply(force_lazy_block, [v])
     if v.tag == FORCING_TAG:
         raise OCamlException(UNDEFINED_SLOT)
     if v.tag != LAZY_TAG:
@@ -206,7 +215,8 @@ PRIMITIVES = {
     "%divfloat": (2, lambda a, b: a / b if b != 0 else div_by_zero_float(a, b)),
     "%negfloat": (1, lambda a: -a),
     "%floatofint": (1, float),
-    "%intoffloat": (1, lambda a: wrap(int(a))),
+    "%intoffloat": (1, lambda a: wrap(int(a)) if math.isfinite(a)
+                    else MIN_INT),
     # Comparisons
     "%equal": (2, equal),
     "%notequal": (2, notequal),
@@ -263,6 +273,64 @@ def div_by_zero_float(a, b):
         return math.nan
     negative = (a < 0) != (math.copysign(1.0, b) < 0)
     return -math.inf if negative else math.inf
+
+
+# -- int32, int64, nativeint ---------------------------------------------------
+
+def boxed_int_primitives(prefix, cls):
+    """The %int32_*, %int64_* or %nativeint_* primitives."""
+    def div(a, b):
+        if b.value == 0:
+            raise predefined_exception("Division_by_zero")
+        q = abs(a.value) // abs(b.value)
+        return cls(q if (a.value < 0) == (b.value < 0) else -q)
+
+    def mod(a, b):
+        if b.value == 0:
+            raise predefined_exception("Division_by_zero")
+        r = abs(a.value) % abs(b.value)
+        return cls(r if a.value >= 0 else -r)
+
+    mask = (1 << cls.BITS) - 1
+    return {
+        prefix + "add": (2, lambda a, b: cls(a.value + b.value)),
+        prefix + "sub": (2, lambda a, b: cls(a.value - b.value)),
+        prefix + "mul": (2, lambda a, b: cls(a.value * b.value)),
+        prefix + "div": (2, div),
+        prefix + "mod": (2, mod),
+        prefix + "neg": (1, lambda a: cls(-a.value)),
+        prefix + "and": (2, lambda a, b: cls(a.value & b.value)),
+        prefix + "or": (2, lambda a, b: cls(a.value | b.value)),
+        prefix + "xor": (2, lambda a, b: cls(a.value ^ b.value)),
+        prefix + "lsl": (2, lambda a, n: cls(a.value << n)),
+        prefix + "lsr": (2, lambda a, n: cls((a.value & mask) >> n)),
+        prefix + "asr": (2, lambda a, n: cls(a.value >> n)),
+        prefix + "of_int": (1, cls),
+        prefix + "to_int": (1, lambda a: wrap(a.value)),
+    }
+
+
+BOXED_INT_TYPES = [("int32", Int32), ("int64", Int64),
+                   ("nativeint", Nativeint)]
+for _name, _cls in BOXED_INT_TYPES:
+    PRIMITIVES.update(boxed_int_primitives("%" + _name + "_", _cls))
+    for _other, _other_cls in BOXED_INT_TYPES:
+        if _other != _name:
+            # e.g. %int64_of_int32, %int64_to_int32
+            PRIMITIVES["%%%s_of_%s" % (_name, _other)] = (
+                1, lambda a, cls=_cls: cls(a.value))
+            PRIMITIVES["%%%s_to_%s" % (_name, _other)] = (
+                1, lambda a, cls=_other_cls: cls(a.value))
+
+
+def primitive(name, arity=None):
+    """Decorator registering a Python function as the primitive `name`
+    (its arity is that of the function, unless given)."""
+    def register(fn):
+        PRIMITIVES[name] = (fn.__code__.co_argcount if arity is None
+                            else arity, fn)
+        return fn
+    return register
 
 
 def make_prim(name):
@@ -379,3 +447,6 @@ def prelude():
     env["neg_infinity"] = -math.inf
     return env
 
+
+# The other primitives are in these modules, which register them here.
+from . import prim_format, prim_io, prim_misc  # noqa: E402,F401

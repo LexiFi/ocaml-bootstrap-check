@@ -40,7 +40,8 @@ Attributes ([@...], [@@...], [@@@...]) are skipped.
 
 from . import syntax as S
 from .lexer import tokenize
-from .values import float_of_literal, int_of_literal, ocaml_string, wrap
+from .values import (BOXED_INT_MODIFIERS, BoxedInt, boxed_int_of_literal,
+                     float_of_literal, int_of_literal, ocaml_string, wrap)
 
 
 class ParseError(Exception):
@@ -80,7 +81,7 @@ OPERATOR_NAMES = {
 SIMPLE_EXPR_START = {
     "INT", "FLOAT", "CHAR", "STRING", "TRUE", "FALSE", "LIDENT", "UIDENT",
     "LPAREN", "BEGIN", "LBRACKET", "LBRACE", "BACKQUOTE", "PREFIXOP", "BANG",
-    "LBRACKETBAR", "WHILE", "FOR",
+    "LBRACKETBAR", "WHILE", "FOR", "LBRACKETPERCENT",
 }
 
 # Tokens starting a labelled argument (`~l`, `~l:e`, `?l`, `?l:e`), or a
@@ -534,6 +535,16 @@ class Parser:
         if k == "BACKQUOTE":
             self.pos -= 1
             return S.Variant(self.parse_variant_tag(), None)
+        if k == "LBRACKETPERCENT":
+            name = self.parse_mtype_path()
+            if name != ("atomic", "loc"):
+                raise ParseError("unsupported extension %s" % ".".join(name),
+                                 tok)
+            e = self.parse_seq_expr()
+            self.expect("RBRACKET")
+            if type(e) is not S.Field:
+                raise ParseError("[%atomic.loc] expects a field", tok)
+            return S.AtomicLoc(e.expr, e.name)
         if k == "LBRACKETBAR":
             items = []
             while self.kind() != "BARRBRACKET":
@@ -916,8 +927,14 @@ class Parser:
         if k == "INT":
             lit, modifier = tok.value
             if modifier is not None:
-                raise ParseError("int32/int64/nativeint literals are not "
-                                 "supported yet", tok)
+                if modifier not in BOXED_INT_MODIFIERS:
+                    raise ParseError("unknown modifier in integer literal",
+                                     tok)
+                n = boxed_int_of_literal(lit, BOXED_INT_MODIFIERS[modifier])
+                if n is None:
+                    raise ParseError("integer literal exceeds the range of "
+                                     "representable integers", tok)
+                return n
             n = int_of_literal(lit)
             if n is None:
                 raise ParseError("integer literal exceeds the range of "
@@ -1005,6 +1022,7 @@ class Parser:
         """`b1 and b2 and ...` after `let [rec]`."""
         bindings = [self.parse_let_binding()]
         while self.accept("AND"):
+            self.skip_attributes()          # and[@attr] ...
             bindings.append(self.parse_let_binding())
         return bindings
 
@@ -1194,7 +1212,10 @@ class Parser:
         if k in ("MINUS", "PLUS") and self.kind() in ("INT", "FLOAT"):
             value = self.constant(self.advance())
             if k == "MINUS":
-                value = -value if type(value) is float else wrap(-value)
+                if isinstance(value, BoxedInt):
+                    value = type(value)(-value.value)
+                else:
+                    value = -value if type(value) is float else wrap(-value)
             return S.PConst(value, loc)
         if k == "LPAREN":
             if self.accept("RPAREN"):
@@ -1584,6 +1605,9 @@ def operator_name(tok):
 def unary_operator(kind, arg):
     """`-e`, `-.e`, `+e`, `+.e`. As in the compiler (mkuminus, mkuplus),
     the sign is folded into numeric constants."""
+    if isinstance(arg, S.Const) and isinstance(arg.value, BoxedInt) and \
+            kind == "MINUS":
+        return S.Const(type(arg.value)(-arg.value.value))
     if isinstance(arg, S.Const) and type(arg.value) in (int, float):
         v = arg.value
         if kind == "MINUS" or kind == "MINUSDOT" and type(v) is float:

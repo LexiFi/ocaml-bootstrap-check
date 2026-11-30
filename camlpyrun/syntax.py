@@ -209,6 +209,13 @@ class Pack:
 
 
 @dataclass(slots=True)
+class AtomicLoc:
+    """`[%atomic.loc expr.field]`: the pair (block, index of the field)."""
+    expr: object
+    field: str
+
+
+@dataclass(slots=True)
 class LetException:
     """`let exception C in body`."""
     decl: object        # ConstructorDecl

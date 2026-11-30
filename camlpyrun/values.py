@@ -10,6 +10,7 @@ later on Marshal and Hashtbl.hash can behave exactly like the real thing:
   string, bytes              bytearray (both: Bytes.unsafe_to_string shares)
   tuples, non-constant       Block(tag, fields)
     constructors
+  int32, int64, nativeint    Int32, Int64, Nativeint (custom blocks in OCaml)
   exceptions                 see below
   functions                  Closure or Prim
 
@@ -116,6 +117,59 @@ def format_float_g12(x):
     if all(c in "-0123456789" for c in s):
         s += "."
     return s
+
+
+# -- Boxed integers ---------------------------------------------------------
+
+class BoxedInt:
+    """An int32, int64 or nativeint (a custom block in OCaml). Immutable."""
+    __slots__ = ("value",)
+    BITS = None
+    IDENTIFIER = None       # of the custom operations, for Marshal
+
+    def __init__(self, value):
+        self.value = wrap(value, self.BITS)
+
+    def __repr__(self):
+        return "%s(%d)" % (type(self).__name__, self.value)
+
+    def __eq__(self, other):
+        return type(self) is type(other) and self.value == other.value
+
+    def __hash__(self):
+        return hash(self.value)
+
+
+class Int32(BoxedInt):
+    __slots__ = ()
+    BITS = 32
+    IDENTIFIER = "_i"
+
+
+class Int64(BoxedInt):
+    __slots__ = ()
+    BITS = 64
+    IDENTIFIER = "_j"
+
+
+class Nativeint(BoxedInt):
+    __slots__ = ()
+    BITS = 64               # we behave like a 64-bit platform
+    IDENTIFIER = "_n"
+
+
+BOXED_INT_MODIFIERS = {"l": Int32, "L": Int64, "n": Nativeint}
+
+
+def boxed_int_of_literal(lit, cls):
+    """The value of an int32/int64/nativeint literal (Misc.
+    Int_literal_converter: -min_int is accepted), or None."""
+    if lit.startswith("-"):
+        n = parse_intnat(lit, cls.BITS)
+    else:
+        n = parse_intnat("-" + lit, cls.BITS)
+        n = None if n is None else -n
+    return None if n is None else cls(n)
 
 
 # -- Blocks ------------------------------------------------------------------
@@ -394,6 +448,10 @@ def compare(a, b, total):
         if ta is bytearray and tb is bytearray:
             if a != b:
                 return -1 if a < b else 1
+            continue
+        if ta is tb and ta in (Int32, Int64, Nativeint):
+            if a.value != b.value:
+                return -1 if a.value < b.value else 1
             continue
         if ta in (Closure, Prim) or tb in (Closure, Prim):
             raise OCamlError("compare: functional value")
