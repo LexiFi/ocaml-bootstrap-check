@@ -209,6 +209,20 @@ class Pack:
 
 
 @dataclass(slots=True)
+class Object:
+    """`object val x1 = e1 ... end`: only objects with instance variables
+    and no methods are supported (the only object in the sources of the
+    compiler and its standard library is one such, in dynarray.ml)."""
+    vals: list      # of expressions
+
+
+@dataclass(slots=True)
+class ExtensionConstructor:
+    """`[%extension_constructor C]`: the slot of an extension constructor."""
+    name: str
+
+
+@dataclass(slots=True)
 class AtomicLoc:
     """`[%atomic.loc expr.field]`: the pair (block, index of the field)."""
     expr: object

@@ -81,7 +81,7 @@ OPERATOR_NAMES = {
 SIMPLE_EXPR_START = {
     "INT", "FLOAT", "CHAR", "STRING", "TRUE", "FALSE", "LIDENT", "UIDENT",
     "LPAREN", "BEGIN", "LBRACKET", "LBRACE", "BACKQUOTE", "PREFIXOP", "BANG",
-    "LBRACKETBAR", "WHILE", "FOR", "LBRACKETPERCENT",
+    "LBRACKETBAR", "WHILE", "FOR", "LBRACKETPERCENT", "OBJECT",
 }
 
 # Tokens starting a labelled argument (`~l`, `~l:e`, `?l`, `?l:e`), or a
@@ -535,8 +535,23 @@ class Parser:
         if k == "BACKQUOTE":
             self.pos -= 1
             return S.Variant(self.parse_variant_tag(), None)
+        if k == "OBJECT":
+            vals = []
+            while not self.accept("END"):
+                if not self.accept("VAL"):
+                    self.error("only objects with instance variables and no "
+                               "methods are supported")
+                self.accept("MUTABLE")
+                self.expect("LIDENT")
+                self.expect("EQUAL")
+                vals.append(self.parse_seq_expr())
+            return S.Object(vals)
         if k == "LBRACKETPERCENT":
             name = self.parse_mtype_path()
+            if name == ("extension_constructor",):
+                constructor = self.parse_constructor_path()
+                self.expect("RBRACKET")
+                return S.ExtensionConstructor(constructor)
             if name != ("atomic", "loc"):
                 raise ParseError("unsupported extension %s" % ".".join(name),
                                  tok)
@@ -1476,7 +1491,7 @@ class Parser:
         if (k == "BAR" or k in ("TRUE", "FALSE")
                 or k == "UIDENT" and self.kind(1) != "DOT"
                 or k == "LBRACKET" and self.kind(1) == "RBRACKET"
-                or k == "LPAREN" and self.kind(1) == "COLONCOLON"):
+                or k == "LPAREN" and self.kind(1) in ("COLONCOLON", "RPAREN")):
             decl.constructors = self.parse_constructor_declarations()
             return True
         if k == "LBRACE":
@@ -1505,6 +1520,8 @@ class Parser:
         elif tok.kind == "LBRACKET":
             self.expect("RBRACKET")
             name = "[]"
+        elif tok.kind == "LPAREN" and self.accept("RPAREN"):
+            name = "()"
         elif tok.kind == "LPAREN":
             self.expect("COLONCOLON")
             self.expect("RPAREN")

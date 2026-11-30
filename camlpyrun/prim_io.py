@@ -493,3 +493,8 @@ for _name, _value in [("%word_size", 64), ("%int_size", 63),
                       ("%ostype_cygwin", 0),
                       ("%backend_type", 1)]:          # Bytecode
     primitive(_name, 1)(lambda _, v=_value: v)
+
+
+@primitive("caml_sys_temp_dir_name")
+def temp_dir_name(_):
+    return ocaml_string("")         # as the runtime, except on Windows

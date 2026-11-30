@@ -20,7 +20,8 @@ from .values import (DOUBLE_ARRAY_TAG, FORCING_TAG, FORWARD_TAG, LAZY_TAG,
                      MISSING, PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block,
                      Closure, Functor, FunctorSig, LocPrim, Module,
                      Signature, ocaml_string,
-                     OCamlError, OCamlException, Prim, exception_slot,
+                     OBJECT_TAG, OCamlError, OCamlException, Prim,
+                     exception_slot, fresh_oo_id,
                      hash_variant, location_exception, make_array)
 
 # Namespaces other than values are distinguished by a prefix of the key
@@ -375,6 +376,15 @@ def eval_expr(expr, env):
                 v = eval_expr(value, env)
                 eval_expr(e, env).fields[env.field(name).index] = v
                 return 0
+
+            case S.Object(vals):
+                # As built by CamlinternalOO: [methods; id; variables...]
+                # (there are no methods)
+                values = [eval_expr(v, env) for v in vals]
+                return Block(OBJECT_TAG, [0, fresh_oo_id()] + values)
+
+            case S.ExtensionConstructor(name):
+                return env.constructor(name).slot
 
             case S.AtomicLoc(e, name):
                 return Block(0, [eval_expr(e, env), env.field(name).index])
