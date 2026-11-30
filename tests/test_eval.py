@@ -200,6 +200,24 @@ class TestRecursiveValues(unittest.TestCase):
         self.assertEqual(env.lookup("r"), 2)
 
 
+class TestUnits(unittest.TestCase):
+
+    def test_exception_names_and_interfaces(self):
+        from camlpyrun.driver import Program
+        with tempfile.TemporaryDirectory() as tmp:
+            def write(name, text):
+                with open(os.path.join(tmp, name), "w") as f:
+                    f.write(text)
+            write("shapes.ml", "exception Bad\nlet hidden = 1\nlet v = 2")
+            write("shapes.mli", "exception Bad\nval v : int")
+            write("main.ml", "let e = Shapes.Bad")
+            program = Program()
+            shapes = program.load(os.path.join(tmp, "shapes.ml"))
+            self.assertEqual(sorted(shapes.vars), ["constructor Bad", "v"])
+            main = program.load(os.path.join(tmp, "main.ml"))
+            self.assertEqual(main.vars["e"].fields[0], b"Shapes.Bad")
+
+
 class TestMatchFailureLocations(unittest.TestCase):
     """Locations reported by Match_failure, as observed with ocamlc 5.5.2
     (see also tests/019_match_failure.ml)."""

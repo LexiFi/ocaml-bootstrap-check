@@ -97,7 +97,8 @@ run_tests.py
     restrict the components of a module: this matters for `open` and
     `include`), functors (exception names like `Foo.F(X).E`), first-class
     modules, `module rec`.
-11. Multiple files: `foo.ml` becomes `Foo`, loaded in a given dependency order.
+11. Multiple files: `foo.ml` becomes `Foo`, loaded in a given link order
+    (`python3 -m camlpyrun a.ml b.ml ...`); `foo.mli` restricts the unit.
 
 ### Phase C: the real stdlib
 
@@ -191,6 +192,8 @@ run_tests.py
   (applicative and generative, curried, functor types), first-class
   modules, recursive modules (placeholders filled in after evaluation).
   Classes and objects are not supported.
+- [x] Step 11: compilation units (`driver.py`). Multi-file tests are
+  directories `tests/NAME/` with a `files` list.
 
 ## Decisions (formerly open questions)
 

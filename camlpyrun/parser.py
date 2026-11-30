@@ -1568,3 +1568,8 @@ def unary_operator(kind, arg):
 def parse_implementation(text, file="_none_"):
     """Parse the contents of a .ml file."""
     return Parser(tokenize(text, file)).parse_structure()
+
+
+def parse_interface(text, file="_none_"):
+    """Parse the contents of a .mli file: a list of signature items."""
+    return Parser(tokenize(text, file)).parse_signature()

@@ -248,9 +248,10 @@ PREDEFINED_CONSTRUCTORS = [
 ]
 
 
-def initial_env():
+def initial_env(units=None):
     """The initial environment: predefined constructors and the (temporary)
-    prelude."""
+    prelude. `units`, if given, is the dict of the compilation units loaded
+    so far (see driver.py): they are looked up after everything else."""
     vars = {}
     for name, value in prims.prelude().items():
         if name[0].isupper():
@@ -268,7 +269,7 @@ def initial_env():
     # type 'a ref = { mutable contents : 'a }
     ref = RecordType([S.FieldDecl("contents", True)])
     vars[FIELD + "contents"] = Field(ref, 0)
-    return Env(vars, None)
+    return Env(vars, None if units is None else Env(units, None))
 
 
 def match_failure(loc):
