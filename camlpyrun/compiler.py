@@ -1,15 +1,35 @@
 """Expressions and patterns compiled to Python closures.
 
-`compile(expr, tail)` turns an expression into a Python function of an
-environment (eval.Env) that returns its value: the syntax tree is examined
+`compile(expr, sc, tail)` turns an expression into a Python function of a
+frame (see below) that returns its value: the syntax tree is examined
 once, not each time the expression is evaluated. Patterns are compiled the
 same way (`compile_pattern`) into matchers.
+
+Variables. Each call of a function has a frame: a Python list whose first
+element is the frame of the function that created the closure (its
+parent), and the others the values of the variables bound in the function
+(parameters, `let`, `match`, `for`...): each binding of a variable in the
+source has its own slot, known when compiling (Scope, FrameScope). A
+variable of an enclosing function is found through the parents:
+`f[0][0][3]`. Closures capture the frame they are created in; a loop body
+that creates closures has a frame per iteration, so that each closure sees
+the variables of its own iteration.
+
+What is not a local variable (the components of structures, constructors,
+types, modules) is looked up in an environment (eval.Env), which is also
+in a slot: the frame of an expression at the level of a structure holds
+the environment of the structure, and `let open`, `let module` and `let
+exception` put an extended environment in a new slot. In `let open M in
+e`, a local variable of e bound outside the `open` may be hidden by a
+component of M: this is checked when the variable is used. Module
+expressions (`let module M = struct ... end`, first-class modules) see the
+local variables in an environment made of their values (`materialize`).
 
 Tail calls: OCaml programs loop with tail calls, which must not use up the
 Python stack. An application in tail position (`tail`: the body of a
 function, and the branches, bodies and second parts of what is in tail
 position) does not call the function: it returns a TailCall (the compiled
-body of the function and its environment), and whatever runs the body of a
+body of the function and its frame), and whatever runs the body of a
 function (`run`) loops until it gets a value.
 
 Evaluation order follows ocamlc, as in the rest of the evaluator: the
@@ -18,6 +38,8 @@ constructors, right to left (then the function, for applications); `let ...
 and ...` left to right; the components of a tuple that is matched (without
 exception cases) left to right.
 """
+
+from dataclasses import fields as dataclass_fields
 
 from . import prims
 from . import syntax as S
@@ -38,114 +60,323 @@ CAUGHT = (OCamlException, RecursionError)   # see eval.exception_value
 
 class TailCall:
     """A call in tail position, to be made by `run`: evaluate `code` in
-    `env`."""
-    __slots__ = ("code", "env")
+    `frame`."""
+    __slots__ = ("code", "frame")
 
-    def __init__(self, code, env):
+    def __init__(self, code, frame):
         self.code = code
-        self.env = env
+        self.frame = frame
 
 
-def run(code, env):
+def run(code, frame):
     """Evaluate compiled code that may end with tail calls (the body of a
     function)."""
-    result = code(env)
+    result = code(frame)
     while type(result) is TailCall:
-        result = result.code(result.env)
+        result = result.code(result.frame)
     return result
+
+
+# -- Scopes (when compiling) ----------------------------------------------------
+
+class FrameScope:
+    """The frame of a function (or of a structure-level expression, or of
+    a loop body), when compiling: its parent and the number of its slots
+    (slot 0: the parent frame)."""
+    __slots__ = ("parent", "size")
+
+    def __init__(self, parent):
+        self.parent = parent
+        self.size = 1
+
+    def alloc(self):
+        slot = self.size
+        self.size += 1
+        return slot
+
+
+VAR, OPEN, ENV = "var", "open", "env"
+
+
+class Scope:
+    """What is in scope at a point of the source, when compiling: a chain
+    of variables (VAR: `name` is in `slot` of `frame`) and of environments
+    (OPEN or ENV: the environment is in `slot` of `frame`; OPEN for `let
+    open`, whose module may hide the variables before it), innermost
+    first. `frame` is the FrameScope of the code being compiled; `env`
+    where the current environment is, as (FrameScope, slot)."""
+    __slots__ = ("frame", "kind", "name", "slot", "env", "next")
+
+    def __init__(self, frame, kind, name, slot, env, next):
+        self.frame = frame
+        self.kind = kind
+        self.name = name
+        self.slot = slot
+        self.env = env
+        self.next = next
+
+    def bind(self, name, slot):
+        return Scope(self.frame, VAR, name, slot, self.env, self)
+
+    def with_env(self, slot, opened=False):
+        """The environment is now in `slot` of the current frame."""
+        return Scope(self.frame, OPEN if opened else ENV, None, slot,
+                     (self.frame, slot), self)
+
+    def new_frame(self):
+        """The scope of code that runs in a new frame (a function, a loop
+        body), whose parent is the current one."""
+        return Scope(FrameScope(self.frame), ENV, None, None, self.env,
+                     self)
+
+
+def toplevel_scope():
+    """The scope of an expression at the level of a structure: a frame
+    whose slot 1 is the environment."""
+    frame = FrameScope(None)
+    slot = frame.alloc()
+    return Scope(frame, ENV, None, slot, (frame, slot), None)
+
+
+def getter(frame, target, slot):
+    """The code that gets `slot` of the frame `target` (a FrameScope) from
+    code running in `frame`."""
+    depth = 0
+    while frame is not target:
+        frame = frame.parent
+        depth += 1
+    if depth == 0:
+        return lambda f: f[slot]
+    if depth == 1:
+        return lambda f: f[0][slot]
+    if depth == 2:
+        return lambda f: f[0][0][slot]
+    if depth == 3:
+        return lambda f: f[0][0][0][slot]
+
+    def get(f):
+        for _ in range(depth):
+            f = f[0]
+        return f[slot]
+    return get
+
+
+def env_getter(sc):
+    """The code that gets the current environment."""
+    return getter(sc.frame, sc.env[0], sc.env[1])
+
+
+def resolve(sc, name):
+    """The variable `name`, if it is a local variable: the Scope that binds
+    it, and the OPEN scopes between, that may hide it. None otherwise."""
+    opens = []
+    while sc is not None:
+        if sc.kind is VAR:
+            if sc.name == name:
+                return sc, opens
+        elif sc.kind is OPEN:
+            opens.append(sc)
+        sc = sc.next
+    return None
+
+
+def materialize(sc):
+    """The code that makes, from the frame, the environment in which a
+    module expression sees the local variables in scope."""
+    env = env_getter(sc)
+    entries = []
+    seen = set()
+    opens = []
+    s = sc
+    while s is not None:
+        if s.kind is VAR and s.name not in seen:
+            seen.add(s.name)
+            entries.append((s.name, getter(sc.frame, s.frame, s.slot),
+                            [getter(sc.frame, o.frame, o.slot)
+                             for o in opens]))
+        elif s.kind is OPEN:
+            opens.append(s)
+        s = s.next
+    if not entries:
+        return env
+
+    def code(f):
+        vars = {}
+        for name, get, hiding in reversed(entries):
+            if not any(name in h(f).vars for h in hiding):
+                vars[name] = get(f)
+        return Env(vars, env(f))
+    return code
+
+
+def needs_locals(mexpr):
+    """Can a module expression use local variables?"""
+    t = type(mexpr)
+    if t is S.MPath:
+        return False
+    if t is S.MApply:
+        return needs_locals(mexpr.func) or (
+            mexpr.arg is not None and needs_locals(mexpr.arg))
+    if t is S.MConstraint:
+        return needs_locals(mexpr.mexpr)
+    return True
+
+
+def module_env(sc, mexpr):
+    """The code that gives the environment in which to evaluate a module
+    expression."""
+    return materialize(sc) if needs_locals(mexpr) else env_getter(sc)
+
+
+def contains(node, kinds, memo):
+    """Does a piece of syntax contain nodes of the given types? (`memo`:
+    the answers so far, by id of node.)"""
+    if type(node) in kinds:
+        return True
+    if isinstance(node, (list, tuple)):
+        return any(contains(x, kinds, memo) for x in node)
+    if not hasattr(node, "__dataclass_fields__"):
+        return False
+    entry = memo.get(id(node))
+    if entry is None or entry[0] is not node:
+        entry = memo[id(node)] = (node, any(
+            contains(getattr(node, f.name), kinds, memo)
+            for f in dataclass_fields(node)
+            if f.name not in ("cache", "shared", "annot")))
+    return entry[1]
+
+
+CLOSURES = (S.Fun, S.Lazy)
+CLOSURES_MEMO = {}
+
+
+def creates_closures(node):
+    """Does a piece of syntax contain functions (or lazy values)?"""
+    return contains(node, CLOSURES, CLOSURES_MEMO)
 
 
 # -- Entry points ---------------------------------------------------------
 
-COMPILED = {}       # id of an expression -> (it, its code)
+COMPILED = {}       # id of a node -> (it, compiled code, frame size)
 
 
-def code_of(expr):
-    """The code of an expression (not in tail position), compiled once."""
-    entry = COMPILED.get(id(expr))
-    if entry is None or entry[0] is not expr:
-        entry = COMPILED[id(expr)] = (expr, compile(expr, False))
-    return entry[1]
+def toplevel_frame(env, size):
+    frame = [None] * size
+    frame[1] = env
+    return frame
 
 
 def eval_expr(expr, env):
-    """The value of the expression `expr` in the environment `env`."""
-    return code_of(expr)(env)
+    """The value of the expression `expr` (at the level of a structure)
+    in the environment `env`."""
+    entry = COMPILED.get(id(expr))
+    if entry is None or entry[0] is not expr:
+        sc = toplevel_scope()
+        code = compile(expr, sc)
+        entry = COMPILED[id(expr)] = (expr, code, sc.frame.size)
+    return entry[1](toplevel_frame(env, entry[2]))
 
 
-def eval_let(rec, bindings, env, loc=None):
-    """Evaluate the bindings of a `let` (e.g. an item of a structure);
-    return the extended environment."""
-    key = id(bindings)
-    entry = COMPILED.get(key)
+def eval_let(rec, bindings, env):
+    """Evaluate the bindings of a `let` item of a structure; return the
+    extended environment."""
+    entry = COMPILED.get(id(bindings))
     if entry is None or entry[0] is not bindings:
-        entry = COMPILED[key] = (bindings,
-                                 compile_bindings(rec, bindings, loc))
-    return entry[1](env)
+        sc = toplevel_scope()
+        bind, inner = compile_bindings(rec, bindings, sc)
+        names, envs = [], []
+        while inner is not sc:
+            if inner.kind is VAR:
+                names.append((inner.name, inner.slot))
+            else:
+                envs.append(inner.slot)     # modules: see bind_pattern
+            inner = inner.next
+        entry = COMPILED[id(bindings)] = (bindings, (bind, names, envs),
+                                          sc.frame.size)
+    (bind, names, envs), size = entry[1], entry[2]
+    frame = toplevel_frame(env, size)
+    bind(frame)
+    vars = {}
+    for slot in envs:
+        vars.update(frame[slot].vars)
+    for name, slot in names:
+        vars[name] = frame[slot]
+    return Env(vars, env)
 
 
-def compile(expr, tail=False):
-    """The code of an expression: a function of the environment."""
+def compile(expr, sc, tail=False):
+    """The code of an expression: a function of the frame."""
     try:
         compiler = COMPILERS[type(expr)]
     except KeyError:
         raise OCamlError("cannot evaluate %r" % (expr,)) from None
-    return compiler(expr, tail)
+    return compiler(expr, sc, tail)
 
 
 # -- Functions --------------------------------------------------------------
 
 class FunCode:
     """A function, compiled: its parameters (syntax.Param), whether some
-    are labelled, the code of its body (in tail position), and how to bind
-    its parameters: `names` if they are all variables without default
-    value, else `binders`, (code of the default value or None, matcher,
-    pattern) for each."""
-    __slots__ = ("params", "labelled", "body", "names", "binders")
+    are labelled, the code of its body (in tail position), the size of its
+    frames, and how to bind its parameters: if they are all variables
+    without default value (`simple`), to slots 1, 2...; else with
+    `binders`: (code of the default value or None, matcher, pattern, code
+    of the environment for the matcher, post) for each (see bind_pattern
+    for post)."""
+    __slots__ = ("params", "labelled", "body", "size", "simple", "binders",
+                 "padding")
 
-    def __init__(self, params, body):
+    def __init__(self, params, body, sc):
         self.params = params
         self.labelled = any(p.label for p in params)
-        self.body = compile(body, True)
-        if all(type(p.pat) is S.PVar and p.default is None for p in params):
-            self.names = [p.pat.name for p in params]
+        sc = sc.new_frame()
+        frame = sc.frame
+        self.simple = all(type(p.pat) is S.PVar and p.default is None
+                          for p in params)
+        if self.simple:
             self.binders = None
+            for p in params:
+                sc = sc.bind(p.pat.name, frame.alloc())
         else:
-            self.names = None
-            self.binders = [(None if p.default is None
-                             else compile(p.default),
-                             compile_pattern(p.pat), p.pat)
-                            for p in params]
+            self.binders = []
+            for p in params:
+                default = None if p.default is None else compile(p.default,
+                                                                  sc)
+                env = env_getter(sc)
+                matcher, sc, post = bind_pattern(p.pat, sc)
+                self.binders.append((default, matcher, p.pat, env, post))
+        self.body = compile(body, sc, True)
+        self.size = frame.size
+        self.padding = (None,) * (frame.size - 1 - len(params))
 
 
-def bind_params(fc, closure_env, values):
-    """The environment in which to evaluate the body of the function `fc`
-    (closed in `closure_env`), with its parameters bound to `values` (one
-    per parameter). Default values of optional parameters are computed
-    here, in order, in the environment of the previous parameters."""
-    names = fc.names
-    if names is not None:
-        if len(names) == 1:
-            return Env({names[0]: values[0]}, closure_env)
-        return Env(dict(zip(names, values)), closure_env)
-    vars = {}
-    env = Env(vars, closure_env)
-    for (default, matcher, pat), value in zip(fc.binders, values):
+def bind_params(fc, parent, values):
+    """The frame in which to evaluate the body of the function `fc`
+    (closed in the frame `parent`), with its parameters bound to `values`
+    (one per parameter). Default values of optional parameters are
+    computed here, in order, in the scope of the previous parameters."""
+    if fc.simple:
+        return [parent, *values, *fc.padding]
+    f = [parent, *((None,) * (fc.size - 1))]
+    for (default, matcher, pat, env, post), value in zip(fc.binders,
+                                                         values):
         if default is not None:
-            value = default(env) if value == 0 else value.fields[0]
-        if not matcher(value, vars, env):
+            value = default(f) if value == 0 else value.fields[0]
+        e = env(f)
+        if not matcher(value, f, e):
             raise match_failure(pat.loc)
-    return env
+        if post is not None:
+            post(f, e)
+    return f
 
 
 def saturate(f, values, labels, assignment=None, exprs=None):
     """Give arguments to the closure `f`. If all its parameters then have an
-    argument, returns the environment and the code of the body to
-    evaluate, and the arguments left over for the result (values, labels);
-    otherwise returns (None, partially applied closure, [], None).
-    `assignment` is the result of `assign` for these arguments if already
-    known; `exprs`, the expressions of the arguments, if known (see
-    eval.some)."""
+    argument, returns the frame and the code of the body to evaluate, and
+    the arguments left over for the result (values, labels); otherwise
+    returns (None, partially applied closure, [], None). `assignment` is
+    the result of `assign` for these arguments if already known; `exprs`,
+    the expressions of the arguments, if known (see eval.some)."""
     fc = f.code
     params = fc.params
     n = len(params)
@@ -153,8 +384,8 @@ def saturate(f, values, labels, assignment=None, exprs=None):
         # Fast path: no labels
         if len(values) < n:
             filled = values + [MISSING] * (n - len(values))
-            return None, Closure(fc, f.env, filled), [], None
-        return (bind_params(fc, f.env, values[:n]), fc.body, values[n:],
+            return None, Closure(fc, f.frame, filled), [], None
+        return (bind_params(fc, f.frame, values[:n]), fc.body, values[n:],
                 None)
     if labels is None:
         labels = [""] * len(values)
@@ -173,38 +404,39 @@ def saturate(f, values, labels, assignment=None, exprs=None):
             filled[i] = values[j]
     rest = list(f.pending or []) + [(labels[j], values[j]) for j in leftover]
     if any(v is MISSING for v in filled):
-        return None, Closure(fc, f.env, filled, rest), [], None
+        return None, Closure(fc, f.frame, filled, rest), [], None
     rest_labels = [label for label, _ in rest]
     rest_values = [v for _, v in rest]
     if all(label == "" for label in rest_labels):
         rest_labels = None
-    return bind_params(fc, f.env, filled), fc.body, rest_values, rest_labels
+    return (bind_params(fc, f.frame, filled), fc.body, rest_values,
+            rest_labels)
 
 
 def call(f, values, labels, assignment, exprs, tail):
     """Apply the function value `f` to the values of the arguments of an
     application (see saturate for `assignment` and `exprs`). All calls but
     the last are made here; the last one is a tail call if `tail`."""
-    env = None
+    frame = None
     while type(f) is Closure:
         fc = f.code
         if labels is None and f.filled is None and not fc.labelled and \
                 len(values) == len(fc.params):
             # Fast path: exactly its arguments, no labels
-            env, body = bind_params(fc, f.env, values), fc.body
+            frame, body = bind_params(fc, f.frame, values), fc.body
             values = []
             break
-        env, body, values, labels = saturate(f, values, labels, assignment,
-                                             exprs)
+        frame, body, values, labels = saturate(f, values, labels,
+                                               assignment, exprs)
         assignment = exprs = None
-        if env is None:
+        if frame is None:
             return body                 # partial application
         if not values:
             break
-        f = run(body, env)
-        env = None
-    if env is not None:
-        return TailCall(body, env) if tail else run(body, env)
+        f = run(body, frame)
+        frame = None
+    if frame is not None:
+        return TailCall(body, frame) if tail else run(body, frame)
     if values:
         return apply(f, values, labels)
     return f
@@ -218,11 +450,11 @@ def apply(f, values, labels=None):
             fc = f.code
             if labels is None and f.filled is None and not fc.labelled and \
                     len(values) == len(fc.params):
-                return run(fc.body, bind_params(fc, f.env, values))
-            env, body, values, labels = saturate(f, values, labels)
-            if env is None:
+                return run(fc.body, bind_params(fc, f.frame, values))
+            frame, body, values, labels = saturate(f, values, labels)
+            if frame is None:
                 return body                 # partial application
-            result = run(body, env)
+            result = run(body, frame)
         elif type(f) is Prim:
             if labels is not None:
                 raise OCamlError("labelled arguments for primitive %s"
@@ -242,14 +474,17 @@ def apply(f, values, labels=None):
 prims.apply = apply
 
 
-def compile_fun(expr, tail):
-    fc = FunCode(expr.params, expr.body)
-    return lambda env: Closure(fc, env)
+def compile_fun(expr, sc, tail):
+    fc = FunCode(expr.params, expr.body, sc)
+    return lambda f: Closure(fc, f)
 
 
 def function(params, body, env):
-    """A closure (for eval.make_external)."""
-    return Closure(FunCode(params, body), env)
+    """A closure, at the level of a structure whose environment is `env`
+    (for eval.make_external)."""
+    sc = toplevel_scope()
+    fc = FunCode(params, body, sc)
+    return Closure(fc, toplevel_frame(env, sc.frame.size))
 
 
 # -- Applications -------------------------------------------------------
@@ -257,113 +492,112 @@ def function(params, body, env):
 LAZY_OPERATORS = ("%sequand", "%sequor")
 
 
-def compile_apply(expr, tail):
+def compile_apply(expr, sc, tail):
     func, args, labels = expr.func, expr.args, expr.labels
-    func_code = compile(func)
-    codes = [compile(a) for a in args]
+    func_code = compile(func, sc)
+    codes = [compile(a, sc) for a in args]
     is_var = type(func) is S.Var
     trace = E.RECENT_CALLS is not None and is_var
 
     if labels is not None:
-        def code(env, expr=expr):
+        def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append((func, env))
-            f, values, assignment = labelled_args(func_code, is_var, codes,
-                                                  labels, env)
-            return call(f, values, labels, assignment, args, tail)
+                E.RECENT_CALLS.append((func, None))
+            g, values, assignment = labelled_args(func_code, is_var, codes,
+                                                  labels, f)
+            return call(g, values, labels, assignment, args, tail)
         return code
 
-    def general(env, values, f):
+    def general(values, g):
         # (after the evaluation of the arguments and of the function)
-        if type(f) is Prim and not f.args and len(values) == f.arity:
-            return f.fn(*values)
-        if type(f) is Closure:
-            fc = f.code
-            if f.filled is None and not fc.labelled and \
+        if type(g) is Prim and not g.args and len(values) == g.arity:
+            return g.fn(*values)
+        if type(g) is Closure:
+            fc = g.code
+            if g.filled is None and not fc.labelled and \
                     len(values) == len(fc.params):
-                env = bind_params(fc, f.env, values)
-                return TailCall(fc.body, env) if tail else run(fc.body, env)
-        return call(f, values, None, None, None, tail)
+                frame = bind_params(fc, g.frame, values)
+                return TailCall(fc.body, frame) if tail \
+                    else run(fc.body, frame)
+        return call(g, values, None, None, None, tail)
 
     if is_var and len(args) == 2 and func.name in E.SPECIAL_NAMES:
         # e1 && e2 and e1 || e2 (if && and || are the primitives): the
         # second operand is in tail position, and only evaluated if needed.
         # x |> f and f @@ x: ocamlc compiles them as f x, x first.
         a0, a1 = codes
-        a1_tail = compile(args[1], tail)
+        a1_tail = compile(args[1], sc, tail)
         revapply = {"|>": "%revapply", "@@": "%apply"}.get(func.name)
 
-        def code(env, expr=expr):
+        def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append((func, env))
-            f = func_code(env)
-            if type(f) is Prim and not f.args:
-                if f.name in LAZY_OPERATORS:
-                    is_and = f.name == "%sequand"
-                    if bool(a0(env)) != is_and:
+                E.RECENT_CALLS.append((func, None))
+            g = func_code(f)
+            if type(g) is Prim and not g.args:
+                if g.name in LAZY_OPERATORS:
+                    is_and = g.name == "%sequand"
+                    if bool(a0(f)) != is_and:
                         return 1 - is_and
-                    return a1_tail(env)
-                if revapply is not None and f.name == revapply:
+                    return a1_tail(f)
+                if revapply is not None and g.name == revapply:
                     if revapply == "%revapply":
-                        values = [a0(env)]
-                        g = a1(env)
+                        values = [a0(f)]
+                        h = a1(f)
                     else:
-                        values = [a1(env)]
-                        g = a0(env)
-                    return general(env, values, g)
-            second = a1(env)
-            values = [a0(env), second]
-            return general(env, values, func_code(env))
+                        values = [a1(f)]
+                        h = a0(f)
+                    return general(values, h)
+            second = a1(f)
+            values = [a0(f), second]
+            return general(values, func_code(f))
         return code
 
     if len(codes) == 1:
         a0, = codes
 
-        def code(env, expr=expr):
+        def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append((func, env))
-            values = [a0(env)]
-            f = func_code(env)
-            if type(f) is Closure:
-                fc = f.code
-                if f.filled is None and not fc.labelled and \
+                E.RECENT_CALLS.append((func, None))
+            value = a0(f)
+            g = func_code(f)
+            if type(g) is Closure:
+                fc = g.code
+                if g.filled is None and not fc.labelled and \
                         len(fc.params) == 1:
-                    names = fc.names
-                    if names is not None:
-                        env = Env({names[0]: values[0]}, f.env)
+                    if fc.simple:
+                        frame = [g.frame, value, *fc.padding]
                     else:
-                        env = bind_params(fc, f.env, values)
-                    return TailCall(fc.body, env) if tail \
-                        else run(fc.body, env)
-            elif type(f) is Prim and not f.args and f.arity == 1:
-                return f.fn(values[0])
-            return call(f, values, None, None, None, tail)
+                        frame = bind_params(fc, g.frame, [value])
+                    return TailCall(fc.body, frame) if tail \
+                        else run(fc.body, frame)
+            elif type(g) is Prim and not g.args and g.arity == 1:
+                return g.fn(value)
+            return call(g, [value], None, None, None, tail)
         return code
 
     if len(codes) == 2:
         a0, a1 = codes
 
-        def code(env, expr=expr):
+        def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append((func, env))
-            second = a1(env)
-            values = [a0(env), second]
-            return general(env, values, func_code(env))
+                E.RECENT_CALLS.append((func, None))
+            second = a1(f)
+            return general([a0(f), second], func_code(f))
         return code
 
     reversed_codes = list(enumerate(codes))[::-1]
 
-    def code(env, expr=expr):
+    def code(f, expr=expr):
         if trace:
-            E.RECENT_CALLS.append((func, env))
+            E.RECENT_CALLS.append((func, None))
         values = [None] * len(codes)
         for i, c in reversed_codes:
-            values[i] = c(env)
-        return general(env, values, func_code(env))
+            values[i] = c(f)
+        return general(values, func_code(f))
     return code
 
 
-def labelled_args(func_code, is_var, codes, labels, env):
+def labelled_args(func_code, is_var, codes, labels, f):
     """Evaluate the function and the arguments of an application with
     labels. Returns the function, the values of the arguments, and their
     assignment to the parameters of the function (if it is a closure), or
@@ -377,77 +611,103 @@ def labelled_args(func_code, is_var, codes, labels, env):
     in the order of the source, then the function."""
     values = [None] * len(codes)
     if is_var:
-        f = func_code(env)
-        if type(f) is Closure:
-            assignment, leftover = assign(f.code.params, f.filled, labels)
+        g = func_code(f)
+        if type(g) is Closure:
+            assignment, leftover = assign(g.code.params, g.filled, labels)
             matched = [assignment[i] for i in sorted(assignment)
                        if assignment[i] is not ELIMINATED]
             for j in list(reversed(leftover)) + list(reversed(matched)):
-                values[j] = codes[j](env)
-            return f, values, assignment
+                values[j] = codes[j](f)
+            return g, values, assignment
         for j in range(len(codes) - 1, -1, -1):
-            values[j] = codes[j](env)
-        return f, values, None
+            values[j] = codes[j](f)
+        return g, values, None
     for j in range(len(codes) - 1, -1, -1):
-        values[j] = codes[j](env)
-    return func_code(env), values, None
+        values[j] = codes[j](f)
+    return func_code(f), values, None
 
 
 # -- Variables and constants ------------------------------------------------
 
-def compile_var(expr, tail):
+def compile_var(expr, sc, tail):
     name, loc = expr.name, expr.loc
-    if expr.path is None:
-        def code(env):
-            v = env.lookup(name)
+    if expr.path is not None:
+        path, env = expr.path, env_getter(sc)
+
+        def code(f):
+            v = E.lookup_component(env(f).module_path(path), "", name)
             if type(v) is LocPrim:
                 return location_value(v.kind, loc)
             return v
         return code
-    path = expr.path
+    found = resolve(sc, name)
+    if found is None:
+        # a component of a structure, or a primitive
+        env = env_getter(sc)
 
-    def code(env):
-        v = E.lookup_component(env.module_path(path), "", name)
-        if type(v) is LocPrim:
-            return location_value(v.kind, loc)
-        return v
+        def code(f):
+            v = env(f).lookup(name)
+            if type(v) is LocPrim:
+                return location_value(v.kind, loc)
+            return v
+        return code
+    binding, opens = found
+    local = getter(sc.frame, binding.frame, binding.slot)
+    if not opens:
+        return local
+    hiding = [getter(sc.frame, o.frame, o.slot) for o in opens]
+
+    def code(f):
+        for h in hiding:
+            vars = h(f).vars
+            if name in vars:
+                v = vars[name]
+                if type(v) is LocPrim:
+                    return location_value(v.kind, loc)
+                return v
+        return local(f)
     return code
 
 
-def compile_const(expr, tail):
+def compile_const(expr, sc, tail):
     value = expr.value
-    return lambda env: value
+    return lambda f: value
 
 
 # -- Constructors, tuples, records --------------------------------------------
 
-def compile_construct(expr, tail):
+def compile_construct(expr, sc, tail):
     """The code of a constructor (applied or not). It takes the type of
     the expected value (a TypeInfo), if known from the context: see
     hinted."""
     arg, annot, where = expr.arg, expr.annot, expr.where
-    build = construct_builder(expr) if arg is not None else None
-    # (for an unboxed constructor: rare)
-    arg_code = None if arg is None else deferred(arg, tail)
+    env = env_getter(sc)
+    build, arg_code = (None, None) if arg is None else \
+        construct_builder(expr, sc)
+    if arg is not None and tail:
+        # for an unboxed constructor (rare): its argument is in tail
+        # position
+        arg_code = deferred(arg, sc, tail)
 
-    def code(env, t=None):
-        hint = t if annot is None else annotation_hint(annot, env)
-        c = node_constructor(expr, arg, hint, env, where)
+    def code(f, t=None):
+        e = env(f)
+        hint = t if annot is None else annotation_hint(annot, e)
+        c = node_constructor(expr, arg, hint, e, where)
         if arg is None:
             return construct_constant(c, expr)
         if c.unboxed and c.record is None:
-            return arg_code(env)            # the value is the argument
+            return arg_code(f)              # the value is the argument
         shared = expr.shared
         if shared:
             return shared
-        value = build(c, env)
+        value = build(c, f, e)
         if shared is None:
             expr.shared = value if c.slot is None and not c.unboxed and (
                 static_record(arg, c.record, value)
                 if c.record is not None else
                 is_static(arg, value.fields[0]) if c.arity == 1 else
-                all(is_static(e, v)
-                    for e, v in zip(arg.items, value.fields))) else False
+                all(is_static(a, v)
+                    for a, v in zip(arg.items, value.fields))) else False
         return value
     return code
 
@@ -464,57 +724,75 @@ def construct_constant(c, expr):
         "that name?)" % c.name), expr.where)
 
 
-def deferred(e, tail=False):
+def deferred(e, sc, tail=False):
     """The code of e, compiled when first used (for code that is seldom
     needed: compiling it each time would make compilation exponential in
-    the nesting of constructors)."""
+    the nesting of constructors). As compilation allocates slots in the
+    frame, which must be done before the frame is created, this is only
+    for code that binds no variable."""
+    if binds_variables(e):
+        return compile(e, sc, tail)
     compiled = []
 
-    def code(env, *args):
+    def code(f, *args):
         if not compiled:
-            compiled.append(compile(e, tail))
-        return compiled[0](env, *args)
+            compiled.append(compile(e, sc, tail))
+        return compiled[0](f, *args)
     return code
 
 
-def hinted(e):
+BINDERS = (S.Let, S.Match, S.Try, S.For, S.While, S.Fun, S.Lazy,
+           S.LetModule, S.LetOpen, S.LetException)
+BINDERS_MEMO = {}
+
+
+def binds_variables(node):
+    """Does a piece of syntax bind variables (let, match, fun...), or
+    allocate slots of the frame?"""
+    return contains(node, BINDERS, BINDERS_MEMO)
+
+
+def hinted(e, sc):
     """For an expression whose expected type may be known (an argument of
     a constructor, a field of a record): its code, and whether it takes
     that type (a TypeInfo or None) as second argument. A constructor there
     has that type (type-directed disambiguation)."""
-    return compile(e), type(e) is S.Construct and e.annot is None
+    return compile(e, sc), type(e) is S.Construct and e.annot is None
 
 
-def construct_builder(expr):
+def construct_builder(expr, sc):
     """For a constructor with an argument: a function of the constructor
-    (once resolved) and of the environment that builds its value."""
+    (once resolved), the frame and the environment that builds its value,
+    and the code of its argument (each part of the argument is compiled
+    once: that code is built from the code of the components of a tuple
+    or record)."""
     arg = expr.arg
+    record_code = items = None
+    whole_typed = False
     if type(arg) is S.Record:
-        record_code = record_builder(arg)
+        record_code = record_builder(arg, sc)
+        whole = compile_record(arg, sc, False, record_code)
+    elif type(arg) is S.Tuple:
+        items = [hinted(e, sc) for e in arg.items]
+        whole = compile_tuple(arg, sc, False, [c for c, _ in items])
     else:
-        record_code = None
-    if type(arg) in (S.Tuple, S.Record):
-        # the components are compiled; the whole is seldom needed
-        whole, whole_typed = deferred(arg), False
-    else:
-        whole, whole_typed = hinted(arg)
-    items = [hinted(e) for e in arg.items] if type(arg) is S.Tuple else None
+        whole, whole_typed = hinted(arg, sc)
 
-    def build(c, env):
+    def build(c, f, env):
         if c.arity == 0:
             return c.tag if c.slot is None else c.slot
         if c.unboxed and c.record is None:
-            return whole(env)
+            return whole(f)
         if c.record is not None:
             if record_code is None:
                 raise OCamlError("constructor %s expects a record" % c.name)
-            block = record_code(env, c.record, c.tag)
+            block = record_code(f, env, c.record, c.tag)
             if c.slot is not None:
                 block.fields[0] = c.slot
             return block
         if c.arity == 1:
-            args = [whole(env, argument_type(c, 0)) if whole_typed
-                    else whole(env)]
+            args = [whole(f, argument_type(c, 0)) if whole_typed
+                    else whole(f)]
         elif items is None or len(items) != c.arity:
             raise OCamlError("constructor %s expects %d arguments"
                              % (c.name, c.arity))
@@ -522,27 +800,29 @@ def construct_builder(expr):
             args = [None] * c.arity
             for i in range(c.arity - 1, -1, -1):
                 item, typed = items[i]
-                args[i] = item(env, argument_type(c, i)) if typed \
-                    else item(env)
+                args[i] = item(f, argument_type(c, i)) if typed \
+                    else item(f)
         if c.slot is not None:
             return Block(0, [c.slot] + args)
         return Block(c.tag, args)
-    return build
+    return build, whole
 
 
-def compile_tuple(expr, tail):
+def compile_tuple(expr, sc, tail, codes=None):
+    """(`codes`: those of the components, if already compiled.)"""
     items = expr.items
-    codes = [compile(e) for e in items]
+    if codes is None:
+        codes = [compile(e, sc) for e in items]
     reversed_codes = list(enumerate(codes))[::-1]
     n = len(codes)
 
-    def code(env):
+    def code(f):
         shared = expr.shared
         if shared:
             return shared
         values = [None] * n
         for i, c in reversed_codes:
-            values[i] = c(env)
+            values[i] = c(f)
         block = Block(0, values)
         if shared is None:
             expr.shared = block if all(
@@ -551,25 +831,24 @@ def compile_tuple(expr, tail):
     return code
 
 
-def record_builder(rexpr):
+def record_builder(rexpr, sc):
     """`{ f1 = e1; ... }` or `{ base with f1 = e1; ... }`: a function of
-    the environment, the RecordType, the tag of the block and the value of
-    the base (if already evaluated) that builds the record.
+    the frame, the environment, the RecordType, the tag of the block and
+    the value of the base (if already evaluated) that builds the record.
 
     As in ocamlc, the base is evaluated first, then the fields in reverse
     order of the type definition (whatever their order in the source)."""
-    fields = [(name,) + hinted(e) for name, e in rexpr.fields]
-    base_code = None if rexpr.base is None else compile(rexpr.base)
+    fields = [(name,) + hinted(e, sc) for name, e in rexpr.fields]
+    base_code = None if rexpr.base is None else compile(rexpr.base, sc)
     orders = {}     # RecordType -> the fields in the order of evaluation
 
-    def build(env, record, tag, base=None):
+    def build(f, env, record, tag, base=None):
         if base_code is not None and base is None:
-            base = base_code(env)
+            base = base_code(f)
         if record.unboxed:
             # a single field: the record is its value
             name, field, typed = fields[0]
-            return field(env, record.field_type(name)) if typed \
-                else field(env)
+            return field(f, record.field_type(name)) if typed else field(f)
         order = orders.get(record)
         if order is None:
             order = orders[record] = sorted(
@@ -583,8 +862,8 @@ def record_builder(rexpr):
         else:
             values = list(base.fields)
         for i, name, field, typed in order:
-            values[i] = field(env, record.field_type(name)) if typed \
-                else field(env)
+            values[i] = field(f, record.field_type(name)) if typed \
+                else field(f)
         if record.float and tag == 0:
             tag = DOUBLE_ARRAY_TAG
         block = Block(tag, values)
@@ -593,50 +872,55 @@ def record_builder(rexpr):
     return build
 
 
-def compile_record(expr, tail):
-    build = record_builder(expr)
+def compile_record(expr, sc, tail, build=None):
+    """(`build`: its record_builder, if already made.)"""
+    if build is None:
+        build = record_builder(expr, sc)
     names = [name for name, _ in expr.fields]
+    env = env_getter(sc)
     if expr.base is None:
-        def code(env):
+        def code(f):
             shared = expr.shared
             if shared:
                 return shared
-            record = env.record_type(names, True)
-            value = build(env, record, 0)
+            e = env(f)
+            record = e.record_type(names, True)
+            value = build(f, e, record, 0)
             if shared is None:
                 expr.shared = value if static_record(expr, record, value) \
                     else False
             return value
         return code
-    base_code = compile(expr.base)
+    base_code = compile(expr.base, sc)
     shorts = [n.rpartition(".")[2] for n in names]
 
-    def code(env):
+    def code(f):
         # { base with ... }: the base is evaluated first; its record type
         # is that of the result
-        b = base_code(env)
+        b = base_code(f)
+        e = env(f)
         if type(b) is Block and b.rtype is not None and all(
                 n in b.rtype.names for n in shorts):
             record = b.rtype
         else:
-            record = env.record_type(
+            record = e.record_type(
                 names, False, len(b.fields) if type(b) is Block else None)
-        return build(env, record, 0, b)
+        return build(f, e, record, 0, b)
     return code
 
 
-def compile_variant(expr, tail):
+def compile_variant(expr, sc, tail):
     h = hash_variant(expr.tag)
     arg = expr.arg
     if arg is None:
-        return lambda env: h
-    arg_code = compile(arg)
+        return lambda f: h
+    arg_code = compile(arg, sc)
 
-    def code(env):
+    def code(f):
         shared = expr.shared
         if shared:
             return shared
-        v = arg_code(env)
+        v = arg_code(f)
         block = Block(0, [h, v])
         if shared is None:
             expr.shared = block if is_static(arg, v) else False
@@ -644,17 +928,19 @@ def compile_variant(expr, tail):
     return code
 
 
-def compile_field(expr, tail):
-    record_code, name, where = compile(expr.expr), expr.name, expr.where
+def compile_field(expr, sc, tail):
+    record_code, name, where = compile(expr.expr, sc), expr.name, expr.where
     short = name.rpartition(".")[2]
+    env = env_getter(sc)
 
-    def code(env):
-        r = record_code(env)
+    def code(f):
+        r = record_code(f)
         if type(r) is Block:
             rtype = r.rtype
             if rtype is not None and short in rtype.names:
                 return r.fields[rtype.index(short)]
-        field = env.field(name, len(r.fields) if type(r) is Block else None)
+        field = env(f).field(name, len(r.fields) if type(r) is Block
+                             else None)
         if field.record.unboxed:
             return r
         if field.index >= len(r.fields):
@@ -668,113 +954,160 @@ def compile_field(expr, tail):
     return code
 
 
-def compile_set_field(expr, tail):
-    record_code, value_code = compile(expr.expr), compile(expr.value)
+def compile_set_field(expr, sc, tail):
+    record_code, value_code = compile(expr.expr, sc), compile(expr.value,
+                                                                sc)
     name = expr.name
     short = name.rpartition(".")[2]
+    env = env_getter(sc)
 
-    def code(env):
-        v = value_code(env)
-        r = record_code(env)
+    def code(f):
+        v = value_code(f)
+        r = record_code(f)
         if r.rtype is not None and short in r.rtype.names:
             r.fields[r.rtype.index(short)] = v
         else:
-            r.fields[env.field(name, len(r.fields)).index] = v
+            r.fields[env(f).field(name, len(r.fields)).index] = v
         return 0
     return code
 
 
-def compile_array(expr, tail):
-    codes = [compile(e) for e in expr.items]
+def compile_array(expr, sc, tail):
+    codes = [compile(e, sc) for e in expr.items]
     reversed_codes = list(enumerate(codes))[::-1]
 
-    def code(env):
+    def code(f):
         values = [None] * len(codes)
         for i, c in reversed_codes:
-            values[i] = c(env)
+            values[i] = c(f)
         return make_array(values)
     return code
 
 
-def compile_object(expr, tail):
-    codes = [compile(e) for e in expr.vals]
+def compile_object(expr, sc, tail):
+    codes = [compile(e, sc) for e in expr.vals]
 
-    def code(env):
+    def code(f):
         # As built by CamlinternalOO: [methods; id; variables...]
         # (there are no methods)
-        values = [c(env) for c in codes]
+        values = [c(f) for c in codes]
         return Block(OBJECT_TAG, [0, fresh_oo_id()] + values)
     return code
 
 
-def compile_extension_constructor(expr, tail):
-    name = expr.name
-    return lambda env: env.constructor(name).slot
+def compile_extension_constructor(expr, sc, tail):
+    name, env = expr.name, env_getter(sc)
+    return lambda f: env(f).constructor(name).slot
 
 
-def compile_atomic_loc(expr, tail):
-    record_code, name = compile(expr.expr), expr.field
-    return lambda env: Block(0, [record_code(env), env.field(name).index])
+def compile_atomic_loc(expr, sc, tail):
+    record_code, name, env = compile(expr.expr, sc), expr.field, \
+        env_getter(sc)
+    return lambda f: Block(0, [record_code(f), env(f).field(name).index])
 
 
 # -- Control ------------------------------------------------------------------
 
-def compile_if(expr, tail):
-    cond = compile(expr.cond)
-    then_ = compile(expr.then_, tail)
+def compile_if(expr, sc, tail):
+    cond = compile(expr.cond, sc)
+    then_ = compile(expr.then_, sc, tail)
     if expr.else_ is None:
-        return lambda env: then_(env) if cond(env) else 0
-    else_ = compile(expr.else_, tail)
-    return lambda env: then_(env) if cond(env) else else_(env)
+        return lambda f: then_(f) if cond(f) else 0
+    else_ = compile(expr.else_, sc, tail)
+    return lambda f: then_(f) if cond(f) else else_(f)
 
 
-def compile_sequence(expr, tail):
-    first, second = compile(expr.first), compile(expr.second, tail)
+def compile_sequence(expr, sc, tail):
+    first, second = compile(expr.first, sc), compile(expr.second, sc, tail)
 
-    def code(env):
-        first(env)
-        return second(env)
+    def code(f):
+        first(f)
+        return second(f)
     return code
 
 
-def compile_while(expr, tail):
-    cond, body = compile(expr.cond), compile(expr.body)
+def loop_body(body, sc, var=None):
+    """The body of a loop: (code, whether it runs in a frame of its own,
+    the size of that frame, the slot of the loop variable). If it creates
+    closures, each iteration has its own frame, so that the closures see
+    the variables of their iteration."""
+    own = creates_closures(body)
+    if own:
+        sc = sc.new_frame()
+    slot = None
+    if var:
+        slot = sc.frame.alloc()
+        sc = sc.bind(var, slot)
+    code = compile(body, sc)
+    return code, own, sc.frame.size, slot
 
-    def code(env):
-        while cond(env):
-            body(env)
+
+def compile_while(expr, sc, tail):
+    cond = compile(expr.cond, sc)
+    body, own, size, _ = loop_body(expr.body, sc)
+    if own:
+        padding = (None,) * (size - 1)
+
+        def code(f):
+            while cond(f):
+                body([f, *padding])
+            return 0
+        return code
+
+    def code(f):
+        while cond(f):
+            body(f)
         return 0
     return code
 
 
-def compile_for(expr, tail):
-    start_code, stop_code = compile(expr.start), compile(expr.stop)
-    body, var, upward = compile(expr.body), expr.var, expr.upward
+def compile_for(expr, sc, tail):
+    start_code, stop_code = compile(expr.start, sc), compile(expr.stop, sc)
+    upward = expr.upward
+    body, own, size, slot = loop_body(expr.body, sc, expr.var)
 
-    def code(env):
+    def indices(f):
         # the bounds are evaluated left to right (as in ocamlc)
-        start = start_code(env)
-        stop = stop_code(env)
-        indices = (range(start, stop + 1) if upward
-                   else range(start, stop - 1, -1))
-        for i in indices:
-            body(Env({var: i}, env) if var else env)
+        start = start_code(f)
+        stop = stop_code(f)
+        return (range(start, stop + 1) if upward
+                else range(start, stop - 1, -1))
+    if own:
+        # (the loop variable is the first slot of the frame of the body)
+        padding = (None,) * (size - 2)
+
+        def code(f):
+            for i in indices(f):
+                body([f, i, *padding])
+            return 0
+        return code
+    if slot is None:
+        def code(f):
+            for _ in indices(f):
+                body(f)
+            return 0
+        return code
+
+    def code(f):
+        for i in indices(f):
+            f[slot] = i
+            body(f)
         return 0
     return code
 
 
-def compile_assert(expr, tail):
-    cond, loc = compile(expr.cond), expr.keyword_loc
+def compile_assert(expr, sc, tail):
+    cond, loc = compile(expr.cond, sc), expr.keyword_loc
 
-    def code(env):
+    def code(f):
         # `assert false` always raises (even with -noassert)
-        if not cond(env):
+        if not cond(f):
             raise location_exception("Assert_failure", loc)
         return 0
     return code
 
 
-def compile_lazy(expr, tail):
+def compile_lazy(expr, sc, tail):
     """`lazy e`. As in the compiler (Translcore, Typeopt.
     classify_lazy_argument), no thunk is created when `e` needs no
     computation: constants and functions are their own lazy value, and
@@ -785,98 +1118,124 @@ def compile_lazy(expr, tail):
     if type(e) is S.Const:
         v = e.value
         value = Block(FORWARD_TAG, [v]) if type(v) is float else v
-        return lambda env: value
+        return lambda f: value
     if type(e) is S.Fun or type(e) is S.Construct and e.arg is None:
-        return compile(e)
+        return compile(e, sc)
     if type(e) is S.Var:
-        var = compile(e)
+        var = compile(e, sc)
 
-        def code(env):
-            v = var(env)
+        def code(f):
+            v = var(f)
             if type(v) is float or (type(v) is Block and v.tag in (
                     LAZY_TAG, FORWARD_TAG, FORCING_TAG)):
                 return Block(FORWARD_TAG, [v])
             return v
         return code
-    fc = FunCode([S.Param("", False, S.PConstruct("()", None))], e)
-    return lambda env: Block(LAZY_TAG, [Closure(fc, env)])
+    fc = FunCode([S.Param("", False, S.PConstruct("()", None))], e, sc)
+    return lambda f: Block(LAZY_TAG, [Closure(fc, f)])
 
 
 # -- Let, match, try ------------------------------------------------------------
 
-def compile_bindings(rec, bindings, loc=None):
-    """The bindings of a `let`: a function of the environment that returns
-    the extended environment.
+def compile_bindings(rec, bindings, sc, loc=None):
+    """The bindings of a `let`: returns the code that binds the variables
+    (a function of the frame), and the scope where they are bound.
 
     If a pattern does not match, Match_failure is raised with the location
     `loc` of the `let ... in` expression if it has a single binding, and the
     location of the pattern otherwise (as ocamlc does)."""
+    frame = sc.frame
     if rec:
-        # The right-hand sides see the new environment. Functions are
-        # created directly. For other values (e.g. `let rec l = 1 :: l`),
-        # as in OCaml, a dummy block is bound first, then updated in place
-        # with the contents of the actual value.
+        # The right-hand sides see the variables. Functions are created
+        # directly. For other values (e.g. `let rec l = 1 :: l`), as in
+        # OCaml, a dummy block is bound first, then updated in place with
+        # the contents of the actual value.
         for b in bindings:
             if type(b.pat) is not S.PVar:
                 raise OCamlError("unsupported `let rec` pattern")
-        functions = [(b.pat.name, FunCode(b.expr.params, b.expr.body))
-                     for b in bindings if type(b.expr) is S.Fun]
-        others = [(b.pat.name, compile(b.expr))
-                  for b in bindings if type(b.expr) is not S.Fun]
+        slots = []
+        for b in bindings:
+            slot = frame.alloc()
+            sc = sc.bind(b.pat.name, slot)
+            slots.append(slot)
+        functions = [(slot, FunCode(b.expr.params, b.expr.body, sc))
+                     for slot, b in zip(slots, bindings)
+                     if type(b.expr) is S.Fun]
+        others = [(slot, compile(b.expr, sc))
+                  for slot, b in zip(slots, bindings)
+                  if type(b.expr) is not S.Fun]
 
-        def code(env):
-            vars = {}
-            new_env = Env(vars, env)
-            for name, fc in functions:
-                vars[name] = Closure(fc, new_env)
-            for name, _ in others:
-                vars[name] = Block(0, [])
-            for name, value_code in others:
-                dummy = vars[name]
-                value = value_code(new_env)
+        def code(f):
+            for slot, fc in functions:
+                f[slot] = Closure(fc, f)
+            for slot, _ in others:
+                f[slot] = Block(0, [])
+            for slot, value_code in others:
+                dummy = f[slot]
+                value = value_code(f)
                 if type(value) is Block:
                     dummy.tag, dummy.fields = value.tag, list(value.fields)
                 else:
-                    vars[name] = value
-            return new_env
-        return code
+                    f[slot] = value
+        return code, sc
+    values = [compile(b.expr, sc) for b in bindings]
     if len(bindings) == 1 and type(bindings[0].pat) is S.PVar:
-        name, value_code = bindings[0].pat.name, compile(bindings[0].expr)
-        return lambda env: Env({name: value_code(env)}, env)
-    single = loc is not None and len(bindings) == 1
-    compiled = [(compile(b.expr), compile_pattern(b.pat),
-                 loc if single else b.pat.loc) for b in bindings]
+        slot, value_code = frame.alloc(), values[0]
 
-    def code(env):
-        vars = {}
-        for value_code, matcher, failure_loc in compiled:
-            if not matcher(value_code(env), vars, env):
+        def code(f):
+            f[slot] = value_code(f)
+        return code, sc.bind(bindings[0].pat.name, slot)
+    env = env_getter(sc)
+    single = loc is not None and len(bindings) == 1
+    compiled = []
+    inner = sc
+    for b, value_code in zip(bindings, values):
+        matcher, inner, post = bind_pattern(b.pat, inner)
+        compiled.append((value_code, matcher, post,
+                         loc if single else b.pat.loc))
+
+    def code(f):
+        # (the values don't see the variables: they are compiled in the
+        # scope before them)
+        e = env(f)
+        for value_code, matcher, post, failure_loc in compiled:
+            if not matcher(value_code(f), f, e):
                 raise match_failure(failure_loc)
-        return Env(vars, env)
+            if post is not None:
+                post(f, e)
+    return code, inner
+
+
+def compile_let(expr, sc, tail):
+    bind, inner = compile_bindings(expr.rec, expr.bindings, sc, expr.loc)
+    body = compile(expr.body, inner, tail)
+
+    def code(f):
+        bind(f)
+        return body(f)
     return code
 
 
-def compile_let(expr, tail):
-    bind = compile_bindings(expr.rec, expr.bindings, expr.loc)
-    body = compile(expr.body, tail)
-    return lambda env: body(bind(env))
-
-
-def compile_cases(cases, tail):
-    """The cases of a match: a function of the value and the environment
-    that evaluates the first case whose pattern matches (and whose guard is
+def compile_cases(cases, sc, tail):
+    """The cases of a match: a function of the value and the frame that
+    evaluates the first case whose pattern matches (and whose guard is
     true), or returns NO_MATCH."""
-    compiled = [(compile_pattern(c.pat),
-                 None if c.guard is None else compile(c.guard),
-                 compile(c.body, tail)) for c in cases]
+    env = env_getter(sc)
+    compiled = []
+    for c in cases:
+        matcher, inner, post = bind_pattern(c.pat, sc)
+        compiled.append((matcher, post,
+                         None if c.guard is None else compile(c.guard, inner),
+                         compile(c.body, inner, tail)))
 
-    def select(value, env):
-        for matcher, guard, body in compiled:
-            vars = {}
-            if matcher(value, vars, env):
-                case_env = Env(vars, env)
-                if guard is None or guard(case_env):
-                    return body(case_env)
+    def select(value, f):
+        e = env(f)
+        for matcher, post, guard, body in compiled:
+            if matcher(value, f, e):
+                if post is not None:
+                    post(f, e)
+                if guard is None or guard(f):
+                    return body(f)
         return NO_MATCH
     return select
 
@@ -884,25 +1243,25 @@ def compile_cases(cases, tail):
 NO_MATCH = object()
 
 
-def compile_match(expr, tail):
-    select = compile_cases(expr.cases, tail)
+def compile_match(expr, sc, tail):
+    select = compile_cases(expr.cases, sc, tail)
     loc = expr.loc
     scrutinee = expr.scrutinee
     if expr.exn_cases is not None:
         # match ... with exception p -> ...: only exceptions raised by the
         # scrutinee are caught.
-        scrutinee_code = compile(scrutinee)
-        select_exn = compile_cases(expr.exn_cases, tail)
+        scrutinee_code = compile(scrutinee, sc)
+        select_exn = compile_cases(expr.exn_cases, sc, tail)
 
-        def code(env):
+        def code(f):
             try:
-                value = scrutinee_code(env)
+                value = scrutinee_code(f)
             except CAUGHT as e:
-                result = select_exn(exception_value(e), env)
+                result = select_exn(exception_value(e), f)
                 if result is NO_MATCH:
                     raise
                 return result
-            result = select(value, env)
+            result = select(value, f)
             if result is NO_MATCH:
                 raise match_failure(loc)
             return result
@@ -911,33 +1270,33 @@ def compile_match(expr, tail):
         # match (e1, ..., en) with ...: ocamlc evaluates the components
         # left to right (Matching.for_multiple_match; with exception cases,
         # right to left, as tuples)
-        items = [compile(e) for e in scrutinee.items]
+        items = [compile(e, sc) for e in scrutinee.items]
 
-        def code(env):
-            result = select(Block(0, [c(env) for c in items]), env)
+        def code(f):
+            result = select(Block(0, [c(f) for c in items]), f)
             if result is NO_MATCH:
                 raise match_failure(loc)
             return result
         return code
-    scrutinee_code = compile(scrutinee)
+    scrutinee_code = compile(scrutinee, sc)
 
-    def code(env):
-        result = select(scrutinee_code(env), env)
+    def code(f):
+        result = select(scrutinee_code(f), f)
         if result is NO_MATCH:
             raise match_failure(loc)
         return result
     return code
 
 
-def compile_try(expr, tail):
-    body = compile(expr.body)
-    select = compile_cases(expr.cases, tail)
+def compile_try(expr, sc, tail):
+    body = compile(expr.body, sc)
+    select = compile_cases(expr.cases, sc, tail)
 
-    def code(env):
+    def code(f):
         try:
-            return body(env)
+            return body(f)
         except CAUGHT as e:
-            result = select(exception_value(e), env)
+            result = select(exception_value(e), f)
             if result is NO_MATCH:
                 raise
             return result
@@ -946,32 +1305,46 @@ def compile_try(expr, tail):
 
 # -- Modules in expressions ---------------------------------------------------
 
-def compile_let_module(expr, tail):
-    mexpr, key, body = expr.mexpr, MODULE + expr.name, compile(expr.body,
-                                                                tail)
+def compile_let_module(expr, sc, tail):
+    mexpr, key = expr.mexpr, MODULE + expr.name
+    menv, env = module_env(sc, mexpr), env_getter(sc)
+    slot = sc.frame.alloc()
+    body = compile(expr.body, sc.with_env(slot), tail)
 
-    def code(env):
+    def code(f):
         # Exceptions in a `let module` are not qualified by a path.
-        module = eval_module_expr(mexpr, env, None)
-        return body(Env({key: module}, env))
+        module = eval_module_expr(mexpr, menv(f), None)
+        f[slot] = Env({key: module}, env(f))
+        return body(f)
     return code
 
 
-def compile_pack(expr, tail):
+def compile_pack(expr, sc, tail):
+    mexpr, menv = expr.mexpr, module_env(sc, expr.mexpr)
+    return lambda f: eval_module_expr(mexpr, menv(f), None)
+
+
+def compile_let_open(expr, sc, tail):
     mexpr = expr.mexpr
-    return lambda env: eval_module_expr(mexpr, env, None)
+    menv, env = module_env(sc, mexpr), env_getter(sc)
+    slot = sc.frame.alloc()
+    body = compile(expr.body, sc.with_env(slot, opened=True), tail)
+
+    def code(f):
+        f[slot] = Env(eval_module_expr(mexpr, menv(f), None).vars, env(f))
+        return body(f)
+    return code
 
 
-def compile_let_open(expr, tail):
-    mexpr, body = expr.mexpr, compile(expr.body, tail)
-    return lambda env: body(Env(eval_module_expr(mexpr, env, None).vars,
-                                env))
+def compile_let_exception(expr, sc, tail):
+    decl, env = expr.decl, env_getter(sc)
+    slot = sc.frame.alloc()
+    body = compile(expr.body, sc.with_env(slot), tail)
 
-
-def compile_let_exception(expr, tail):
-    decl, body = expr.decl, compile(expr.body, tail)
-    return lambda env: body(declare_extension_constructors([decl], env,
-                                                           None))
+    def code(f):
+        f[slot] = declare_extension_constructors([decl], env(f), None)
+        return body(f)
+    return code
 
 
 COMPILERS = {
@@ -993,47 +1366,83 @@ COMPILERS = {
 
 # -- Patterns -----------------------------------------------------------------
 #
-# A pattern is compiled to a matcher: a function of the value, the dict
-# where it adds the variables it binds, the environment (where constructors
-# and fields are looked up) and, optionally, the TypeInfo of the type of the
-# value, if known (from the declaration of a constructor argument or record
-# field: for a constructor pattern without siblings, the constructors of
-# that type are its siblings, see Env.constructor). It returns whether the
-# value matched.
+# A pattern is compiled to a matcher: a function of the value, the frame
+# where it binds its variables (in slots allocated when compiling), the
+# environment (where constructors and fields are looked up) and,
+# optionally, the TypeInfo of the type of the value, if known (from the
+# declaration of a constructor argument or record field: for a constructor
+# pattern without siblings, the constructors of that type are its
+# siblings, see Env.constructor). It returns whether the value matched.
 
-def compile_pattern(pat):
+def bind_pattern(pat, sc):
+    """Compile a pattern that binds variables in the current frame:
+    returns its matcher, the scope where they are bound, and, if it binds
+    modules (`(module M)`), the code (`post`, a function of the frame and
+    the environment) that puts them in a new environment, after the match
+    (else None)."""
+    slots, modules = {}, []
+    matcher = compile_pattern(pat, PatternScope(sc.frame, slots, modules))
+    for name, slot in slots.items():
+        sc = sc.bind(name, slot)
+    if not modules:
+        return matcher, sc, None
+    env_slot = sc.frame.alloc()
+
+    def post(f, env):
+        f[env_slot] = Env({key: f[slot] for key, slot in modules}, env)
+    return matcher, sc.with_env(env_slot), post
+
+
+class PatternScope:
+    """When compiling a pattern: the frame and the slots of its variables
+    (the two sides of an or-pattern bind the same ones), and the modules
+    it binds, as (key, slot)."""
+    __slots__ = ("frame", "slots", "modules")
+
+    def __init__(self, frame, slots, modules):
+        self.frame = frame
+        self.slots = slots
+        self.modules = modules
+
+    def slot(self, name):
+        if name not in self.slots:
+            self.slots[name] = self.frame.alloc()
+        return self.slots[name]
+
+
+def compile_pattern(pat, ps):
     try:
         compiler = PATTERN_COMPILERS[type(pat)]
     except KeyError:
         raise OCamlError("cannot match pattern %r" % (pat,)) from None
-    return compiler(pat)
+    return compiler(pat, ps)
 
 
-def pattern_var(pat):
-    name = pat.name
+def pattern_var(pat, ps):
+    slot = ps.slot(pat.name)
 
-    def match(value, vars, env, t=None):
-        vars[name] = value
+    def match(value, f, env, t=None):
+        f[slot] = value
         return True
     return match
 
 
-def pattern_any(pat):
-    return lambda value, vars, env, t=None: True
+def pattern_any(pat, ps):
+    return lambda value, f, env, t=None: True
 
 
-def pattern_construct(pat):
+def pattern_construct(pat, ps):
     name, arg, siblings, annot, where = (pat.name, pat.arg, pat.siblings,
                                          pat.annot, pat.where)
-    whole = None if arg is None else compile_pattern(arg)
-    whole_typed = type(arg) is S.PConstruct     # (see pattern_construct)
+    whole = None if arg is None else compile_pattern(arg, ps)
+    whole_typed = type(arg) is S.PConstruct     # (see the matchers)
     record = arg if type(arg) is S.PRecord else None
-    record_fields = None if record is None else record_matchers(record)
-    items = [(compile_pattern(p), type(p) is S.PConstruct)
+    record_fields = None if record is None else record_matchers(record, ps)
+    items = [(compile_pattern(p, ps), type(p) is S.PConstruct)
              for p in arg.items] if type(arg) is S.PTuple else None
     arg_is_any = type(arg) is S.PAny
 
-    def match(value, vars, env, t=None):
+    def match(value, f, env, t=None):
         hint = siblings
         if annot is not None:
             hint = annotation_hint(annot, env) or hint
@@ -1045,9 +1454,8 @@ def pattern_construct(pat):
             value = string_to_format(value, c)
         if c.unboxed:
             if c.record is not None and record is not None:
-                return match_record(record_fields, value, vars, env,
-                                    c.record)
-            return whole(value, vars, env)
+                return match_record(record_fields, value, f, env, c.record)
+            return whole(value, f, env)
         if c.slot is None:
             if c.arity == 0:
                 return type(value) is int and value == c.tag
@@ -1069,14 +1477,13 @@ def pattern_construct(pat):
                         "fields, not %d (wrong constructor?)"
                         % (name, record_size(c.record),
                            len(value.fields))), pat.loc)
-                return match_record(record_fields, value, vars, env,
-                                    c.record)
+                return match_record(record_fields, value, f, env, c.record)
             # C r: r is the block itself (or C _)
-            return whole(value, vars, env)
+            return whole(value, f, env)
         if c.arity == 1:
             if whole_typed:
-                return whole(args[0], vars, env, argument_type(c, 0))
-            return whole(args[0], vars, env)
+                return whole(args[0], f, env, argument_type(c, 0))
+            return whole(args[0], f, env)
         if arg_is_any:                  # C _ for any number of args
             return True
         if items is None or len(items) != c.arity:
@@ -1084,140 +1491,142 @@ def pattern_construct(pat):
                              % (name, c.arity))
         for i in range(c.arity):
             item, typed = items[i]
-            if not (item(args[i], vars, env, argument_type(c, i)) if typed
-                    else item(args[i], vars, env)):
+            if not (item(args[i], f, env, argument_type(c, i)) if typed
+                    else item(args[i], f, env)):
                 return False
         return True
     return match
 
 
-def pattern_const(pat):
+def pattern_const(pat, ps):
     const = pat.value
     kind = type(const)
-    return lambda value, vars, env, t=None: \
+    return lambda value, f, env, t=None: \
         type(value) is kind and value == const
 
 
-def pattern_tuple(pat):
-    items = [compile_pattern(p) for p in pat.items]
+def pattern_tuple(pat, ps):
+    items = [compile_pattern(p, ps) for p in pat.items]
 
-    def match(value, vars, env, t=None):
+    def match(value, f, env, t=None):
         for item, v in zip(items, value.fields):
-            if not item(v, vars, env):
+            if not item(v, f, env):
                 return False
         return True
     return match
 
 
-def record_matchers(pat):
+def record_matchers(pat, ps):
     """The fields of a record pattern, with their matchers (and whether
-    they take the type of the field, see pattern_construct)."""
-    return [(name, compile_pattern(p), type(p) is S.PConstruct)
+    they take the type of the field)."""
+    return [(name, compile_pattern(p, ps), type(p) is S.PConstruct)
             for name, p in pat.fields]
 
 
-def match_record(fields, value, vars, env, record):
+def match_record(fields, value, f, env, record):
     """Match the fields of a record pattern against a block of the given
     RecordType. A constructor there has the type of the field."""
     for name, matcher, typed in fields:
         v = value if record.unboxed else value.fields[record.index(name)]
-        if not (matcher(v, vars, env, record.field_type(name)) if typed
-                else matcher(v, vars, env)):
+        if not (matcher(v, f, env, record.field_type(name)) if typed
+                else matcher(v, f, env)):
             return False
     return True
 
 
-def pattern_record(pat):
-    fields = record_matchers(pat)
+def pattern_record(pat, ps):
+    fields = record_matchers(pat, ps)
     names = [name for name, _ in pat.fields]
     shorts = [n.rpartition(".")[2] for n in names]
 
-    def match(value, vars, env, t=None):
+    def match(value, f, env, t=None):
         size = len(value.fields) if type(value) is Block else None
         if size is not None and value.rtype is not None and all(
                 n in value.rtype.names for n in shorts):
-            return match_record(fields, value, vars, env, value.rtype)
+            return match_record(fields, value, f, env, value.rtype)
         record = env.record_type(names, exact=False, size=size)
         if size is not None and not record.unboxed and \
                 record_size(record) != size:
             raise located_error(OCamlError(
                 "record pattern {%s}: no record type of size %d"
                 % ("; ".join(names), size)), pat.loc)
-        return match_record(fields, value, vars, env, record)
+        return match_record(fields, value, f, env, record)
     return match
 
 
-def pattern_alias(pat):
-    inner, name = compile_pattern(pat.pat), pat.name
+def pattern_alias(pat, ps):
+    inner, slot = compile_pattern(pat.pat, ps), ps.slot(pat.name)
 
-    def match(value, vars, env, t=None):
-        if not inner(value, vars, env):
+    def match(value, f, env, t=None):
+        if not inner(value, f, env):
             return False
-        vars[name] = value
+        f[slot] = value
         return True
     return match
 
 
-def pattern_or(pat):
-    left, right = compile_pattern(pat.left), compile_pattern(pat.right)
-    # Both sides bind the same variables, so bindings left over by a
-    # failed attempt on the left are overwritten on the right.
-    return lambda value, vars, env, t=None: \
-        left(value, vars, env) or right(value, vars, env)
+def pattern_or(pat, ps):
+    left, right = compile_pattern(pat.left, ps), compile_pattern(pat.right,
+                                                                 ps)
+    # Both sides bind the same variables (in the same slots), so bindings
+    # left over by a failed attempt on the left are overwritten on the
+    # right.
+    return lambda value, f, env, t=None: \
+        left(value, f, env) or right(value, f, env)
 
 
-def pattern_range(pat):
+def pattern_range(pat, ps):
     low, high = pat.low, pat.high
-    return lambda value, vars, env, t=None: \
+    return lambda value, f, env, t=None: \
         type(value) is int and low <= value <= high
 
 
-def pattern_variant(pat):
+def pattern_variant(pat, ps):
     h = hash_variant(pat.tag)
     if pat.arg is None:
-        return lambda value, vars, env, t=None: \
+        return lambda value, f, env, t=None: \
             type(value) is int and value == h
-    arg = compile_pattern(pat.arg)
-    return lambda value, vars, env, t=None: (
+    arg = compile_pattern(pat.arg, ps)
+    return lambda value, f, env, t=None: (
         type(value) is Block and value.fields[0] == h
-        and arg(value.fields[1], vars, env))
+        and arg(value.fields[1], f, env))
 
 
-def pattern_array(pat):
-    items = [compile_pattern(p) for p in pat.items]
+def pattern_array(pat, ps):
+    items = [compile_pattern(p, ps) for p in pat.items]
     n = len(items)
 
-    def match(value, vars, env, t=None):
+    def match(value, f, env, t=None):
         if type(value) is not Block or \
                 value.tag not in (0, DOUBLE_ARRAY_TAG) or \
                 len(value.fields) != n:
             return False
         for item, v in zip(items, value.fields):
-            if not item(v, vars, env):
+            if not item(v, f, env):
                 return False
         return True
     return match
 
 
-def pattern_lazy(pat):
-    inner = compile_pattern(pat.pat)
-    return lambda value, vars, env, t=None: \
-        inner(prims.lazy_force(value), vars, env)
+def pattern_lazy(pat, ps):
+    inner = compile_pattern(pat.pat, ps)
+    return lambda value, f, env, t=None: \
+        inner(prims.lazy_force(value), f, env)
 
 
-def pattern_local_open(pat):
-    mexpr, inner = pat.mexpr, compile_pattern(pat.pat)
+def pattern_local_open(pat, ps):
+    mexpr, inner = pat.mexpr, compile_pattern(pat.pat, ps)
 
-    def match(value, vars, env, t=None):
+    def match(value, f, env, t=None):
         module = eval_module_expr(mexpr, env, None)
-        return inner(value, vars, Env(module.vars, env))
+        return inner(value, f, Env(module.vars, env))
     return match
 
 
-def pattern_type(pat):
+def pattern_type(pat, ps):
     path = ".".join(pat.names)
 
-    def match(value, vars, env, t=None):
+    def match(value, f, env, t=None):
         typ = env.lookup_in(TYPE, path)
         if typ is None:
             raise OCamlError("#%s: not a polymorphic variant type" % path)
@@ -1226,13 +1635,14 @@ def pattern_type(pat):
     return match
 
 
-def pattern_unpack(pat):
+def pattern_unpack(pat, ps):
     if pat.name is None:
-        return pattern_any(pat)
-    key = MODULE + pat.name
+        return pattern_any(pat, ps)
+    slot = ps.frame.alloc()
+    ps.modules.append((MODULE + pat.name, slot))
 
-    def match(value, vars, env, t=None):
-        vars[key] = value
+    def match(value, f, env, t=None):
+        f[slot] = value
         return True
     return match
 
