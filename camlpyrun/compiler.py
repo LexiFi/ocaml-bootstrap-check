@@ -582,7 +582,23 @@ def compile_apply(expr, sc, tail):
             if trace:
                 E.RECENT_CALLS.append((func, None))
             second = a1(f)
-            return general([a0(f), second], func_code(f))
+            values = [a0(f), second]
+            g = func_code(f)
+            # (as general, inlined)
+            if type(g) is Prim:
+                if not g.args and g.arity == 2:
+                    return g.fn(values[0], second)
+            elif type(g) is Closure:
+                fc = g.code
+                if g.filled is None and not fc.labelled and \
+                        len(fc.params) == 2:
+                    if fc.simple:
+                        frame = [g.frame, values[0], second, *fc.padding]
+                    else:
+                        frame = bind_params(fc, g.frame, values)
+                    return TailCall(fc.body, frame) if tail \
+                        else run(fc.body, frame)
+            return call(g, values, None, None, None, tail)
         return code
 
     reversed_codes = list(enumerate(codes))[::-1]
@@ -631,13 +647,22 @@ def labelled_args(func_code, is_var, codes, labels, f):
 
 def compile_var(expr, sc, tail):
     name, loc = expr.name, expr.loc
+    # For what is looked up in the environment: the last environment and
+    # value (environments do not change once made, and code usually runs
+    # in the same environment, e.g. that of the structure where a function
+    # is defined)
+    last = [None, None]
     if expr.path is not None:
         path, env = expr.path, env_getter(sc)
 
         def code(f):
-            v = E.lookup_component(env(f).module_path(path), "", name)
+            e = env(f)
+            if e is last[0]:
+                return last[1]
+            v = E.lookup_component(e.module_path(path), "", name)
             if type(v) is LocPrim:
-                return location_value(v.kind, loc)
+                v = location_value(v.kind, loc)
+            last[0], last[1] = e, v
             return v
         return code
     found = resolve(sc, name)
@@ -646,9 +671,13 @@ def compile_var(expr, sc, tail):
         env = env_getter(sc)
 
         def code(f):
-            v = env(f).lookup(name)
+            e = env(f)
+            if e is last[0]:
+                return last[1]
+            v = e.lookup(name)
             if type(v) is LocPrim:
-                return location_value(v.kind, loc)
+                v = location_value(v.kind, loc)
+            last[0], last[1] = e, v
             return v
         return code
     binding, opens = found
@@ -937,8 +966,10 @@ def compile_field(expr, sc, tail):
         r = record_code(f)
         if type(r) is Block:
             rtype = r.rtype
-            if rtype is not None and short in rtype.names:
-                return r.fields[rtype.index(short)]
+            if rtype is not None:
+                position = rtype.positions.get(short)
+                if position is not None:
+                    return r.fields[position]
         field = env(f).field(name, len(r.fields) if type(r) is Block
                              else None)
         if field.record.unboxed:
@@ -964,8 +995,8 @@ def compile_set_field(expr, sc, tail):
     def code(f):
         v = value_code(f)
         r = record_code(f)
-        if r.rtype is not None and short in r.rtype.names:
-            r.fields[r.rtype.index(short)] = v
+        if r.rtype is not None and short in r.rtype.positions:
+            r.fields[r.rtype.positions[short]] = v
         else:
             r.fields[env(f).field(name, len(r.fields)).index] = v
         return 0

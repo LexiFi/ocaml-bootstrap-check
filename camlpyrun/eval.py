@@ -457,12 +457,15 @@ class RecordType:
     (tag 254), and a record with a single field declared [@@unboxed] is
     represented by the value of its field."""
     __slots__ = ("names", "mutable", "offset", "float", "unboxed",
-                 "type_paths", "env")
+                 "type_paths", "env", "positions")
 
     def __init__(self, field_decls, offset=0, unboxed=False):
         self.type_paths = [f.type_path for f in field_decls]
         self.env = None             # where the field types are looked up
         self.names = [f.name for f in field_decls]
+        # name -> index in the block
+        self.positions = {f.name: i + offset
+                          for i, f in enumerate(field_decls)}
         self.mutable = [f.mutable for f in field_decls]
         self.offset = offset
         self.float = offset == 0 and all(f.is_float for f in field_decls)
@@ -482,10 +485,13 @@ class RecordType:
     def index(self, name):
         """The index of the field `name` (possibly qualified: "M.f") in the
         block."""
+        position = self.positions.get(name)
+        if position is not None:
+            return position
         name = name.rpartition(".")[2]
         try:
-            return self.names.index(name) + self.offset
-        except ValueError:
+            return self.positions[name]
+        except KeyError:
             raise OCamlError("no field %s in this record" % name) from None
 
 
@@ -548,6 +554,7 @@ def declare_types(decls, env, path=None):
     """Bring the constructors and fields of type declarations in scope;
     return the new environment. `path`: that of the structure declaring
     them (e.g. "Clflags.Compiler_pass"), if known."""
+    global GENERATION
     # (the path of the types in their unit, e.g. "Compiler_pass.t")
     prefix = "" if path is None or "." not in path else \
         path.partition(".")[2] + "."
@@ -578,6 +585,7 @@ def declare_types(decls, env, path=None):
                 info.constructors[c.name] = constructor
                 vars[CONSTRUCTOR + c.name] = constructor
                 ALL_CONSTRUCTORS.setdefault(c.name, []).append(constructor)
+                GENERATION += 1
         if decl.fields is not None:
             record = RecordType(decl.fields,
                                 unboxed=decl.unboxed and len(decl.fields) == 1)
@@ -679,14 +687,24 @@ def exception_value(e):
 class ResolvedConstructor:
     """What the constructor of a Construct or PConstruct node was resolved
     to, for each hint (see Env.constructor): it is the same as long as the
-    constructor in scope and the candidates (with that name) are."""
-    __slots__ = ("key", "short", "arity", "entries")
+    constructor in scope and the candidates (with that name) are. Also, the
+    last resolution (`env`, `hint`, `generation`, `result`): it is the same
+    in the same environment (environments do not change) as long as no
+    variant type was declared since (GENERATION)."""
+    __slots__ = ("key", "short", "arity", "entries", "env", "hint",
+                 "generation", "result")
 
     def __init__(self, name, arg):
         self.key = None if "." in name else CONSTRUCTOR + name
         self.short = name.rpartition(".")[2]
         self.arity = written_arity(arg)
         self.entries = {}       # hint -> (in scope, candidates, result)
+        self.env = None
+        self.hint = self.generation = self.result = None
+
+
+# Incremented when a constructor is added to ALL_CONSTRUCTORS
+GENERATION = 0
 
 
 def check_with_oracle(name, where, result):
@@ -731,6 +749,9 @@ def node_constructor(node, arg, hint, env, where):
     cache = node.cache
     if cache is None:
         cache = node.cache = ResolvedConstructor(node.name, arg)
+    elif cache.env is env and cache.hint is hint and \
+            cache.generation == GENERATION:
+        return cache.result
     try:
         if cache.key is not None:
             c = env.lookup(cache.key)
@@ -741,7 +762,10 @@ def node_constructor(node, arg, hint, env, where):
     candidates = len(ALL_CONSTRUCTORS.get(cache.short, ()))
     entry = cache.entries.get(hint)
     if entry is not None and entry[0] is c and entry[1] == candidates:
-        return entry[2]
+        result = entry[2]
+        cache.env, cache.hint, cache.generation, cache.result = (
+            env, hint, GENERATION, result)
+        return result
     try:
         result = env.resolve_constructor(node.name, c, hint, cache.arity,
                                          where)
@@ -752,6 +776,8 @@ def node_constructor(node, arg, hint, env, where):
     if ORACLE:
         result = check_with_oracle(node.name, where, result)
     cache.entries[hint] = (c, candidates, result)
+    cache.env, cache.hint, cache.generation, cache.result = (
+        env, hint, GENERATION, result)
     return result
 
 
