@@ -197,6 +197,22 @@ run_tests.py
   directories `tests/NAME/` with a `files` list.
 - [x] Step 12: `external`. The stdlib uses about 120 `%` primitives and
   about 300 `caml_` ones; they get implemented as step 13 needs them.
+- [x] Step 13: the real standard library (`driver.Stdlib`): only the units
+  a program uses are linked, as by ocamlc; the build's preprocessing is
+  reproduced; all 66 units load (1.1 s). Program tests now run with it
+  (`--prelude` keeps the Python prelude, used by unit tests).
+- [x] Step 14: format strings are converted when matched against the
+  constructor `Format` (calling CamlinternalFormat.fmt_ebb_of_string, as
+  the type checker does). Printf, Format, Scanf work.
+- [x] Step 15: `caml_hash` (hash.py), exact; exception ids allocated as in
+  OCaml (checked through Hashtbl.hash).
+- [ ] Next (before Phase D/E): syntax the compiler sources use that we
+  don't parse yet (327 of 368 files of utils/ parsing/ typing/ lambda/
+  bytecomp/ driver/ ... parse): binding operators (`let*`), constructor
+  applications as constructor arguments in patterns (`Some Right x`),
+  `p as x :: l`, local opens in patterns (`M.{ f }`), `let ( .%() )`,
+  labelled tuple types (5.4), and `#t` patterns (needs the tags of
+  polymorphic variant types).
 
 ## Decisions (formerly open questions)
 
