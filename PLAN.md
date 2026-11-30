@@ -185,7 +185,12 @@ run_tests.py
   the closure eventually reached, which agrees in well-typed programs
   except in rare cases. Primitives don't accept labels yet (step 12,
   `external` with labelled types).
-- [x] Step 9: modules (structures). Signatures and functors: step 10.
+- [x] Step 9: modules (structures).
+- [x] Step 10: signatures (coercion keeps only the listed components),
+  module types (`with module`, `module type of` a path), functors
+  (applicative and generative, curried, functor types), first-class
+  modules, recursive modules (placeholders filled in after evaluation).
+  Classes and objects are not supported.
 
 ## Decisions (formerly open questions)
 

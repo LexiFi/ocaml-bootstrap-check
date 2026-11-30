@@ -357,6 +357,46 @@ class TestPrecedence(unittest.TestCase):
         self.assertEqual(len(items[0].mexpr.items), 2)
         self.assertEqual(items[4].mexpr.names, ("M", "N"))
 
+    def test_module_types_and_functors(self):
+        items = parse_implementation(
+            "module type S = sig\n"
+            "  type t = A | B of int  val x : int  val ( + ) : t -> t\n"
+            "  external f : int -> int = \"f\" \"g\"  exception E of t\n"
+            "  module M : sig end  module rec N : S and O : S\n"
+            "  module type T  module type U = sig end  module P = M\n"
+            "  module F (X : S) : S  include S with type t := int\n"
+            "  open M  type u += C  module Q := M  [@@@attr]\n"
+            "end\n"
+            "module type F = functor (X : S) -> (Y : S) -> S -> S\n"
+            "module type W = S with type t = int and module M = N.P\n"
+            "module type V = module type of M\n"
+            "module F (X : S) (Y : S) : S = struct end\n"
+            "module G = functor (X : S) () -> X\n"
+            "module A = F (M) (N.P)\n"
+            "module B = (val m : S with type t = int)\n"
+            "module C = (M : S)\n"
+            "module rec D : S = struct end and E : S = D\n"
+            "let f (module M : S) = (module M : S)\n"
+            "let g = let module X (Y : S) = Y in ()")
+        self.assertEqual([type(i).__name__ for i in items],
+                         ["SModuleType"] * 4 + ["SModule"] * 5 +
+                         ["SRecModules", "SLet", "SLet"])
+        sig = items[0].mtype
+        self.assertEqual([type(i).__name__ for i in sig.items],
+                         ["SigType", "SigValue", "SigValue", "SigValue",
+                          "SigException", "SigModule", "SigModule",
+                          "SigModule", "SigModuleType", "SigModuleType",
+                          "SigModule", "SigModule", "SigInclude", "SigOpen",
+                          "SigTypeExtension"])
+        self.assertEqual(items[2].mtype.modules, [(("M",), False)])
+        f = items[4].mexpr
+        self.assertEqual((type(f).__name__, f.param, f.body.param,
+                          type(f.body.body).__name__),
+                         ("MFunctor", "X", "Y", "MConstraint"))
+        self.assertEqual(items[5].mexpr.body.param, None)
+        self.assertEqual(type(items[6].mexpr.func).__name__, "MApply")
+        self.assertEqual(type(items[7].mexpr).__name__, "MUnpack")
+
     def test_errors(self):
         for source in ["1 +", "let x = in x", "(a", "fun -> x", "f )",
                        "f x <- 1", "for i = 1 do () done"]:

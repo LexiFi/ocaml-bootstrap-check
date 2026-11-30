@@ -16,7 +16,7 @@ from . import prims
 from . import syntax as S
 from .values import (DOUBLE_ARRAY_TAG, FORCING_TAG, FORWARD_TAG, LAZY_TAG,
                      MISSING, PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block,
-                     Closure, Module,
+                     Closure, Functor, FunctorSig, Module, Signature,
                      OCamlError, OCamlException, Prim, exception_slot,
                      hash_variant, location_exception, make_array)
 
@@ -26,6 +26,7 @@ from .values import (DOUBLE_ARRAY_TAG, FORCING_TAG, FORWARD_TAG, LAZY_TAG,
 CONSTRUCTOR = "constructor "
 FIELD = "field "
 MODULE = "module "
+MODTYPE = "modtype "
 
 
 class Env:
@@ -420,6 +421,9 @@ def eval_expr(expr, env):
                 env = Env({MODULE + name: module}, env)
                 expr = body
 
+            case S.Pack(mexpr):
+                return eval_module_expr(mexpr, env, None)
+
             case S.LetOpen(mexpr, body):
                 env = Env(eval_module_expr(mexpr, env, None).vars, env)
                 expr = body
@@ -782,6 +786,10 @@ def match_pattern(pat, value, vars, env):
                             for p, v in zip(items, value.fields)))
         case S.PLazy(p):
             return match_pattern(p, prims.lazy_force(value), vars, env)
+        case S.PUnpack(name):
+            if name is not None:
+                vars[MODULE + name] = value
+            return True
         case S.PRecord(fields):
             names = [name for name, _ in fields]
             record = env.record_type(names, exact=False)
@@ -878,9 +886,13 @@ def eval_items(items, env, path):
             case S.STypeExtension(decls):
                 env = declare_extension_constructors(decls, env, path)
             case S.SModule(name, mexpr):
-                subpath = None if path is None else path + "." + name
-                module = eval_module_expr(mexpr, env, subpath)
+                module = eval_module_expr(mexpr, env, subpath(path, name))
                 env = Env({MODULE + name: module}, env)
+            case S.SModuleType(name, mtype):
+                sig = None if mtype is None else eval_module_type(mtype, env)
+                env = Env({MODTYPE + name: sig}, env)
+            case S.SRecModules(bindings):
+                env = eval_rec_modules(bindings, env, path)
             case S.SOpen(mexpr):
                 env = Env(eval_module_expr(mexpr, env, None).vars, env)
                 exported = False
@@ -893,15 +905,189 @@ def eval_items(items, env, path):
     return env, exports
 
 
+def subpath(path, name):
+    return None if path is None else path + "." + name
+
+
 def eval_module_expr(mexpr, env, path):
-    """The Module value of a module expression. `path` is the path of the
-    module, if it is bound to a name (used to name exceptions)."""
+    """The value (Module or Functor) of a module expression. `path` is the
+    path of the module, if it is bound to a name (used to name exceptions,
+    as in ocamlc: e.g. "Foo.M", or "Foo.F(X)" in the body of functor F)."""
     match mexpr:
         case S.MStruct(items):
             return Module(eval_items(items, env, path)[1])
         case S.MPath(names):
             return env.module_path(names)
+        case S.MFunctor(param, mtype, body):
+            param_sig = None if mtype is None else eval_module_type(mtype, env)
+            body_path = None
+            if path is not None and param is not None:
+                body_path = "%s(%s)" % (path, param)
+            return Functor(param, param_sig, body, env, body_path)
+        case S.MApply(func, arg):
+            # the argument is evaluated first, as in ocamlc
+            arg = None if arg is None else eval_module_expr(arg, env, None)
+            return apply_functor(eval_module_expr(func, env, None), arg)
+        case S.MConstraint(m, mtype):
+            return coerce(eval_module_expr(m, env, path),
+                          eval_module_type(mtype, env))
+        case S.MUnpack(e):
+            return eval_expr(e, env)
     raise OCamlError("cannot evaluate module %r" % (mexpr,))
+
+
+def apply_functor(f, arg):
+    if type(f) is not Functor:
+        raise OCamlError("applying a module that is not a functor")
+    env = f.env
+    if f.param is not None:
+        for sig in f.arg_sigs + (f.param_sig,):
+            arg = coerce(arg, sig)
+        if f.param != "_":
+            env = Env({MODULE + f.param: arg}, env)
+    result = eval_module_expr(f.body, env, f.body_path)
+    for sig in f.result_sigs:
+        result = coerce(result, sig)
+    return result
+
+
+def eval_rec_modules(bindings, env, path):
+    """`module rec M1 : S1 = me1 and ...`: each Mi is first bound to an
+    empty module, filled in once me_i is evaluated (code that runs later
+    finds the components; using them too early is an error, like OCaml's
+    Undefined_recursive_module)."""
+    placeholders = {MODULE + name: Module({}) for name, _, _ in bindings}
+    env = Env(placeholders, env)
+    for name, mtype, mexpr in bindings:
+        module = coerce(eval_module_expr(mexpr, env, subpath(path, name)),
+                        eval_module_type(mtype, env))
+        placeholders[MODULE + name].vars.update(module.vars)
+    return env
+
+
+# -- Module types ----------------------------------------------------------------
+
+def eval_module_type(mtype, env):
+    """The Signature, FunctorSig or None (no restriction) of a module
+    type."""
+    match mtype:
+        case S.MTSig(items):
+            return eval_signature(items, env)
+        case S.MTPath(names):
+            return env.lookup_in(MODTYPE, ".".join(names))
+        case S.MTFunctor(param, param_type, result):
+            param_sig = None
+            if param_type is not None:
+                param_sig = eval_module_type(param_type, env)
+            if param not in (None, "_") and type(param_sig) is Signature:
+                env = Env({MODULE + param: param_sig}, env)
+            return FunctorSig(param_sig, eval_module_type(result, env))
+        case S.MTWith(m, modules):
+            sig = eval_module_type(m, env)
+            for names, destructive in modules:
+                sig = constrain_module(sig, names, destructive)
+            return sig
+        case S.MTTypeOf(S.MPath(names)):
+            return signature_of(env.module_path(names))
+        case S.MTAlias(_):
+            return None
+    raise OCamlError("cannot evaluate module type %r" % (mtype,))
+
+
+def constrain_module(sig, names, destructive):
+    """`sig with module N1.N2 = P` (the submodule is then unrestricted) or
+    `sig with module N1.N2 := P` (the submodule is removed)."""
+    if type(sig) is not Signature:
+        return sig
+    vars = dict(sig.vars)
+    key = MODULE + names[0]
+    if len(names) > 1:
+        vars[key] = constrain_module(vars.get(key), names[1:], destructive)
+    elif destructive:
+        vars.pop(key, None)
+    else:
+        vars[key] = None
+    return Signature(vars)
+
+
+def signature_of(value):
+    """The signature of a module value (`module type of M`)."""
+    if type(value) is not Module:
+        return None
+    return Signature({k: (v if k.startswith(MODTYPE) else None)
+                      for k, v in value.vars.items()})
+
+
+def eval_signature(items, env):
+    """The Signature of `sig items end`."""
+    vars = {}
+
+    def add_constructors(decls):
+        for decl in decls:
+            vars[CONSTRUCTOR + decl.name] = None
+            for f in decl.record or []:
+                vars[FIELD + f.name] = None
+
+    for item in items:
+        match item:
+            case S.SigValue(name):
+                vars[name] = None
+            case S.SigType(decls):
+                for decl in decls:
+                    add_constructors(decl.constructors or [])
+                    for f in decl.fields or []:
+                        vars[FIELD + f.name] = None
+            case S.SigException(decl):
+                add_constructors([decl])
+            case S.SigTypeExtension(decls):
+                add_constructors(decls)
+            case S.SigModule(name, mtype):
+                sig = eval_module_type(mtype, env)
+                vars[MODULE + name] = sig
+                if type(sig) is Signature:
+                    env = Env({MODULE + name: sig}, env)
+            case S.SigModuleType(name, mtype):
+                sig = None if mtype is None else eval_module_type(mtype, env)
+                vars[MODTYPE + name] = sig
+                env = Env({MODTYPE + name: sig}, env)
+            case S.SigInclude(mtype):
+                sig = eval_module_type(mtype, env)
+                if type(sig) is not Signature:
+                    raise OCamlError("include of a non-signature module type")
+                vars.update(sig.vars)
+                env = Env(sig.vars, env)
+            case S.SigOpen(names):
+                env = Env(env.module_path(names).vars, env)
+            case _:
+                raise OCamlError("cannot evaluate signature item %r"
+                                 % (item,))
+    return Signature(vars)
+
+
+def coerce(value, sig):
+    """Coerce a module or functor to a module type: keep only the
+    components the signature lists (recursively)."""
+    if sig is None:
+        return value
+    if type(sig) is FunctorSig:
+        if type(value) is not Functor:
+            raise OCamlError("a functor was expected")
+        return Functor(value.param, value.param_sig, value.body, value.env,
+                       value.body_path, (sig.param,) + value.arg_sigs,
+                       value.result_sigs + (sig.result,))
+    if type(value) is not Module:
+        raise OCamlError("a structure was expected")
+    vars = {}
+    for key, sub in sig.vars.items():
+        if key.startswith(MODTYPE):
+            vars[key] = value.vars.get(key, sub)
+        elif key not in value.vars:
+            raise OCamlError("the module has no component %s" % key)
+        elif key.startswith(MODULE):
+            vars[key] = coerce(value.vars[key], sub)
+        else:
+            vars[key] = value.vars[key]
+    return Module(vars)
 
 
 prims.apply = apply

@@ -200,6 +200,13 @@ class LetOpen:
 
 
 @dataclass(slots=True)
+class Pack:
+    """`(module mexpr)` or `(module mexpr : S)` (then mexpr is an
+    MConstraint): a first-class module."""
+    mexpr: object
+
+
+@dataclass(slots=True)
 class LetException:
     """`let exception C in body`."""
     decl: object        # ConstructorDecl
@@ -304,6 +311,14 @@ class PException:
 
 
 @dataclass(slots=True)
+class PUnpack:
+    """`(module M)` or `(module M : S)` in a pattern: binds module M (name
+    None for `(module _)`)."""
+    name: object
+    loc: object = None
+
+
+@dataclass(slots=True)
 class PAlias:
     """`pat as name`."""
     pat: object
@@ -363,6 +378,130 @@ class MPath:
     names: tuple
 
 
+@dataclass(slots=True)
+class MFunctor:
+    """`functor (Param : mtype) -> body`; param is None for a generative
+    functor `functor () -> body`."""
+    param: object
+    mtype: object
+    body: object
+
+
+@dataclass(slots=True)
+class MApply:
+    """Functor application `func(arg)`; arg is None for `func()`."""
+    func: object
+    arg: object
+
+
+@dataclass(slots=True)
+class MConstraint:
+    """`(mexpr : mtype)`."""
+    mexpr: object
+    mtype: object
+
+
+@dataclass(slots=True)
+class MUnpack:
+    """`(val expr)` or `(val expr : S)`."""
+    expr: object
+
+
+# -- Module types -----------------------------------------------------------
+#
+# Of module types, only what matters at run time is kept: which components
+# a module of that type has (a signature hides the other ones, which
+# matters for `open` and `include`).
+
+@dataclass(slots=True)
+class MTSig:
+    """`sig items end`."""
+    items: list
+
+
+@dataclass(slots=True)
+class MTPath:
+    """A module type name `S` or `M.S`: the tuple of names."""
+    names: tuple
+
+
+@dataclass(slots=True)
+class MTFunctor:
+    """`functor (Param : param_type) -> result`, `(Param : ...) -> result`
+    or `param_type -> result` (then param is None)."""
+    param: object
+    param_type: object
+    result: object
+
+
+@dataclass(slots=True)
+class MTWith:
+    """`mtype with constraints`: only module constraints matter, as
+    (path, destructive) for `with module M.N = P` / `with module M := P`."""
+    mtype: object
+    modules: list
+
+
+@dataclass(slots=True)
+class MTTypeOf:
+    """`module type of mexpr`."""
+    mexpr: object
+
+
+@dataclass(slots=True)
+class MTAlias:
+    """`module N = M` in a signature: N is M (no restriction)."""
+    names: tuple
+
+
+# -- Signature items ------------------------------------------------------------
+
+@dataclass(slots=True)
+class SigValue:
+    """`val x : t` or `external x : t = ...`."""
+    name: str
+
+
+@dataclass(slots=True)
+class SigType:
+    """`type ...` (constructors and fields of the types are components)."""
+    decls: list
+
+
+@dataclass(slots=True)
+class SigException:
+    decl: object
+
+
+@dataclass(slots=True)
+class SigTypeExtension:
+    decls: list
+
+
+@dataclass(slots=True)
+class SigModule:
+    """`module M : mtype` (also `module rec`)."""
+    name: str
+    mtype: object
+
+
+@dataclass(slots=True)
+class SigModuleType:
+    """`module type S [= mtype]` (mtype None if abstract)."""
+    name: str
+    mtype: object
+
+
+@dataclass(slots=True)
+class SigInclude:
+    mtype: object
+
+
+@dataclass(slots=True)
+class SigOpen:
+    names: tuple
+
+
 # -- Structure items --------------------------------------------------------
 
 @dataclass(slots=True)
@@ -384,6 +523,19 @@ class SModule:
     """`module Name = mexpr`."""
     name: str
     mexpr: object
+
+
+@dataclass(slots=True)
+class SModuleType:
+    """`module type S [= mtype]`."""
+    name: str
+    mtype: object
+
+
+@dataclass(slots=True)
+class SRecModules:
+    """`module rec M1 : S1 = me1 and ...`: list of (name, mtype, mexpr)."""
+    bindings: list
 
 
 @dataclass(slots=True)

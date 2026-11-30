@@ -252,6 +252,51 @@ class Module:
         self.vars = vars
 
 
+class Signature:
+    """What matters at run time of a module type `sig ... end`: the
+    components a module of that type has (coercing a module to it hides the
+    others). `vars` maps component keys (as in Module.vars) to: for a
+    submodule, its Signature (or FunctorSig, or None if unrestricted); for a
+    module type, its Signature; for other components, None.
+
+    Like a Module, a Signature has `vars`, so that paths like `M.S` can be
+    looked up in a signature being evaluated."""
+    __slots__ = ("vars",)
+
+    def __init__(self, vars):
+        self.vars = vars
+
+
+class FunctorSig:
+    """The module type of a functor: signatures of its parameter and its
+    result (each possibly None: unrestricted)."""
+    __slots__ = ("param", "result")
+
+    def __init__(self, param, result):
+        self.param = param
+        self.result = result
+
+
+class Functor:
+    """A functor value: parameter name (None for a generative functor),
+    signature of the parameter, body (a module expression), environment.
+    `body_path` names exceptions defined in the body (e.g. "Foo.F(X)").
+    Coercing a functor to a functor type adds signatures by which its
+    argument (`arg_sigs`) and result (`result_sigs`) are coerced."""
+    __slots__ = ("param", "param_sig", "body", "env", "body_path",
+                 "arg_sigs", "result_sigs")
+
+    def __init__(self, param, param_sig, body, env, body_path,
+                 arg_sigs=(), result_sigs=()):
+        self.param = param
+        self.param_sig = param_sig
+        self.body = body
+        self.env = env
+        self.body_path = body_path
+        self.arg_sigs = arg_sigs
+        self.result_sigs = result_sigs
+
+
 # Marks a parameter of a partially applied closure that has no argument yet.
 MISSING = object()
 

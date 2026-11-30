@@ -141,6 +141,24 @@ class TestExceptions(unittest.TestCase):
         self.assertEqual([env.lookup(v).fields[0] for v in
                           ("e1", "e2", "e3", "e4")],
                          [b"Foo.M.N.E", b"E", b"I", b"Foo.M.N.E"])
+        # in functors (as observed with ocamlc 5.5.2)
+        env = run("module F (X : sig end) = struct exception E\n"
+                  "  module N = struct exception E end end\n"
+                  "module A = F (struct end) let e1 = A.E let e2 = A.N.E\n"
+                  "module G (X : sig end) (Y : sig end) = struct exception E end\n"
+                  "module B = G (struct end) (struct end) let e3 = B.E\n"
+                  "module H () = struct exception E end\n"
+                  "module C = H () let e4 = C.E\n"
+                  "module rec R : sig exception E end = struct exception E end\n"
+                  "let e5 = R.E\n"
+                  "module type S = sig exception E end\n"
+                  "let m = (module struct exception E end : S)\n"
+                  "module U = (val m) let e6 = U.E\n"
+                  "module K = functor (X : sig end) -> struct exception E end\n"
+                  "module D = K (struct end) let e7 = D.E", "Foo")
+        self.assertEqual([env.lookup("e%d" % i).fields[0] for i in range(1, 8)],
+                         [b"Foo.F(X).E", b"Foo.F(X).N.E", b"Foo.G(X)(Y).E",
+                          b"E", b"Foo.R.E", b"E", b"Foo.K(X).E"])
         # predefined exceptions
         nf = run("let v = Not_found").lookup("v")
         self.assertEqual(nf.fields, [b"Not_found", -7])
