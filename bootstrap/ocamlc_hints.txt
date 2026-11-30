@@ -1,7 +1,14 @@
 # Hints for type-directed disambiguation in the sources of ocamlc (see
 # camlpyrun/eval.py, load_hints): where the type checker picks a constructor
 # by its expected type, and nothing the interpreter can see tells which.
-# Each line: FILE:LINE:COLUMN NAME FILE-DECLARING-IT (without extension).
+# Each line: FILE:LINE:COLUMN NAME UNIT.TYPE (the constructor NAME of the
+# type TYPE declared in the compilation unit UNIT). Found by
+# tools/check_hints.py.
 
 # match (Simple.head p).pat_desc with Any -> ...  (Patterns.Head.desc)
-lambda/matching.ml:1443:4 Any typing/patterns
+lambda/matching.ml:1443:4 Any Patterns.desc
+
+# mark Env.Exported cstrs2, where mark's parameter is passed to
+# Env.mark_constructor_used (Env.constructor_usage; in scope in Env:
+# Env.label_usage)
+typing/includecore.ml:996:32 Exported Env.constructor_usage

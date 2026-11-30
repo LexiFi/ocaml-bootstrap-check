@@ -33,6 +33,10 @@ FIELD = "field "
 MODULE = "module "
 MODTYPE = "modtype "
 TYPE = "type "              # see TypeInfo
+# Exceptions are also bound in this namespace, where types declared after
+# them (with a constructor of the same name) do not hide them: for
+# interfaces (see coerce)
+EXCEPTION = "exception "
 
 
 class Env:
@@ -118,25 +122,49 @@ class Env:
     def resolve_constructor(self, name, c, hint, arity, where):
         """See `constructor`: `c` is the constructor in scope (or None)."""
 
-        def fits(x, exact):
-            # (exceptions and other extension constructors have no TypeInfo:
-            # type hints don't apply to them)
-            if hint is not None and x.slot is None and not has_type(x, hint):
+        short = name.rpartition(".")[2]
+
+        def variant_fits():
+            # Does the hint describe a variant type with this constructor?
+            # (Not if it is only the name itself, e.g. the siblings of
+            # Error in `function Error e -> ... | _ -> ...`)
+            if type(hint) is frozenset and hint <= {short}:
                 return False
+            return any(y.slot is None and has_type(y, hint)
+                       for y in ALL_CONSTRUCTORS.get(short, ()))
+
+        def fits(x, exact):
+            if hint is S.EXCEPTION:
+                if x.slot is None:
+                    return False
+            elif hint is not None:
+                if x.slot is None:
+                    if not has_type(x, hint):
+                        return False
+                # Exceptions and other extension constructors have no
+                # TypeInfo: they fit a hint unless a variant type does
+                elif variant_fits():
+                    return False
             if arity is None:
                 return True
             if arity == 0 or x.arity == 0:
                 return arity == x.arity
-            return x.arity == arity or arity == -1 or not exact
-        if where is not None and HINTS:
-            for suffix, line, col, origin in HINTS.get(name, ()):
-                if where[1] == line and where[2] == col and \
-                        where[0].endswith(suffix):
-                    for x in ALL_CONSTRUCTORS.get(name, ()):
-                        if x.origin is not None and x.origin.endswith(origin):
-                            return x
+            # (inexact: a constructor with one argument given a tuple)
+            return x.arity == arity or arity == -1 or \
+                (not exact and x.arity == 1)
+        if HINTS:
+            x, _ = hinted_constructor(HINTS, name, where)
+            if x is not None:
+                return x
         if (hint is not None or arity is not None) and \
                 (c is None or not fits(c, False)):
+            # an exception hidden by a type declared after it
+            try:
+                e = self.lookup_in(EXCEPTION, name)
+            except OCamlError:
+                e = None
+            if e is not None and e is not c and fits(e, True):
+                return e
             everywhere = ALL_CONSTRUCTORS.get(name.rpartition(".")[2], [])
             same_file = [x for x in everywhere if c is not None
                          and c.origin is not None and x.origin == c.origin]
@@ -235,23 +263,88 @@ def located_error(e, loc):
 
 
 # Hints for type-directed disambiguation, where nothing else can tell which
-# constructor a name refers to (see load_hints): constructor name ->
-# list of (file suffix, line, column, suffix of the file declaring it).
+# constructor a name refers to (see load_hints): (constructor name, line,
+# column) -> list of (file suffix, unit, type name).
 HINTS = {}
 
+# For development (see tools/check_hints.py): the same, for all the uses of
+# constructors in a program, given by the real type checker (an oracle);
+# each resolution of a constructor is checked against it, and when they
+# differ, the hint that would fix it is written to ORACLE_LOG.
+ORACLE = {}
+ORACLE_LOG = None
 
-def load_hints(path):
-    """Read a file of hints: lines `FILE:LINE:COLUMN NAME DECLARING-FILE`,
-    meaning that the constructor NAME used at FILE:LINE:COLUMN is the one
-    declared in DECLARING-FILE (without extension); `#` starts a comment."""
+
+def load_hints(path, table=HINTS):
+    """Read a file of hints: lines `FILE:LINE:COLUMN NAME UNIT.PATH`,
+    meaning that the constructor NAME used at FILE:LINE:COLUMN (FILE: a
+    suffix of the path) is that of the type PATH (e.g. t or M.t, possibly
+    a suffix of its path) declared in the compilation unit UNIT; `#`
+    starts a comment. (For the oracle, lines also have TAG/ARITY, the
+    representation of the constructor.)"""
     with open(path) as f:
         for line in f:
             line = line.split("#")[0].split()
             if not line:
                 continue
-            where, name, origin = line
+            where, name, typ, *repr = line
             file, l, c = where.rsplit(":", 2)
-            HINTS.setdefault(name, []).append((file, int(l), int(c), origin))
+            unit, _, typ = typ.partition(".")
+            if repr:
+                tag, arity = repr[0].split("/")
+                repr = (int(tag), int(arity))
+            table.setdefault((name, int(l), int(c)), []).append(
+                (file, unit, typ, repr or None))
+
+
+def set_oracle(path, log):
+    global ORACLE_LOG
+    load_hints(path, ORACLE)
+    ORACLE_LOG = log
+
+
+def unit_file(unit):
+    """The source file (without extension) of a compilation unit."""
+    if unit in UNIT_FILES:
+        return UNIT_FILES[unit]
+    if unit.startswith("Stdlib__"):
+        return UNIT_FILES.get(unit[len("Stdlib__"):].capitalize())
+    return None
+
+
+def representation(c):
+    """(tag, arity) of a constructor, as the type checker counts: an inline
+    record is one argument."""
+    return c.tag, 1 if c.record is not None else c.arity
+
+
+def hinted_constructor(table, name, where):
+    """The constructor `name` used at `where`, if `table` has a hint for
+    it, else None; also returns the hint line."""
+    if where is None:
+        return None, None
+    short = name.rpartition(".")[2]
+    for suffix, unit, typ, repr in table.get((short, where[1], where[2]), ()):
+        if not where[0].endswith(suffix):
+            continue
+        origin = unit_file(unit)
+        candidates = [x for x in ALL_CONSTRUCTORS.get(short, ())
+                      if x.origin == origin and x.type_info is not None
+                      and (x.type_info.name == typ or
+                           x.type_info.name.endswith("." + typ))
+                      and (repr is None or representation(x) == repr)]
+        if len({(x.tag, x.arity) for x in candidates}) != 1:
+            raise OCamlError("hint %s.%s for %s: %d candidates (in %s: %s)"
+                             % (unit, typ, name, len(candidates), origin,
+                                ", ".join("%s.%s" % (x.origin, x.type_info
+                                                     and x.type_info.name)
+                                          for x in ALL_CONSTRUCTORS.get(
+                                              short, ()))))
+        x = candidates[-1]
+        hint = "%s:%d:%d %s %s.%s" % (suffix, where[1], where[2], short,
+                                      unit, x.type_info.name)
+        return x, hint
+    return None, None
 
 
 # Set by the driver: for each source file, the names of the units it
@@ -275,7 +368,7 @@ def visible_origins(where):
 
 def has_type(c, hint):
     """Does the constructor c have the type described by hint (see
-    Env.constructor)?"""
+    Env.constructor; not S.EXCEPTION)?"""
     t = c.type_info
     if t is None:
         return False
@@ -422,9 +515,10 @@ class TypeInfo:
     if it is a variant type (to disambiguate constructor names); for `#t`
     patterns, the polymorphic variant tags it has directly, and the types it
     includes or is an abbreviation of (paths looked up in `env`)."""
-    __slots__ = ("constructors", "tags", "includes", "env", "names")
+    __slots__ = ("constructors", "tags", "includes", "env", "names", "name")
 
-    def __init__(self, constructors, tags, includes, env):
+    def __init__(self, constructors, tags, includes, env, name=None):
+        self.name = name
         self.constructors = constructors    # name -> Constructor
         self.tags = tags
         self.includes = includes
@@ -462,15 +556,19 @@ class TypeInfo:
         return result
 
 
-def declare_types(decls, env):
+def declare_types(decls, env, path=None):
     """Bring the constructors and fields of type declarations in scope;
-    return the new environment."""
+    return the new environment. `path`: that of the structure declaring
+    them (e.g. "Clflags.Compiler_pass"), if known."""
+    # (the path of the types in their unit, e.g. "Compiler_pass.t")
+    prefix = "" if path is None or "." not in path else \
+        path.partition(".")[2] + "."
     vars = {}
     new_env = Env(vars, env)
     for decl in decls:
         # (types can be recursive: paths are looked up in the new env)
         tags, includes = decl.variant or ([], [])
-        info = TypeInfo({}, tags, includes, new_env)
+        info = TypeInfo({}, tags, includes, new_env, prefix + decl.name)
         vars[TYPE + decl.name] = info
         if decl.constructors is not None:
             constant_tag = block_tag = 0
@@ -526,8 +624,9 @@ def declare_extension_constructors(decls, env, path):
     for decl in decls:
         name = decl.name if path is None else path + "." + decl.name
         record = inline_record(decl, 1, vars)
-        vars[CONSTRUCTOR + decl.name] = Constructor(
-            decl.name, 0, decl.arity, record, exception_slot(name))
+        c = Constructor(decl.name, 0, decl.arity, record,
+                        exception_slot(name))
+        vars[CONSTRUCTOR + decl.name] = vars[EXCEPTION + decl.name] = c
     return Env(vars, env)
 
 
@@ -647,6 +746,7 @@ def eval_expr(expr, env):
                 return f.fn(*values)
             # Apply all but the last call; the last one is a tail call.
             call_env = None
+            arg_exprs = args if labels is not None else None
             while type(f) is Closure:
                 if labels is None and f.filled is None and \
                         not f.labelled and len(values) == len(f.params):
@@ -655,8 +755,8 @@ def eval_expr(expr, env):
                     values = []
                     break
                 call_env, body, values, labels = saturate(
-                    f, values, labels, assignment)
-                assignment = None
+                    f, values, labels, assignment, arg_exprs)
+                assignment = arg_exprs = None
                 if call_env is None:
                     f = body            # partial application
                     break
@@ -675,11 +775,13 @@ def eval_expr(expr, env):
 
         elif t is S.Construct:
             arg = expr.arg
-            c = node_constructor(expr, arg, None, env, expr.where)
+            hint = None if expr.annot is None else \
+                annotation_hint(expr.annot, env)
+            c = node_constructor(expr, arg, hint, env, expr.where)
             if c.unboxed and c.record is None and arg is not None:
                 expr = arg              # the value is the argument
                 continue
-            return construct(c, arg, env, expr.where)
+            return construct(c, arg, env, expr.where, expr)
 
         elif t is S.Field:
             e, name = expr.expr, expr.name
@@ -737,7 +839,16 @@ def eval_expr(expr, env):
             expr = expr.second
 
         elif t is S.Tuple:
-            return Block(0, eval_right_to_left(expr.items, env))
+            shared = expr.shared
+            if shared:
+                return shared
+            values = eval_right_to_left(expr.items, env)
+            block = Block(0, values)
+            if shared is None:
+                expr.shared = block if all(
+                    is_static(e, v) for e, v in zip(expr.items, values)) \
+                    else False
+            return block
 
         elif t is S.Fun:
             return Closure(expr.params, expr.body, env)
@@ -745,8 +856,16 @@ def eval_expr(expr, env):
         elif t is S.Record:
             fields, base = expr.fields, expr.base
             if base is None:
+                shared = expr.shared
+                if shared:
+                    return shared
                 names = [name for name, _ in fields]
-                return eval_record(expr, env, env.record_type(names, True), 0)
+                record = env.record_type(names, True)
+                value = eval_record(expr, env, record, 0)
+                if shared is None:
+                    expr.shared = value if static_record(
+                        expr, record, value) else False
+                return value
             # { base with ... }: the base is evaluated first; its
             # record type is that of the result
             b = eval_expr(base, env)
@@ -765,7 +884,14 @@ def eval_expr(expr, env):
             tag, arg = expr.tag, expr.arg
             if arg is None:
                 return hash_variant(tag)
-            return Block(0, [hash_variant(tag), eval_expr(arg, env)])
+            shared = expr.shared
+            if shared:
+                return shared
+            v = eval_expr(arg, env)
+            block = Block(0, [hash_variant(tag), v])
+            if shared is None:
+                expr.shared = block if is_static(arg, v) else False
+            return block
 
         elif t is S.SetField:
             e, name, value = expr.expr, expr.name, expr.value
@@ -897,6 +1023,42 @@ class ResolvedConstructor:
         self.entries = {}       # hint -> (in scope, candidates, result)
 
 
+def check_with_oracle(name, where, result):
+    """The constructor the oracle gives for `name` at `where`, if any (see
+    ORACLE); logs the hint that would fix the resolution `result` if it
+    has another representation."""
+    try:
+        x, hint = hinted_constructor(ORACLE, name, where)
+    except OCamlError as e:
+        with open(ORACLE_LOG, "a") as f:
+            f.write("# %s:%d:%d: %s\n" % (where[0], where[1], where[2], e))
+        x = None
+    if x is None:
+        if result is None:
+            raise located_error(OCamlError("constructor %s: not found, "
+                                           "and not in the oracle" % name),
+                                where)
+        return result
+    if result is None or (result.tag, result.arity, result.slot) != \
+            (x.tag, x.arity, x.slot):
+        with open(ORACLE_LOG, "a") as f:
+            f.write(hint + "\n")
+    return x
+
+
+def annotation_hint(path, env):
+    """The hint (see Env.constructor) given by a type annotation: the names
+    of the constructors of the type `path`, if it is a variant type."""
+    try:
+        t = env.lookup_in(TYPE, ".".join(path))
+    except OCamlError:
+        return None
+    if t is None:
+        return None
+    t = t.resolve()
+    return t.constructor_names() if t.constructors else None
+
+
 def node_constructor(node, arg, hint, env, where):
     """The constructor of the Construct or PConstruct `node` (with the
     argument `arg`), as Env.constructor."""
@@ -918,14 +1080,64 @@ def node_constructor(node, arg, hint, env, where):
         result = env.resolve_constructor(node.name, c, hint, cache.arity,
                                          where)
     except OCamlError as e:
-        raise located_error(e, where) from None
+        if not ORACLE:
+            raise located_error(e, where) from None
+        result = None
+    if ORACLE:
+        result = check_with_oracle(node.name, where, result)
     cache.entries[hint] = (c, candidates, result)
     return result
 
 
-def construct(c, arg, env, where=None):
+def is_static(e, v):
+    """Is the expression e, whose value is v, a constant? As ocamlc
+    compiles them (Translcore), constructors (but extension constructors),
+    tuples, polymorphic variants and immutable records whose arguments are
+    constants are constants: the same block each time they are evaluated
+    (this matters for Marshal, which shares physically equal values). The
+    nodes of such expressions keep their value (`shared`)."""
+    t = type(e)
+    if t is S.Const:
+        return True
+    if t is S.Construct or t is S.Variant:
+        return (e.arg is None and type(v) is int) or e.shared is v
+    if t is S.Tuple or t is S.Record:
+        return e.shared is v
+    return False
+
+
+def static_record(e, record, value):
+    """Is the record expression e (without base), whose value is `value`,
+    of type `record`, a constant (see is_static)?"""
+    if e.base is not None or any(record.mutable) or record.unboxed or \
+            record.offset:
+        return False
+    return all(is_static(f, value.fields[record.index(name)])
+               for name, f in e.fields)
+
+
+def construct(c, arg, env, where=None, node=None):
     """The value of the constructor c applied to the expression arg
-    (`where`: the location, for errors)."""
+    (`where`: the location, for errors; `node`: the Construct expression,
+    if any, see is_static)."""
+    if node is not None:
+        shared = node.shared
+        if shared:
+            return shared
+        value = construct_value(c, arg, env, where)
+        if shared is None:
+            node.shared = value if c.slot is None and not c.unboxed and (
+                arg is None or
+                (static_record(arg, c.record, value)
+                 if c.record is not None else
+                 is_static(arg, value.fields[0]) if c.arity == 1 else
+                 all(is_static(e, v)
+                     for e, v in zip(arg.items, value.fields)))) else False
+        return value
+    return construct_value(c, arg, env, where)
+
+
+def construct_value(c, arg, env, where):
     if c.arity == 0:
         return c.tag if c.slot is None else c.slot
     if arg is None:
@@ -970,22 +1182,22 @@ def argument_type(c, i):
 def eval_argument(c, i, e, env):
     """The value of the i-th argument of the constructor c. A constructor
     there has the type of the argument (type-directed disambiguation)."""
-    if type(e) is S.Construct:
+    if type(e) is S.Construct and e.annot is None:
         t = argument_type(c, i)
         if t is not None:
             c = node_constructor(e, e.arg, t, env, e.where)
-            return construct(c, e.arg, env, e.where)
+            return construct(c, e.arg, env, e.where, e)
     return eval_expr(e, env)
 
 
 def eval_field(record, name, e, env):
     """The value of the field `name` of a record expression. A constructor
     there has the type of the field (type-directed disambiguation)."""
-    if type(e) is S.Construct:
+    if type(e) is S.Construct and e.annot is None:
         t = record.field_type(name)
         if t is not None:
             return construct(node_constructor(e, e.arg, t, env, e.where),
-                             e.arg, env, e.where)
+                             e.arg, env, e.where, e)
     return eval_expr(e, env)
 
 
@@ -1037,9 +1249,20 @@ def is_apply_operator(func, args, env):
             and f.name == ("%revapply" if func.name == "|>" else "%apply"))
 
 
+LOCATION_VALUES = {}
+
+
 def location_value(kind, loc):
     """The value of __LOC__ and the like at location `loc` (as computed
-    by Translprim.lambda_of_loc)."""
+    by Translprim.lambda_of_loc): a constant (see is_static), the same
+    value each time."""
+    key = (kind, loc)
+    if key not in LOCATION_VALUES:
+        LOCATION_VALUES[key] = compute_location_value(kind, loc)
+    return LOCATION_VALUES[key]
+
+
+def compute_location_value(kind, loc):
     file, line, start, end = loc
     if kind == "FILE":
         return ocaml_string(file)
@@ -1099,6 +1322,20 @@ def lazy_operator(func, args, env):
 #     and optional parameters are eliminated.
 
 ELIMINATED = object()       # an optional parameter that gets None
+
+SOME_CONSTANTS = {}         # id of an expression -> (it, Some its value)
+
+
+def some(e, v):
+    """`Some v`, for an argument `~l:e` (of value v) given for an optional
+    parameter `?l`: the type checker wraps it in `Some`, which is a
+    constant if e is (see is_static), the same value each time."""
+    if e is None or not is_static(e, v):
+        return Block(0, [v])
+    entry = SOME_CONSTANTS.get(id(e))
+    if entry is None or entry[0] is not e:
+        entry = SOME_CONSTANTS[id(e)] = (e, Block(0, [v]))
+    return entry[1]
 
 
 def label_name(label):
@@ -1168,12 +1405,13 @@ def eval_labelled_args(func, args, labels, env):
     return eval_expr(func, env), values, None
 
 
-def saturate(f, values, labels, assignment=None):
+def saturate(f, values, labels, assignment=None, exprs=None):
     """Give arguments to the closure `f`. If all its parameters then have an
     argument, returns the environment and body to evaluate, and the
     arguments left over for the result (values, labels); otherwise returns
     (None, partially applied closure, [], None). `assignment` is the result
-    of `assign` for these arguments if already known."""
+    of `assign` for these arguments if already known; `exprs`, the
+    expressions of the arguments, if known (see some)."""
     params = f.params
     n = len(params)
     if f.filled is None and labels is None and not f.labelled:
@@ -1194,7 +1432,7 @@ def saturate(f, values, labels, assignment=None):
         if j is ELIMINATED:
             filled[i] = 0                               # None
         elif params[i].optional and labels[j].startswith("~"):
-            filled[i] = Block(0, [values[j]])           # Some v
+            filled[i] = some(exprs and exprs[j], values[j])
         else:
             filled[i] = values[j]
     rest = list(f.pending or []) + [(labels[j], values[j]) for j in leftover]
@@ -1272,9 +1510,11 @@ def match_pattern(pat, value, vars, env, t=None):
     elif kind is S.PConstruct:
         name, arg = pat.name, pat.arg
         hint = pat.siblings
-        if hint is None and t is not None and t.constructors:
+        if pat.annot is not None:
+            hint = annotation_hint(pat.annot, env) or hint
+        elif hint is None and t is not None and t.constructors:
             hint = t.constructor_names()
-        c = node_constructor(pat, arg, hint, env, pat.loc)
+        c = node_constructor(pat, arg, hint, env, pat.where)
         if type(value) is bytearray and c.name == "Format" and \
                 c.arity == 2:
             value = string_to_format(value, c)
@@ -1484,12 +1724,13 @@ def eval_items(items, env, path):
                 eval_expr(expr, env)
                 continue
             case S.SType(decls):
-                env = declare_types(decls, env)
+                env = declare_types(decls, env, path)
             case S.SException(decl, None):
                 env = declare_extension_constructors([decl], env, path)
             case S.SException(decl, alias):
-                env = Env({CONSTRUCTOR + decl.name: env.constructor(alias)},
-                          env)
+                c = env.constructor(alias)
+                env = Env({CONSTRUCTOR + decl.name: c,
+                           EXCEPTION + decl.name: c}, env)
             case S.STypeExtension(decls):
                 env = declare_extension_constructors(decls, env, path)
             case S.SExternal(name, params, prim):
@@ -1680,8 +1921,11 @@ def eval_signature(items, env):
                         vars[FIELD + f.name] = None
             case S.SigException(decl):
                 add_constructors([decl])
+                vars[EXCEPTION + decl.name] = None
             case S.SigTypeExtension(decls):
                 add_constructors(decls)
+                for decl in decls:
+                    vars[EXCEPTION + decl.name] = None
             case S.SigModule(name, mtype):
                 sig = eval_module_type(mtype, env)
                 vars[MODULE + name] = sig
@@ -1757,6 +2001,12 @@ def coerce(value, sig):
             if sub is not None and type(component) is LazyModule:
                 component = component.resolve()
             vars[key] = coerce(component, sub)
+        elif key.startswith(CONSTRUCTOR) and \
+                EXCEPTION + key[len(CONSTRUCTOR):] in sig.vars and \
+                EXCEPTION + key[len(CONSTRUCTOR):] in value.vars:
+            # an exception, possibly hidden in the structure by a type
+            # declared after it
+            vars[key] = value.vars[EXCEPTION + key[len(CONSTRUCTOR):]]
         else:
             vars[key] = value.vars[key]
     return Module(vars)

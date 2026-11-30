@@ -5,7 +5,8 @@
 runs the server's program with the given arguments, in the current
 directory and environment, with this process's standard input, output and
 error; exits with the program's exit status. Kept small: it starts in a
-few tens of milliseconds.
+few tens of milliseconds. (main can also give the program name, its
+Sys.argv.(0).)
 """
 
 import json
@@ -15,13 +16,13 @@ import struct
 import sys
 
 
-def main(argv):
+def main(argv, argv0=None):
     if len(argv) < 2:
         print("usage: python3 -m camlpyrun.client SOCKET [ARG...]",
               file=sys.stderr)
         return 2
     request = json.dumps({"cwd": os.getcwd(), "args": argv[2:],
-                          "env": dict(os.environ)}).encode()
+                          "argv0": argv0, "env": dict(os.environ)}).encode()
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.connect(argv[1])
     message = struct.pack(">I", len(request)) + request

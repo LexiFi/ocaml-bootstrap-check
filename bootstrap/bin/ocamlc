@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""ocamlc for the OCaml build (BOOT_OCAMLC): the interpreted ocamlc, through
+the server whose socket is $CAMLPYRUN_OCAMLC_SOCKET if set (see
+bootstrap/stage1.py), else started afresh (slow).
+
+    ocamlc [--argv0 NAME] ARG...
+
+NAME: the program name ocamlc sees (Sys.argv.(0), which it writes in .cmt
+files); by default, the interpreted driver/main."""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+args, argv0 = sys.argv[1:], None
+if args[:1] == ["--argv0"]:
+    argv0, args = args[1], args[2:]
+socket = os.environ.get("CAMLPYRUN_OCAMLC_SOCKET")
+if socket:
+    sys.path.insert(0, ROOT)
+    from camlpyrun import client
+    sys.exit(client.main([sys.argv[0], socket] + args, argv0))
+sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
+import ocamlc  # noqa: E402
+sys.exit(ocamlc.run(args))

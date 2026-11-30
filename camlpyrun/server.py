@@ -68,10 +68,22 @@ def serve(path, paths, stdlib):
           file=sys.stderr, flush=True)
     while True:
         conn, _ = listener.accept()
+        reap()
         if os.fork() == 0:
             listener.close()
             os._exit(handle(conn, program, paths, main, std_exit, execute))
         conn.close()
+
+
+def reap():
+    """Wait for the children that have finished (not with SIGCHLD ignored:
+    children would inherit that, and then could not wait for their own
+    children, e.g. in Sys.command)."""
+    try:
+        while os.waitpid(-1, os.WNOHANG)[0] != 0:
+            pass
+    except ChildProcessError:
+        pass
 
 
 def handle(conn, program, paths, main, std_exit, execute):
@@ -87,7 +99,8 @@ def handle(conn, program, paths, main, std_exit, execute):
         os.chdir(request["cwd"])
         os.environ.clear()
         os.environ.update(request["env"])
-        prim_io.set_argv([program_name(paths)] + request["args"])
+        prim_io.set_argv([request.get("argv0") or program_name(paths)]
+                         + request["args"])
 
         def run():
             for p, text in (main, std_exit):

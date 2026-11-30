@@ -45,14 +45,20 @@ class Construct:
     name: str
     arg: object         # expression or None
     where: object = None
+    # the path of its type, if given by an annotation (see parser.annotate)
+    annot: object = field(default=None, compare=False, repr=False)
     # constructors it was resolved to (see Env.constructor in eval.py)
     cache: object = field(default=None, compare=False, repr=False)
+    # its value, if it is a constant (see eval.is_static), or False
+    shared: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(slots=True)
 class Tuple:
     """`e1, ..., en`, n >= 2."""
     items: list
+    # its value, if it is a constant (see eval.is_static), or False
+    shared: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(slots=True)
@@ -60,6 +66,8 @@ class Variant:
     """A polymorphic variant, possibly applied: `` `A ``, `` `B e ``."""
     tag: str
     arg: object         # expression or None
+    # its value, if it is a constant (see eval.is_static), or False
+    shared: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(slots=True)
@@ -67,6 +75,8 @@ class Record:
     """`{ f1 = e1; ...; fn = en }` or `{ base with f1 = e1; ... }`."""
     fields: list        # of (field name, expression)
     base: object        # expression or None
+    # its value, if it is a constant (see eval.is_static), or False
+    shared: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(slots=True)
@@ -291,6 +301,11 @@ class PTuple:
     loc: object = None
 
 
+# The `siblings` of a constructor pattern in an exception handler: it is an
+# exception (or another extension constructor of type exn).
+EXCEPTION = "exception"
+
+
 @dataclass(slots=True)
 class PConstruct:
     """A constructor pattern, possibly with an argument: `()`, `Some p`,
@@ -301,9 +316,18 @@ class PConstruct:
     name: str
     arg: object         # pattern or None
     loc: object = None
-    siblings: object = None     # frozenset of names, or None
+    siblings: object = None     # frozenset of names, EXCEPTION, or None
+    # the path of its type, if given by an annotation (see parser.annotate)
+    annot: object = field(default=None, compare=False, repr=False)
+    # where the constructor is (`loc` is extended to the parentheses
+    # around the pattern, if any)
+    where: object = field(default=None, compare=False, repr=False)
     # constructors it was resolved to (see Env.constructor in eval.py)
     cache: object = field(default=None, compare=False, repr=False)
+
+    def __post_init__(self):
+        if self.where is None:
+            self.where = self.loc
 
 
 @dataclass(slots=True)
@@ -420,7 +444,7 @@ class TypeDecl:
     fields: object = None           # list of FieldDecl, or None
     variant: object = None          # (list of str, list of tuple) or None
     unboxed: bool = False           # [@@unboxed]
-    file: object = None             # where it is declared
+    file: object = None             # the file declaring it
 
 
 # -- Module expressions --------------------------------------------------------

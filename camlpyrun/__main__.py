@@ -21,7 +21,7 @@ import traceback
 
 from . import prim_io, prim_misc, prims
 from .driver import Stdlib, run_files
-from .eval import apply, load_hints
+from .eval import apply, load_hints, set_oracle
 from .lexer import LexError
 from .parser import ParseError
 from .values import OCamlError, OCamlException, format_exception
@@ -46,6 +46,10 @@ def main(argv):
             load_hints(args.pop(0))
         else:
             args = []
+    if os.environ.get("CAMLPYRUN_ORACLE"):
+        # (development: see eval.ORACLE)
+        set_oracle(os.environ["CAMLPYRUN_ORACLE"],
+                   os.environ.get("CAMLPYRUN_ORACLE_LOG", "oracle.log"))
     program_args = []
     if "--" in args:
         i = args.index("--")
@@ -58,7 +62,6 @@ def main(argv):
         Stdlib(stdlib_dir) if stdlib_dir else Stdlib())
     if serve_socket is not None:
         from .server import serve
-        signal.signal(signal.SIGCHLD, signal.SIG_IGN)   # children: no zombies
         return with_big_stack(lambda: serve(serve_socket, args, stdlib))
     return with_big_stack(
         lambda: execute(lambda: run_files(args, stdlib, program_args)))
@@ -110,6 +113,8 @@ def execute(action):
         prims.stdout.flush()
         print("Internal error:", file=sys.stderr)
         traceback.print_exc()
+        if os.environ.get("CAMLPYRUN_TRACE"):
+            print_ocaml_backtrace(sys.exc_info()[2])
         status = 3
     prims.stdout.flush()
     sys.stdout.flush()

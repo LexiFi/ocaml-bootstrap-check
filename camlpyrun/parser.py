@@ -142,9 +142,11 @@ def relocate(node, tok):
 
 
 class Parser:
-    def __init__(self, tokens):
+    def __init__(self, tokens, file=None):
+        self.type_head = None   # see parse_annotation
         self.tokens = tokens
-        self.pos = 0
+        self.file = file    # the file parsed (tokens have the file given
+        self.pos = 0        # by line directives)
 
     # -- token helpers ---------------------------------------------------
 
@@ -643,7 +645,7 @@ class Parser:
             e = self.parse_seq_expr()
             # Type constraints and coercions: (e : t), (e :> t), (e : t :> u)
             if self.accept("COLON"):
-                self.parse_core_type()
+                annotate(e, self.parse_annotation())
             if self.accept("COLONGREATER"):
                 self.parse_core_type()
             self.expect("RPAREN")
@@ -1052,11 +1054,12 @@ class Parser:
             scrutinee = self.parse_seq_expr()
             self.expect("WITH")
             cases, exn_cases = split_exception_cases(self.parse_cases())
+            mark_exception_cases(exn_cases or [])
             return S.Match(scrutinee, cases, location(tok), exn_cases)
         if k == "TRY":
             body = self.parse_seq_expr()
             self.expect("WITH")
-            return S.Try(body, self.parse_cases())
+            return S.Try(body, mark_exception_cases(self.parse_cases()))
         if k == "IF":
             cond = self.parse_seq_expr()
             self.expect("THEN")
@@ -1083,13 +1086,16 @@ class Parser:
         while self.accept("BAR"):
             cases.append(self.parse_case())
         # The constructors at the top of the cases all have the type of the
-        # matched value: remember their names in each of them.
-        top = []
+        # matched value (and those at the same position in tuples, the type
+        # of that component): remember their names in each of them.
+        positions = {}
         for c in cases:
-            top += top_constructors(c.pat)
-        siblings = frozenset(p.name.rpartition(".")[2] for p in top)
-        for p in top:
-            p.siblings = siblings
+            for position, p in positioned_constructors(c.pat, ()):
+                positions.setdefault(position, []).append(p)
+        for top in positions.values():
+            siblings = frozenset(p.name.rpartition(".")[2] for p in top)
+            for p in top:
+                p.siblings = siblings
         return cases
 
     def parse_case(self):
@@ -1112,19 +1118,23 @@ class Parser:
         pat = self.parse_pattern()
         if isinstance(pat, S.PVar) and self.kind() not in ("EQUAL", "COLON"):
             params = self.parse_params()
-            self.parse_optional_type_annotation()
+            typ = self.parse_optional_type_annotation()
             self.expect("EQUAL")
             body = self.parse_seq_expr()
+            annotate(body, typ)
             binding = S.Binding(pat, make_fun(params, body))
         else:
-            self.parse_optional_type_annotation()
+            typ = self.parse_optional_type_annotation()
             self.expect("EQUAL")
             binding = S.Binding(pat, self.parse_seq_expr())
+            annotate(binding.expr, typ)
         self.skip_attributes(("LBRACKETATAT",))
         return binding
 
     def parse_optional_type_annotation(self):
-        """`: t`, `: 'a. t`, `: type a. t`, `:> t` or `: t :> u`, if present."""
+        """`: t`, `: 'a. t`, `: type a. t`, `:> t` or `: t :> u`, if present;
+        returns the head of t (see parse_annotation)."""
+        head = None
         if self.accept("COLON"):
             if self.accept("TYPE"):
                 while self.accept("LIDENT"):
@@ -1133,8 +1143,10 @@ class Parser:
                 self.parse_core_type()
             else:
                 self.parse_poly_type()
+            head = self.type_head
         if self.accept("COLONGREATER"):
             self.parse_core_type()
+        return head
 
     def parse_params(self):
         """Function parameters, as many as there are: a list of Param.
@@ -1369,7 +1381,7 @@ class Parser:
                 return S.PUnpack(name, loc)
             p = self.parse_pattern()
             if self.accept("COLON"):        # (p : t)
-                self.parse_core_type()
+                annotate_pattern(p, self.parse_annotation())
             self.expect("RPAREN")
             return relocate(p, tok)
         if k == "LBRACKET":
@@ -1433,6 +1445,13 @@ class Parser:
             self.advance()
         return params
 
+    def parse_annotation(self):
+        """A type in an annotation (`e : t`): the path of its head type
+        constructor if it is a type constructor (applied), e.g. ("M", "t")
+        for `int M.t`, else None (see annotate)."""
+        self.parse_core_type()
+        return self.type_head
+
     def parse_arrow_type(self):
         """`[label:] t1 -> t2` (right associative) and below."""
         label, optional = "", False
@@ -1448,7 +1467,9 @@ class Parser:
             self.advance()
         params = self.parse_tuple_type()
         if self.accept("MINUSGREATER"):
-            return [(label, optional)] + self.parse_arrow_type()
+            params = [(label, optional)] + self.parse_arrow_type()
+            self.type_head = None
+            return params
         if optional:
             self.error("expected ->")
         # `l:t1 * t2` without arrow: a labelled tuple type
@@ -1464,6 +1485,7 @@ class Parser:
                 self.advance()
             self.parse_app_type()
             params = []
+            self.type_head = None
         return params
 
     def parse_app_type(self):
@@ -1472,25 +1494,31 @@ class Parser:
         while True:
             self.skip_attributes()
             if self.kind() in ("LIDENT", "UIDENT"):
-                self.parse_type_path()
+                self.type_head = self.parse_type_path()
             elif self.kind() == "HASH":
                 self.advance()
                 self.parse_type_path()
+                self.type_head = None
             else:
                 return params
             params = []
 
     def parse_type_path(self):
-        """`t`, `M.t`, `M.N.t`, `M(N).t`"""
+        """`t`, `M.t`, `M.N.t`, `M(N).t`: returns the path as a tuple of
+        names (None for a path with a functor application)."""
+        names = []
         while self.kind() == "UIDENT":
-            self.advance()
+            names.append(self.advance().value)
             if self.kind() == "LPAREN":
                 self.skip_balanced()        # functor application
+                names.append(None)
             self.expect("DOT")
-        self.expect("LIDENT")
+        names.append(self.expect("LIDENT").value)
+        return None if None in names else tuple(names)
 
     def parse_atom_type(self):
         k = self.kind()
+        self.type_head = None
         if k == "QUOTE":
             self.advance()
             self.advance()
@@ -1505,10 +1533,11 @@ class Parser:
             while self.accept("COMMA"):
                 self.parse_core_type()
                 params = []
+                self.type_head = None
             self.expect("RPAREN")
             return params
         elif k in ("LIDENT", "UIDENT"):
-            self.parse_type_path()
+            self.type_head = self.parse_type_path()
         elif k == "HASH":
             self.advance()
             self.parse_type_path()
@@ -1549,7 +1578,7 @@ class Parser:
     def parse_type_declaration(self):
         self.parse_type_params()
         tok = self.expect("LIDENT")
-        decl = S.TypeDecl(tok.value, file=tok.file)
+        decl = S.TypeDecl(tok.value, file=self.file or tok.file)
         if self.accept("EQUAL") or self.accept("COLONEQUAL"):
             self.accept("PRIVATE")
             if not self.parse_type_representation(decl):
@@ -1770,6 +1799,22 @@ class Parser:
         return fields
 
 
+def positioned_constructors(pat, position):
+    """The constructor patterns at the top of a pattern, or of the
+    components of a tuple pattern (through `|` and `as`), with their
+    position: () at the top, (i, ...) in the i-th component."""
+    t = type(pat)
+    if t is S.PTuple:
+        return [x for i, p in enumerate(pat.items)
+                for x in positioned_constructors(p, position + (i,))]
+    if t is S.POr:
+        return (positioned_constructors(pat.left, position)
+                + positioned_constructors(pat.right, position))
+    if t is S.PAlias:
+        return positioned_constructors(pat.pat, position)
+    return [(position, p) for p in top_constructors(pat)]
+
+
 def top_constructors(pat):
     """The constructor patterns at the top of a pattern (through `|` and
     `as`)."""
@@ -1795,6 +1840,15 @@ def type_name(tokens):
         names.insert(0, tokens[i - 1].value)
         i -= 2
     return tuple(names)
+
+
+def mark_exception_cases(cases):
+    """The constructors at the top of the cases of an exception handler
+    are exceptions (see S.EXCEPTION)."""
+    for c in cases:
+        for p in top_constructors(c.pat):
+            p.siblings = S.EXCEPTION
+    return cases
 
 
 def split_exception_cases(cases):
@@ -1872,11 +1926,53 @@ def unary_operator(kind, arg):
     return S.Apply(S.Var(name), [arg])
 
 
+def annotate(e, path):
+    """Record the type of the expression e given by an annotation (the
+    path of its head type constructor, or None): on the constructors it
+    may evaluate to (they are then disambiguated by that type)."""
+    if path is None:
+        return
+    t = type(e)
+    if t is S.Construct:
+        if e.annot is None:
+            e.annot = path
+    elif t is S.If:
+        annotate(e.then_, path)
+        if e.else_ is not None:
+            annotate(e.else_, path)
+    elif t is S.Match:
+        for c in e.cases + (e.exn_cases or []):
+            annotate(c.body, path)
+    elif t is S.Try:
+        annotate(e.body, path)
+        for c in e.cases:
+            annotate(c.body, path)
+    elif t in (S.Sequence,):
+        annotate(e.second, path)
+    elif t in (S.Let, S.LetOpen, S.LetModule, S.LetException):
+        annotate(e.body, path)
+
+
+def annotate_pattern(p, path):
+    """The same for a pattern."""
+    if path is None:
+        return
+    t = type(p)
+    if t is S.PConstruct:
+        if p.annot is None:
+            p.annot = path
+    elif t is S.POr:
+        annotate_pattern(p.left, path)
+        annotate_pattern(p.right, path)
+    elif t is S.PAlias:
+        annotate_pattern(p.pat, path)
+
+
 def parse_implementation(text, file="_none_"):
     """Parse the contents of a .ml file."""
-    return Parser(tokenize(text, file)).parse_structure()
+    return Parser(tokenize(text, file), file).parse_structure()
 
 
 def parse_interface(text, file="_none_"):
     """Parse the contents of a .mli file: a list of signature items."""
-    return Parser(tokenize(text, file)).parse_signature()
+    return Parser(tokenize(text, file), file).parse_signature()

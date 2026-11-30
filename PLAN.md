@@ -258,6 +258,32 @@ run_tests.py
   arguments without labels.
   Next: compile the AST to Python closures (static scoping of local
   variables, compiled patterns).
+- [ ] Step 21 (in progress): `bootstrap/stage1.py` builds the standard
+  library and ocamlc with the real Makefile in bootstrap/_build/stage1 (a
+  clone of ocaml/), boot/ocamlc and boot/ocamllex being scripts that run
+  the interpreted ocamlc (through a server, make -j8) and the bootstrapped
+  ocamllex. `stage1.py reference` makes the same build with the real
+  boot/ocamlc, at the same path (compiled files contain it), to compare.
+  Found so far:
+  - Type-directed disambiguation in code paths the hello world did not
+    run. To find all the places where the heuristics are wrong, an
+    oracle (development only): `tools/oracle_constructors.ml` lists, from
+    the .cmt files of the reference build, the type of every use of a
+    constructor; with CAMLPYRUN_ORACLE, the interpreter checks each
+    resolution against it and logs the hints that would fix it. New
+    heuristics: type annotations (`(e : t)`, `let x : t = ...`,
+    `(p : t)`), siblings in tuple patterns, exceptions vs. variant
+    constructors (handlers only have exceptions; an exception does not
+    hide a variant constructor that fits the siblings), stricter arity.
+    The hint table has the rest (2 entries so far).
+  - An exception hidden by a later type constructor of the same name
+    (Ctype.Unify) must still be exported by the interface.
+  - Static constants: as ocamlc compiles constant tuples, constructors,
+    records, polymorphic variants, `~l:e` for `?l`, __LOC__..., they must
+    be the same value each time they are evaluated, or Marshal (.cmi,
+    debug info) shares less than with the real compiler.
+  - .cmt files contain Sys.argv: the program name must be that of the
+    real build (../boot/ocamlc).
   Type-directed disambiguation, without types, is now resolved by: the
   record type remembered in record blocks (`Block.rtype`), the declared
   types of record fields and constructor arguments, sibling constructors
