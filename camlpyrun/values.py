@@ -372,8 +372,8 @@ MISSING = object()
 
 
 class Closure:
-    """A function value: parameters (syntax.Param), body and captured
-    environment.
+    """A function value: its compiled code (compiler.FunCode: parameters
+    and body) and the environment it was created in.
 
     A partially applied closure also has `filled`: the argument of each
     parameter so far, or MISSING (arguments can come in any order, thanks to
@@ -381,13 +381,11 @@ class Closure:
     but are for the function this one returns. As in OCaml, parameters are
     only bound (and default values of optional parameters computed) once
     all of them have an argument."""
-    __slots__ = ("params", "body", "env", "labelled", "filled", "pending")
+    __slots__ = ("code", "env", "filled", "pending")
 
-    def __init__(self, params, body, env, filled=None, pending=None):
-        self.params = params
-        self.body = body
+    def __init__(self, code, env, filled=None, pending=None):
+        self.code = code
         self.env = env
-        self.labelled = any(p.label for p in params)
         self.filled = filled
         self.pending = pending
 

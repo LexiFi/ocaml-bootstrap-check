@@ -86,7 +86,9 @@ def main(argv):
             failures += 1
             print("FAIL  " + name)
             print("      " + error.rstrip().replace("\n", "\n      "))
-    print("%d passed, %d failed" % (len(tests) - failures, failures))
+    print("%d passed, %d failed%s" % (
+        len(tests) - failures, failures,
+        "; %d unit tests FAILED" % unit_failures if unit_failures else ""))
     return 1 if failures or unit_failures else 0
 
 

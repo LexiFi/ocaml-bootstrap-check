@@ -1,15 +1,6 @@
-"""The evaluator.
-
-`eval_expr` is a loop rather than a plain recursive function: expressions in
-tail position (branches of `if`, body of `let`, second part of `;`, and
-calls in tail position) are evaluated by going around the loop instead of
-by a recursive call. OCaml programs rely heavily on tail calls for loops, so
-without this a long loop would exhaust the Python stack.
-
-Evaluation order follows ocamlc: the arguments of an application, and the
-components of tuples and constructor arguments, are evaluated right to left
-(then the function, for applications); `let ... and ...` bindings left to
-right.
+"""The evaluator: environments, constructors and record types
+(type-directed disambiguation), modules and signatures. Expressions and
+patterns are compiled to Python closures (compiler.py).
 """
 
 import collections
@@ -17,13 +8,10 @@ import os
 
 from . import prims
 from . import syntax as S
-from .values import (DOUBLE_ARRAY_TAG, FORCING_TAG, FORWARD_TAG, LAZY_TAG,
-                     MISSING, PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block,
-                     Closure, Functor, FunctorSig, LocPrim, Module,
-                     Signature, ocaml_string,
-                     OBJECT_TAG, OCamlError, OCamlException, Prim,
-                     exception_slot, fresh_oo_id,
-                     hash_variant, location_exception, make_array)
+from .values import (MISSING, PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block,
+                     Functor, FunctorSig, LocPrim, Module, Signature,
+                     ocaml_string, OCamlError, exception_slot, hash_variant,
+                     location_exception)
 
 # Namespaces other than values are distinguished by a prefix of the key
 # in environments. (Prefixes contain a space, so they can't clash with
@@ -688,336 +676,6 @@ def exception_value(e):
     return e.value
 
 
-def eval_expr(expr, env):
-    """The value of the expression `expr` in the environment `env`. Tail
-    positions (the body of a let, the branches of an if or a match, the
-    call to a function...) loop instead of recursing. Cases are tested by
-    decreasing frequency."""
-    while True:
-        t = type(expr)
-
-        if t is S.Var:
-            if expr.path is None:
-                v = env.lookup(expr.name)
-            else:
-                v = lookup_component(env.module_path(expr.path), "",
-                                     expr.name)
-            return location_value(v.kind, expr.loc) \
-                if type(v) is LocPrim else v
-
-        elif t is S.Apply:
-            func, args, labels = expr.func, expr.args, expr.labels
-            if RECENT_CALLS is not None and type(func) is S.Var:
-                RECENT_CALLS.append((func, env))
-            special = type(func) is S.Var and func.name in SPECIAL_NAMES
-            op = special and lazy_operator(func, args, env)
-            if op:
-                # e1 && e2, e1 || e2: the second operand is in tail
-                # position, and only evaluated if needed.
-                is_and = op == "%sequand"
-                if bool(eval_expr(args[0], env)) != is_and:
-                    return 1 - is_and
-                expr = args[1]
-                continue
-            if special and labels is None and \
-                    is_apply_operator(func, args, env):
-                # x |> f and f @@ x are compiled as f x by ocamlc: x is
-                # evaluated first, then f.
-                x, f = args if func.name == "|>" else reversed(args)
-                values = [eval_expr(x, env)]
-                f = eval_expr(f, env)
-                assignment = None
-            elif labels is None:
-                if len(args) == 1:
-                    values = [eval_expr(args[0], env)]
-                elif len(args) == 2:
-                    second = eval_expr(args[1], env)
-                    values = [eval_expr(args[0], env), second]
-                else:
-                    values = eval_right_to_left(args, env)
-                f = eval_expr(func, env)
-                assignment = None
-            else:
-                f, values, assignment = eval_labelled_args(func, args,
-                                                           labels, env)
-            # Fast path: a primitive with all its arguments
-            if type(f) is Prim and labels is None and not f.args and \
-                    len(values) == f.arity:
-                return f.fn(*values)
-            # Apply all but the last call; the last one is a tail call.
-            call_env = None
-            arg_exprs = args if labels is not None else None
-            while type(f) is Closure:
-                if labels is None and f.filled is None and \
-                        not f.labelled and len(values) == len(f.params):
-                    # Fast path: exactly its arguments, no labels
-                    call_env, body = bind_params(f, values), f.body
-                    values = []
-                    break
-                call_env, body, values, labels = saturate(
-                    f, values, labels, assignment, arg_exprs)
-                assignment = arg_exprs = None
-                if call_env is None:
-                    f = body            # partial application
-                    break
-                if not values:
-                    break
-                f = eval_expr(body, call_env)
-            if type(f) is Closure and call_env is not None and not values:
-                env, expr = call_env, body
-            elif values:
-                return apply(f, values, labels)
-            else:
-                return f
-
-        elif t is S.Const:
-            return expr.value
-
-        elif t is S.Construct:
-            arg = expr.arg
-            hint = None if expr.annot is None else \
-                annotation_hint(expr.annot, env)
-            c = node_constructor(expr, arg, hint, env, expr.where)
-            if c.unboxed and c.record is None and arg is not None:
-                expr = arg              # the value is the argument
-                continue
-            return construct(c, arg, env, expr.where, expr)
-
-        elif t is S.Field:
-            e, name = expr.expr, expr.name
-            r = eval_expr(e, env)
-            if type(r) is Block and r.rtype is not None and \
-                    name.rpartition(".")[2] in r.rtype.names:
-                return r.fields[r.rtype.index(name)]
-            field = env.field(name, len(r.fields) if type(r) is Block
-                              else None)
-            if field.record.unboxed:
-                return r
-            if field.index >= len(r.fields):
-                candidates = ALL_FIELDS.get(name.rpartition(".")[2], [])
-                raise located_error(OCamlError(
-                    "field %s: no record type with this field has %d "
-                    "fields (candidates: %s)" % (name, len(r.fields), ", ".join(
-                        "{%s}" % "; ".join(x.record.names)
-                        for x in candidates))), expr.where)
-            return r.fields[field.index]
-
-        elif t is S.Let:
-            env = eval_let(expr.rec, expr.bindings, env, expr.loc)
-            expr = expr.body
-
-        elif t is S.Match:
-            if expr.exn_cases is None:
-                scrutinee = expr.scrutinee
-                if type(scrutinee) is S.Tuple:
-                    # match (e1, ..., en) with ...: ocamlc evaluates the
-                    # components left to right (Matching.for_multiple_match;
-                    # with exception cases, right to left, as tuples)
-                    value = Block(0, [eval_expr(e, env)
-                                      for e in scrutinee.items])
-                else:
-                    value = eval_expr(scrutinee, env)
-            else:
-                # match ... with exception p -> ...: only exceptions
-                # raised by the scrutinee are caught.
-                try:
-                    value = eval_expr(expr.scrutinee, env)
-                except (OCamlException, RecursionError) as e:
-                    found = select_case(expr.exn_cases,
-                                        exception_value(e), env)
-                    if found is None:
-                        raise
-                    env, expr = found
-                    continue
-            found = select_case(expr.cases, value, env)
-            if found is None:
-                raise match_failure(expr.loc)
-            env, expr = found
-
-        elif t is S.If:
-            if eval_expr(expr.cond, env):
-                expr = expr.then_
-            elif expr.else_ is not None:
-                expr = expr.else_
-            else:
-                return 0
-
-        elif t is S.Sequence:
-            eval_expr(expr.first, env)
-            expr = expr.second
-
-        elif t is S.Tuple:
-            shared = expr.shared
-            if shared:
-                return shared
-            values = eval_right_to_left(expr.items, env)
-            block = Block(0, values)
-            if shared is None:
-                expr.shared = block if all(
-                    is_static(e, v) for e, v in zip(expr.items, values)) \
-                    else False
-            return block
-
-        elif t is S.Fun:
-            return Closure(expr.params, expr.body, env)
-
-        elif t is S.Record:
-            fields, base = expr.fields, expr.base
-            if base is None:
-                shared = expr.shared
-                if shared:
-                    return shared
-                names = [name for name, _ in fields]
-                record = env.record_type(names, True)
-                value = eval_record(expr, env, record, 0)
-                if shared is None:
-                    expr.shared = value if static_record(
-                        expr, record, value) else False
-                return value
-            # { base with ... }: the base is evaluated first; its
-            # record type is that of the result
-            b = eval_expr(base, env)
-            names = [name for name, _ in fields]
-            if type(b) is Block and b.rtype is not None and all(
-                    n.rpartition(".")[2] in b.rtype.names
-                    for n in names):
-                record = b.rtype
-            else:
-                record = env.record_type(
-                    names, False,
-                    len(b.fields) if type(b) is Block else None)
-            return eval_record(expr, env, record, 0, b)
-
-        elif t is S.Variant:
-            tag, arg = expr.tag, expr.arg
-            if arg is None:
-                return hash_variant(tag)
-            shared = expr.shared
-            if shared:
-                return shared
-            v = eval_expr(arg, env)
-            block = Block(0, [hash_variant(tag), v])
-            if shared is None:
-                expr.shared = block if is_static(arg, v) else False
-            return block
-
-        elif t is S.SetField:
-            e, name, value = expr.expr, expr.name, expr.value
-            v = eval_expr(value, env)
-            r = eval_expr(e, env)
-            if r.rtype is not None and \
-                    name.rpartition(".")[2] in r.rtype.names:
-                r.fields[r.rtype.index(name)] = v
-            else:
-                r.fields[env.field(name, len(r.fields)).index] = v
-            return 0
-
-        elif t is S.Object:
-            # As built by CamlinternalOO: [methods; id; variables...]
-            # (there are no methods)
-            values = [eval_expr(v, env) for v in expr.vals]
-            return Block(OBJECT_TAG, [0, fresh_oo_id()] + values)
-
-        elif t is S.ExtensionConstructor:
-            return env.constructor(expr.name).slot
-
-        elif t is S.AtomicLoc:
-            return Block(0, [eval_expr(expr.expr, env),
-                             env.field(expr.field).index])
-
-        elif t is S.Array:
-            return make_array(eval_right_to_left(expr.items, env))
-
-        elif t is S.While:
-            while eval_expr(expr.cond, env):
-                eval_expr(expr.body, env)
-            return 0
-
-        elif t is S.For:
-            # the bounds are evaluated left to right (as in ocamlc)
-            start = eval_expr(expr.start, env)
-            stop = eval_expr(expr.stop, env)
-            indices = (range(start, stop + 1) if expr.upward
-                       else range(start, stop - 1, -1))
-            var, body = expr.var, expr.body
-            for i in indices:
-                eval_expr(body, Env({var: i}, env) if var else env)
-            return 0
-
-        elif t is S.Assert:
-            # `assert false` always raises (even with -noassert)
-            if not eval_expr(expr.cond, env):
-                raise location_exception("Assert_failure", expr.keyword_loc)
-            return 0
-
-        elif t is S.Lazy:
-            return eval_lazy(expr.expr, env)
-
-        elif t is S.Try:
-            try:
-                return eval_expr(expr.body, env)
-            except (OCamlException, RecursionError) as e:
-                found = select_case(expr.cases, exception_value(e), env)
-                if found is None:
-                    raise
-            env, expr = found
-
-        elif t is S.LetModule:
-            # Exceptions in a `let module` are not qualified by a path.
-            module = eval_module_expr(expr.mexpr, env, None)
-            env = Env({MODULE + expr.name: module}, env)
-            expr = expr.body
-
-        elif t is S.Pack:
-            return eval_module_expr(expr.mexpr, env, None)
-
-        elif t is S.LetOpen:
-            env = Env(eval_module_expr(expr.mexpr, env, None).vars, env)
-            expr = expr.body
-
-        elif t is S.LetException:
-            env = declare_extension_constructors([expr.decl], env, None)
-            expr = expr.body
-
-        else:
-            raise OCamlError("cannot evaluate %r" % (expr,))
-
-
-def eval_lazy(e, env):
-    """`lazy e`. As in the compiler (Translcore, Typeopt.
-    classify_lazy_argument), no thunk is created when `e` needs no
-    computation: constants and functions are their own lazy value, and
-    identifiers too, unless their value is a float or a lazy value (then
-    they are wrapped in a Forward block). The compiler decides this last
-    case from the type of the identifier, we do from its value."""
-    if type(e) is S.Const:
-        v = e.value
-        return Block(FORWARD_TAG, [v]) if type(v) is float else v
-    if type(e) is S.Fun or type(e) is S.Construct and e.arg is None:
-        return eval_expr(e, env)
-    if type(e) is S.Var:
-        v = eval_expr(e, env)
-        if type(v) is float or (type(v) is Block and v.tag in (
-                LAZY_TAG, FORWARD_TAG, FORCING_TAG)):
-            return Block(FORWARD_TAG, [v])
-        return v
-    unit_param = S.Param("", False, S.PConstruct("()", None))
-    return Block(LAZY_TAG, [Closure([unit_param], e, env)])
-
-
-def select_case(cases, value, env):
-    """The first case whose pattern matches `value` (and whose guard is
-    true): returns the environment and expression to evaluate next, or None
-    if there is no such case."""
-    for c in cases:
-        vars = {}
-        if match_pattern(c.pat, value, vars, env):
-            case_env = Env(vars, env)
-            if c.guard is None or eval_expr(c.guard, case_env):
-                return case_env, c.body
-    return None
-
-
 class ResolvedConstructor:
     """What the constructor of a Construct or PConstruct node was resolved
     to, for each hint (see Env.constructor): it is the same as long as the
@@ -1124,57 +782,6 @@ def static_record(e, record, value):
                for name, f in e.fields)
 
 
-def construct(c, arg, env, where=None, node=None):
-    """The value of the constructor c applied to the expression arg
-    (`where`: the location, for errors; `node`: the Construct expression,
-    if any, see is_static)."""
-    if node is not None:
-        shared = node.shared
-        if shared:
-            return shared
-        value = construct_value(c, arg, env, where)
-        if shared is None:
-            node.shared = value if c.slot is None and not c.unboxed and (
-                arg is None or
-                (static_record(arg, c.record, value)
-                 if c.record is not None else
-                 is_static(arg, value.fields[0]) if c.arity == 1 else
-                 all(is_static(e, v)
-                     for e, v in zip(arg.items, value.fields)))) else False
-        return value
-    return construct_value(c, arg, env, where)
-
-
-def construct_value(c, arg, env, where):
-    if c.arity == 0:
-        return c.tag if c.slot is None else c.slot
-    if arg is None:
-        raise located_error(OCamlError(
-            "constructor %s used without its argument (wrong constructor of "
-            "that name?)" % c.name), where)
-    if c.unboxed and c.record is None:
-        return eval_expr(arg, env)
-    if c.record is not None:
-        if type(arg) is not S.Record:
-            raise OCamlError("constructor %s expects a record" % c.name)
-        block = eval_record(arg, env, c.record, c.tag)
-        if c.slot is not None:
-            block.fields[0] = c.slot
-        return block
-    if c.arity == 1:
-        args = [eval_argument(c, 0, arg, env)]
-    elif type(arg) is not S.Tuple or len(arg.items) != c.arity:
-        raise OCamlError("constructor %s expects %d arguments"
-                         % (c.name, c.arity))
-    else:
-        args = [None] * c.arity
-        for i in range(c.arity - 1, -1, -1):
-            args[i] = eval_argument(c, i, arg.items[i], env)
-    if c.slot is not None:
-        return Block(0, [c.slot] + args)
-    return Block(c.tag, args)
-
-
 def argument_type(c, i):
     """The TypeInfo of the type of the i-th argument of the constructor c,
     if known (else None)."""
@@ -1185,76 +792,6 @@ def argument_type(c, i):
     except OCamlError:
         return None
     return None if t is None else t.resolve()
-
-
-def eval_argument(c, i, e, env):
-    """The value of the i-th argument of the constructor c. A constructor
-    there has the type of the argument (type-directed disambiguation)."""
-    if type(e) is S.Construct and e.annot is None:
-        t = argument_type(c, i)
-        if t is not None:
-            c = node_constructor(e, e.arg, t, env, e.where)
-            return construct(c, e.arg, env, e.where, e)
-    return eval_expr(e, env)
-
-
-def eval_field(record, name, e, env):
-    """The value of the field `name` of a record expression. A constructor
-    there has the type of the field (type-directed disambiguation)."""
-    if type(e) is S.Construct and e.annot is None:
-        t = record.field_type(name)
-        if t is not None:
-            return construct(node_constructor(e, e.arg, t, env, e.where),
-                             e.arg, env, e.where, e)
-    return eval_expr(e, env)
-
-
-def eval_record(record_expr, env, record, tag, base=None):
-    """Evaluate `{ f1 = e1; ... }` or `{ base with f1 = e1; ... }` for the
-    given RecordType, as a block with the given tag. The value of the base,
-    if any, may be given (already evaluated).
-
-    As in ocamlc, the base is evaluated first, then the fields in reverse
-    order of the type definition (whatever their order in the source)."""
-    if record_expr.base is not None and base is None:
-        base = eval_expr(record_expr.base, env)
-    if record.unboxed:
-        # a single field: the record is its value
-        name, e = record_expr.fields[0]
-        return eval_field(record, name, e, env)
-    if record_expr.base is None:
-        if len(record_expr.fields) != len(record.names):
-            raise OCamlError("some record fields are undefined")
-        fields = [None] * (record.offset + len(record.names))
-    else:
-        fields = list(base.fields)
-    by_index = sorted((record.index(name), name, e)
-                      for name, e in record_expr.fields)
-    for i, name, e in reversed(by_index):
-        fields[i] = eval_field(record, name, e, env)
-    if record.float and tag == 0:
-        tag = DOUBLE_ARRAY_TAG
-    block = Block(tag, fields)
-    block.rtype = record
-    return block
-
-
-def eval_right_to_left(exprs, env):
-    """Evaluate a list of expressions, last first; return their values."""
-    values = [None] * len(exprs)
-    for i in range(len(exprs) - 1, -1, -1):
-        values[i] = eval_expr(exprs[i], env)
-    return values
-
-
-def is_apply_operator(func, args, env):
-    """Is this a full application of %revapply (|>) or %apply (@@)?"""
-    if type(func) is not S.Var or len(args) != 2 or \
-            func.name not in ("|>", "@@"):
-        return False
-    f = eval_expr(func, env)
-    return (type(f) is Prim and not f.args
-            and f.name == ("%revapply" if func.name == "|>" else "%apply"))
 
 
 LOCATION_VALUES = {}
@@ -1290,22 +827,6 @@ def compute_location_value(kind, loc):
 LAZY_OPERATOR_NAMES = {"&&", "||", "&", "or"}
 # The names of operators that may need special evaluation in an application
 SPECIAL_NAMES = LAZY_OPERATOR_NAMES | {"|>", "@@"}
-
-
-def lazy_operator(func, args, env):
-    """If this is a full application of && or ||, return "%sequand" or
-    "%sequor"; otherwise None.
-
-    TODO (step 12): in OCaml, only a direct use of the identifier bound by
-    the `external` declaration is lazy; `let ( &&& ) = ( && )` is strict.
-    """
-    if (type(func) is not S.Var or len(args) != 2
-            or func.name not in LAZY_OPERATOR_NAMES):
-        return None
-    f = eval_expr(func, env)
-    if type(f) is Prim and not f.args and f.name in ("%sequand", "%sequor"):
-        return f.name
-    return None
 
 
 # -- Function application -----------------------------------------------------
@@ -1385,250 +906,6 @@ def assign(params, filled, labels):
     return assignment, remaining
 
 
-def eval_labelled_args(func, args, labels, env):
-    """Evaluate the function and the arguments of an application with
-    labels. Returns the function, the values of the arguments, and their
-    assignment to the parameters of the function (if it is a closure), or
-    None.
-
-    As in ocamlc, arguments are evaluated right to left in the order of the
-    parameters they are matched with (whatever their order in the source),
-    after the arguments that are for the result of the function. To know
-    that order, the function is evaluated first, if this has no side effect
-    (it is a variable); otherwise, the arguments are evaluated right to left
-    in the order of the source, then the function."""
-    values = [None] * len(args)
-    if type(func) is S.Var:
-        f = eval_expr(func, env)
-        if type(f) is Closure:
-            assignment, leftover = assign(f.params, f.filled, labels)
-            matched = [assignment[i] for i in sorted(assignment)
-                       if assignment[i] is not ELIMINATED]
-            order = list(reversed(leftover)) + list(reversed(matched))
-            for j in order:
-                values[j] = eval_expr(args[j], env)
-            return f, values, assignment
-        return f, eval_right_to_left(args, env), None
-    values = eval_right_to_left(args, env)
-    return eval_expr(func, env), values, None
-
-
-def saturate(f, values, labels, assignment=None, exprs=None):
-    """Give arguments to the closure `f`. If all its parameters then have an
-    argument, returns the environment and body to evaluate, and the
-    arguments left over for the result (values, labels); otherwise returns
-    (None, partially applied closure, [], None). `assignment` is the result
-    of `assign` for these arguments if already known; `exprs`, the
-    expressions of the arguments, if known (see some)."""
-    params = f.params
-    n = len(params)
-    if f.filled is None and labels is None and not f.labelled:
-        # Fast path: no labels
-        if len(values) < n:
-            filled = values + [MISSING] * (n - len(values))
-            return None, Closure(params, f.body, f.env, filled), [], None
-        return bind_params(f, values[:n]), f.body, values[n:], None
-    if labels is None:
-        labels = [""] * len(values)
-    if assignment is None:
-        assignment, leftover = assign(params, f.filled, labels)
-    else:
-        used = set(assignment.values())
-        leftover = [j for j in range(len(values)) if j not in used]
-    filled = list(f.filled) if f.filled is not None else [MISSING] * n
-    for i, j in assignment.items():
-        if j is ELIMINATED:
-            filled[i] = 0                               # None
-        elif params[i].optional and labels[j].startswith("~"):
-            filled[i] = some(exprs and exprs[j], values[j])
-        else:
-            filled[i] = values[j]
-    rest = list(f.pending or []) + [(labels[j], values[j]) for j in leftover]
-    if any(v is MISSING for v in filled):
-        return None, Closure(params, f.body, f.env, filled, rest), [], None
-    rest_labels = [label for label, _ in rest]
-    rest_values = [v for _, v in rest]
-    if all(label == "" for label in rest_labels):
-        rest_labels = None
-    return bind_params(f, filled), f.body, rest_values, rest_labels
-
-
-def apply(f, values, labels=None):
-    """Apply the function value `f` to a list of values (with their labels,
-    see Apply in syntax.py)."""
-    while True:
-        if type(f) is Closure:
-            if labels is None and f.filled is None and not f.labelled and \
-                    len(values) == len(f.params):
-                return eval_expr(f.body, bind_params(f, values))
-            call_env, body, values, labels = saturate(f, values, labels)
-            if call_env is None:
-                return body                 # partial application
-            result = eval_expr(body, call_env)
-        elif type(f) is Prim:
-            if labels is not None:
-                raise OCamlError("labelled arguments for primitive %s"
-                                 % f.name)
-            values = list(f.args) + values
-            if len(values) < f.arity:
-                return Prim(f.name, f.arity, f.fn, tuple(values))
-            result = f.fn(*values[:f.arity])
-            values = values[f.arity:]
-        else:
-            raise OCamlError("applying a non-function value %r" % (f,))
-        if not values:
-            return result
-        f = result
-
-
-def bind_params(closure, values):
-    """The environment in which to evaluate the body of `closure`, with its
-    parameters bound to `values` (one per parameter). Default values of
-    optional parameters are computed here, in order, in the environment of
-    the previous parameters."""
-    vars = {}
-    env = Env(vars, closure.env)
-    for p, value in zip(closure.params, values):
-        if type(p.pat) is S.PVar and p.default is None:
-            vars[p.pat.name] = value
-            continue
-        if p.default is not None:
-            value = (eval_expr(p.default, env) if value == 0
-                     else value.fields[0])
-        if not match_pattern(p.pat, value, vars, env):
-            raise match_failure(p.pat.loc)
-    return env
-
-
-# -- Patterns -----------------------------------------------------------------
-
-def match_pattern(pat, value, vars, env, t=None):
-    """Match `value` against `pat`, adding the variables it binds to the dict
-    `vars`. Constructors and fields are looked up in `env`. Returns whether
-    it matched. `t`: the TypeInfo of the type of the value, if known (from
-    the declaration of a constructor argument or record field): for a
-    constructor pattern without siblings, the constructors of t are its
-    siblings (see Env.constructor)."""
-    kind = type(pat)        # (cases by decreasing frequency)
-    if kind is S.PVar:
-        vars[pat.name] = value
-        return True
-    elif kind is S.PAny:
-        return True
-    elif kind is S.PConstruct:
-        name, arg = pat.name, pat.arg
-        hint = pat.siblings
-        if pat.annot is not None:
-            hint = annotation_hint(pat.annot, env) or hint
-        elif hint is None and t is not None and t.constructors:
-            hint = t.constructor_names()
-        c = node_constructor(pat, arg, hint, env, pat.where)
-        if type(value) is bytearray and c.name == "Format" and \
-                c.arity == 2:
-            value = string_to_format(value, c)
-        if c.unboxed:
-            if c.record is not None and type(arg) is S.PRecord:
-                return match_record(arg, value, vars, env, c.record)
-            return match_pattern(arg, value, vars, env)
-        if c.slot is None:
-            if c.arity == 0:
-                return type(value) is int and value == c.tag
-            if type(value) is not Block or value.tag != c.tag:
-                return False
-            args = value.fields
-        else:
-            if c.arity == 0:
-                return value is c.slot
-            if (type(value) is not Block or value.tag != 0
-                    or value.fields[0] is not c.slot):
-                return False
-            args = value.fields[1:]
-        if c.record is not None:
-            if type(arg) is S.PRecord:
-                if record_size(c.record) != len(value.fields):
-                    raise located_error(OCamlError(
-                        "constructor %s: its inline record has %d "
-                        "fields, not %d (wrong constructor?)"
-                        % (name, record_size(c.record),
-                           len(value.fields))), pat.loc)
-                return match_record(arg, value, vars, env, c.record)
-            # C r: r is the block itself (or C _)
-            return match_pattern(arg, value, vars, env)
-        if c.arity == 1:
-            return match_pattern(arg, args[0], vars, env,
-                                 argument_type(c, 0))
-        if type(arg) is S.PAny:         # C _ for any number of args
-            return True
-        if type(arg) is not S.PTuple or len(arg.items) != c.arity:
-            raise OCamlError("constructor %s expects %d arguments"
-                             % (name, c.arity))
-        return all(match_pattern(p, v, vars, env, argument_type(c, i))
-                   for i, (p, v) in enumerate(zip(arg.items, args)))
-    elif kind is S.PConst:
-        const = pat.value
-        return type(value) is type(const) and value == const
-    elif kind is S.PTuple:
-        return all(match_pattern(p, v, vars, env)
-                   for p, v in zip(pat.items, value.fields))
-    elif kind is S.PRecord:
-        names = [name for name, _ in pat.fields]
-        size = len(value.fields) if type(value) is Block else None
-        if size is not None and value.rtype is not None and all(
-                n.rpartition(".")[2] in value.rtype.names for n in names):
-            return match_record(pat, value, vars, env, value.rtype)
-        record = env.record_type(names, exact=False, size=size)
-        if size is not None and not record.unboxed and \
-                record_size(record) != size:
-            raise located_error(OCamlError(
-                "record pattern {%s}: no record type of size %d"
-                % ("; ".join(names), size)), pat.loc)
-        return match_record(pat, value, vars, env, record)
-    elif kind is S.PAlias:
-        if not match_pattern(pat.pat, value, vars, env):
-            return False
-        vars[pat.name] = value
-        return True
-    elif kind is S.POr:
-        # Both sides bind the same variables, so bindings left over by
-        # a failed attempt on the left are overwritten on the right.
-        return (match_pattern(pat.left, value, vars, env)
-                or match_pattern(pat.right, value, vars, env))
-    elif kind is S.PRange:
-        return type(value) is int and pat.low <= value <= pat.high
-    elif kind is S.PVariant:
-        tag, arg = pat.tag, pat.arg
-        h = hash_variant(tag)
-        if arg is None:
-            return type(value) is int and value == h
-        return (type(value) is Block and value.fields[0] == h
-                and match_pattern(arg, value.fields[1], vars, env))
-    elif kind is S.PArray:
-        items = pat.items
-        return (type(value) is Block
-                and value.tag in (0, DOUBLE_ARRAY_TAG)
-                and len(value.fields) == len(items)
-                and all(match_pattern(p, v, vars, env)
-                        for p, v in zip(items, value.fields)))
-    elif kind is S.PLazy:
-        return match_pattern(pat.pat, prims.lazy_force(value), vars, env)
-    elif kind is S.PLocalOpen:
-        module = eval_module_expr(pat.mexpr, env, None)
-        return match_pattern(pat.pat, value, vars, Env(module.vars, env))
-    elif kind is S.PType:
-        names = pat.names
-        t = env.lookup_in(TYPE, ".".join(names))
-        if t is None:
-            raise OCamlError("#%s: not a polymorphic variant type"
-                             % ".".join(names))
-        tag = value if type(value) is int else value.fields[0]
-        return tag in t.all_tags()
-    elif kind is S.PUnpack:
-        if pat.name is not None:
-            vars[MODULE + pat.name] = value
-        return True
-    raise OCamlError("cannot match pattern %r" % (pat,))
-
-
 # -- Format strings -------------------------------------------------------------
 #
 # When the expected type of a string literal is a format type, the type
@@ -1650,62 +927,11 @@ def string_to_format(s, constructor):
         raise OCamlError("format string without CamlinternalFormat")
     # fmt_ebb_of_string ~legacy_behavior:false s (-strict-formats is the
     # default), which returns Fmt_EBB fmt
-    ebb = apply(prims.fmt_ebb_of_string, [Block(0, [0]), s],
-                ["?legacy_behavior", ""])
+    ebb = C.apply(prims.fmt_ebb_of_string, [Block(0, [0]), s],
+                  ["?legacy_behavior", ""])
     value = Block(constructor.tag, [ebb.fields[0], s])
     FORMATS[id(s)] = (s, value)
     return value
-
-
-def match_record(pat, value, vars, env, record):
-    """Match a record pattern `{ f1 = p1; ... }` against a block."""
-    def match_field(name, p, v):
-        # a constructor there has the type of the field
-        return match_pattern(p, v, vars, env, record.field_type(name))
-    if record.unboxed:
-        return all(match_field(name, p, value) for name, p in pat.fields)
-    return all(match_field(name, p, value.fields[record.index(name)])
-               for name, p in pat.fields)
-
-
-# -- Let ------------------------------------------------------------------
-
-def eval_let(rec, bindings, env, loc=None):
-    """Evaluate the bindings of a `let`; return the extended environment.
-
-    If a pattern does not match, Match_failure is raised with the location
-    `loc` of the `let ... in` expression if it has a single binding, and the
-    location of the pattern otherwise (as ocamlc does)."""
-    vars = {}
-    new_env = Env(vars, env)
-    if rec:
-        # The right-hand sides see the new environment. Functions are
-        # created directly. For other values (e.g. `let rec l = 1 :: l`),
-        # as in OCaml, a dummy block is bound first, then updated in place
-        # with the contents of the actual value.
-        for b in bindings:
-            if type(b.pat) is not S.PVar:
-                raise OCamlError("unsupported `let rec` pattern")
-            if type(b.expr) is S.Fun:
-                vars[b.pat.name] = Closure(b.expr.params, b.expr.body,
-                                           new_env)
-            else:
-                vars[b.pat.name] = Block(0, [])
-        for b in bindings:
-            if type(b.expr) is not S.Fun:
-                dummy = vars[b.pat.name]
-                value = eval_expr(b.expr, new_env)
-                if type(value) is Block:
-                    dummy.tag, dummy.fields = value.tag, list(value.fields)
-                else:
-                    vars[b.pat.name] = value
-        return new_env
-    for b in bindings:
-        value = eval_expr(b.expr, env)
-        if not match_pattern(b.pat, value, vars, env):
-            single = loc is not None and len(bindings) == 1
-            raise match_failure(loc if single else b.pat.loc)
-    return new_env
 
 
 # -- Structures -------------------------------------------------------------
@@ -1727,9 +953,9 @@ def eval_items(items, env, path):
         exported = True
         match item:
             case S.SLet(rec, bindings):
-                env = eval_let(rec, bindings, env)
+                env = C.eval_let(rec, bindings, env)
             case S.SEval(expr):
-                eval_expr(expr, env)
+                C.eval_expr(expr, env)
                 continue
             case S.SType(decls):
                 env = declare_types(decls, env, path)
@@ -1785,7 +1011,7 @@ def make_external(prim, params):
     fun_params = [S.Param(label, optional, S.PVar(name))
                   for (label, optional), name in zip(params, names)]
     body = S.Apply(S.Const(p), [S.Var(name) for name in names])
-    return Closure(fun_params, body, Env({}, None))
+    return C.function(fun_params, body, Env({}, None))
 
 
 def subpath(path, name):
@@ -1815,7 +1041,7 @@ def eval_module_expr(mexpr, env, path):
             return coerce(eval_module_expr(m, env, path),
                           eval_module_type(mtype, env))
         case S.MUnpack(e):
-            return eval_expr(e, env)
+            return C.eval_expr(e, env)
     raise OCamlError("cannot evaluate module %r" % (mexpr,))
 
 
@@ -2020,4 +1246,4 @@ def coerce(value, sig):
     return Module(vars)
 
 
-prims.apply = apply
+from . import compiler as C  # noqa: E402  (it uses this module)

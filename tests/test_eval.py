@@ -213,7 +213,10 @@ class TestUnits(unittest.TestCase):
             write("main.ml", "let e = Shapes.Bad")
             program = Program()
             shapes = program.load(os.path.join(tmp, "shapes.ml"))
-            self.assertEqual(sorted(shapes.vars), ["constructor Bad", "v"])
+            # (exceptions are also in their own namespace, see
+            # eval.EXCEPTION)
+            self.assertEqual(sorted(shapes.vars),
+                             ["constructor Bad", "exception Bad", "v"])
             main = program.load(os.path.join(tmp, "main.ml"))
             self.assertEqual(main.vars["e"].fields[0], b"Shapes.Bad")
 

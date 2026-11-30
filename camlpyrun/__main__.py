@@ -22,7 +22,8 @@ import traceback
 
 from . import prim_io, prim_misc, prims
 from .driver import Stdlib, run_files
-from .eval import apply, load_hints, set_oracle
+from .compiler import apply
+from .eval import load_hints, set_oracle
 from .lexer import LexError
 from .parser import ParseError
 from .values import OCamlError, OCamlException, format_exception
