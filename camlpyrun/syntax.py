@@ -6,6 +6,9 @@ dropped, and syntactic sugar is expanded by the parser (e.g. `a + b` becomes
 an application of the identifier `+`, `[a; b]` becomes `a :: b :: []`, and
 `function cases` becomes `fun x -> match x with cases`).
 
+Names of constructors and record fields may be qualified by a module path:
+"M.N.C" (dotted). For value identifiers (Var), the path is separate.
+
 Some nodes carry a location `loc` = (file, line, column), used for the
 exceptions Match_failure and Assert_failure. As in the compiler, the location
 of an expression or pattern in parentheses (or begin ... end) is extended to
@@ -26,8 +29,10 @@ class Const:
 
 @dataclass(slots=True)
 class Var:
-    """A value identifier, e.g. `x` or `( + )`."""
+    """A value identifier, e.g. `x`, `( + )` or `M.N.x` (then `path` is
+    ("M", "N"))."""
     name: str
+    path: object = None     # tuple of module names, or None
 
 
 @dataclass(slots=True)
@@ -180,6 +185,21 @@ class Try:
 
 
 @dataclass(slots=True)
+class LetModule:
+    """`let module Name = mexpr in body`."""
+    name: str
+    mexpr: object
+    body: object
+
+
+@dataclass(slots=True)
+class LetOpen:
+    """`let open mexpr in body`, `M.(body)`."""
+    mexpr: object
+    body: object
+
+
+@dataclass(slots=True)
 class LetException:
     """`let exception C in body`."""
     decl: object        # ConstructorDecl
@@ -329,6 +349,20 @@ class TypeDecl:
     fields: object = None           # list of FieldDecl, or None
 
 
+# -- Module expressions --------------------------------------------------------
+
+@dataclass(slots=True)
+class MStruct:
+    """`struct items end`."""
+    items: list
+
+
+@dataclass(slots=True)
+class MPath:
+    """A module path `M.N`: the tuple of names."""
+    names: tuple
+
+
 # -- Structure items --------------------------------------------------------
 
 @dataclass(slots=True)
@@ -343,6 +377,25 @@ class SException:
     of the existing constructor)."""
     decl: object        # ConstructorDecl
     alias: object = None
+
+
+@dataclass(slots=True)
+class SModule:
+    """`module Name = mexpr`."""
+    name: str
+    mexpr: object
+
+
+@dataclass(slots=True)
+class SOpen:
+    """`open mexpr`."""
+    mexpr: object
+
+
+@dataclass(slots=True)
+class SInclude:
+    """`include mexpr`."""
+    mexpr: object
 
 
 @dataclass(slots=True)

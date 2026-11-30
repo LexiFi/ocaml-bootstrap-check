@@ -16,7 +16,7 @@ from . import prims
 from . import syntax as S
 from .values import (DOUBLE_ARRAY_TAG, FORCING_TAG, FORWARD_TAG, LAZY_TAG,
                      MISSING, PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block,
-                     Closure,
+                     Closure, Module,
                      OCamlError, OCamlException, Prim, exception_slot,
                      hash_variant, location_exception, make_array)
 
@@ -25,6 +25,7 @@ from .values import (DOUBLE_ARRAY_TAG, FORCING_TAG, FORWARD_TAG, LAZY_TAG,
 # identifiers.)
 CONSTRUCTOR = "constructor "
 FIELD = "field "
+MODULE = "module "
 
 
 class Env:
@@ -47,16 +48,83 @@ class Env:
         raise OCamlError("Unbound value %s" % name)
 
     def lookup_in(self, namespace, name):
+        """Look up `name` (possibly qualified: "M.N.x") in a namespace."""
+        if "." in name:
+            *path, name = name.split(".")
+            return lookup_component(self.module_path(path), namespace, name)
         try:
             return self.lookup(namespace + name)
         except OCamlError:
             raise OCamlError("Unbound %s%s" % (namespace, name)) from None
 
+    def module_path(self, names):
+        """The module `M.N...` given as a sequence of names."""
+        module = self.lookup_in(MODULE, names[0])
+        for name in names[1:]:
+            module = lookup_component(module, MODULE, name)
+        return module
+
     def constructor(self, name):
-        return self.lookup_in(CONSTRUCTOR, name)
+        try:
+            return self.lookup_in(CONSTRUCTOR, name)
+        except OCamlError:
+            return out_of_scope(ALL_CONSTRUCTORS, name, "constructor",
+                                lambda c: (c.tag, c.arity))
 
     def field(self, name):
-        return self.lookup_in(FIELD, name)
+        try:
+            return self.lookup_in(FIELD, name)
+        except OCamlError:
+            return out_of_scope(ALL_FIELDS, name, "field",
+                                lambda f: f.index)
+
+    def record_type(self, names, exact):
+        """The record type of a record expression (`exact`: it must have
+        exactly the fields `names`) or pattern (it must have them all). The
+        type of the first field in scope, if it fits; otherwise, as the type
+        checker would do using the expected type (type-directed
+        disambiguation), the most recently defined type that fits."""
+        def fits(record):
+            have = set(record.names)
+            want = {name.rpartition(".")[2] for name in names}
+            return have == want if exact else want <= have
+        try:
+            record = self.field(names[0]).record
+        except OCamlError:
+            record = None
+        if record is not None and fits(record):
+            return record
+        for f in reversed(ALL_FIELDS.get(names[0].rpartition(".")[2], [])):
+            if fits(f.record):
+                return f.record
+        raise OCamlError("no record type with fields %s" % ", ".join(names))
+
+
+# Type-directed disambiguation: the type checker can resolve a constructor
+# or field name that is not in scope (warning 40, disabled when compiling
+# the compiler) using the expected type. Without types, we look such names
+# up in a registry of all the variant and record types declared so far,
+# and accept them if all the candidates have the same representation.
+ALL_CONSTRUCTORS = {}       # name -> list of Constructor
+ALL_FIELDS = {}             # name -> list of Field
+
+
+def out_of_scope(registry, name, kind, representation):
+    candidates = registry.get(name.rpartition(".")[2], [])
+    if not candidates:
+        raise OCamlError("Unbound %s %s" % (kind, name))
+    if len({representation(c) for c in candidates}) > 1:
+        raise OCamlError("ambiguous %s %s (out of scope, %d candidates)"
+                         % (kind, name, len(candidates)))
+    return candidates[-1]
+
+
+def lookup_component(module, namespace, name):
+    try:
+        return module.vars[namespace + name]
+    except KeyError:
+        raise OCamlError("Unbound %s%s in module" % (namespace, name)) \
+            from None
 
 
 # -- Constructors and records ------------------------------------------------
@@ -97,7 +165,9 @@ class RecordType:
         self.offset = offset
 
     def index(self, name):
-        """The index of the field `name` in the block."""
+        """The index of the field `name` (possibly qualified: "M.f") in the
+        block."""
+        name = name.rpartition(".")[2]
         try:
             return self.names.index(name) + self.offset
         except ValueError:
@@ -126,12 +196,15 @@ def declare_types(decls, env):
                 else:
                     tag, block_tag = block_tag, block_tag + 1
                 record = inline_record(c, 0, vars)
-                vars[CONSTRUCTOR + c.name] = Constructor(c.name, tag, c.arity,
-                                                         record)
+                constructor = Constructor(c.name, tag, c.arity, record)
+                vars[CONSTRUCTOR + c.name] = constructor
+                ALL_CONSTRUCTORS.setdefault(c.name, []).append(constructor)
         if decl.fields is not None:
             record = RecordType(decl.fields)
             for name in record.names:
-                vars[FIELD + name] = Field(record, record.index(name))
+                field = Field(record, record.index(name))
+                vars[FIELD + name] = field
+                ALL_FIELDS.setdefault(name, []).append(field)
     return Env(vars, env)
 
 
@@ -177,12 +250,19 @@ PREDEFINED_CONSTRUCTORS = [
 def initial_env():
     """The initial environment: predefined constructors and the (temporary)
     prelude."""
-    vars = prims.prelude()
+    vars = {}
+    for name, value in prims.prelude().items():
+        if name[0].isupper():
+            # e.g. "Array.get": component `get` of module Array
+            module, name = name.split(".")
+            vars.setdefault(MODULE + module, Module({})).vars[name] = value
+        else:
+            vars[name] = value
     for c in PREDEFINED_CONSTRUCTORS:
         vars[CONSTRUCTOR + c.name] = c
     vars[CONSTRUCTOR + "Exit"] = Constructor("Exit", 0, 0,
                                              slot=prims.EXIT_SLOT)
-    vars[CONSTRUCTOR + "Lazy.Undefined"] = Constructor(
+    vars[MODULE + "Lazy"].vars[CONSTRUCTOR + "Undefined"] = Constructor(
         "Undefined", 0, 0, slot=prims.UNDEFINED_SLOT)
     # type 'a ref = { mutable contents : 'a }
     ref = RecordType([S.FieldDecl("contents", True)])
@@ -209,8 +289,11 @@ def eval_expr(expr, env):
             case S.Const(value):
                 return value
 
-            case S.Var(name):
+            case S.Var(name, None):
                 return env.lookup(name)
+
+            case S.Var(name, path):
+                return lookup_component(env.module_path(path), "", name)
 
             case S.Construct(name, arg):
                 c = env.constructor(name)
@@ -241,7 +324,8 @@ def eval_expr(expr, env):
                 return Block(0, [hash_variant(tag), eval_expr(arg, env)])
 
             case S.Record(fields):
-                record = env.field(fields[0][0]).record
+                names = [name for name, _ in fields]
+                record = env.record_type(names, exact=expr.base is None)
                 return eval_record(expr, env, record, 0)
 
             case S.Field(e, name):
@@ -330,6 +414,16 @@ def eval_expr(expr, env):
                         raise
                 env, expr = found
 
+            case S.LetModule(name, mexpr, body):
+                # Exceptions in a `let module` are not qualified by a path.
+                module = eval_module_expr(mexpr, env, None)
+                env = Env({MODULE + name: module}, env)
+                expr = body
+
+            case S.LetOpen(mexpr, body):
+                env = Env(eval_module_expr(mexpr, env, None).vars, env)
+                expr = body
+
             case S.LetException(decl, body):
                 env = declare_extension_constructors([decl], env, None)
                 expr = body
@@ -387,7 +481,7 @@ def eval_lazy(e, env):
     if type(e) is S.Fun or type(e) is S.Construct and e.arg is None:
         return eval_expr(e, env)
     if type(e) is S.Var:
-        v = env.lookup(e.name)
+        v = eval_expr(e, env)
         if type(v) is float or (type(v) is Block and v.tag in (
                 LAZY_TAG, FORWARD_TAG, FORCING_TAG)):
             return Block(FORWARD_TAG, [v])
@@ -446,7 +540,7 @@ def lazy_operator(func, args, env):
     TODO (step 12): in OCaml, only a direct use of the identifier bound by
     the `external` declaration is lazy; `let ( &&& ) = ( && )` is strict.
     """
-    if (type(func) is not S.Var or len(args) != 2
+    if (type(func) is not S.Var or len(args) != 2 or func.path is not None
             or func.name not in LAZY_OPERATOR_NAMES):
         return None
     f = env.lookup(func.name)
@@ -689,7 +783,8 @@ def match_pattern(pat, value, vars, env):
         case S.PLazy(p):
             return match_pattern(p, prims.lazy_force(value), vars, env)
         case S.PRecord(fields):
-            record = env.field(fields[0][0]).record
+            names = [name for name, _ in fields]
+            record = env.record_type(names, exact=False)
             return match_record(pat, value, vars, env, record)
         case S.PAlias(p, name):
             if not match_pattern(p, value, vars, env):
@@ -756,12 +851,23 @@ def eval_structure(items, env, path=None):
     """Evaluate the items of a structure in turn; return the final
     environment. `path` is the path of the structure (e.g. "Foo" for the
     compilation unit foo.ml), used to name exceptions."""
+    return eval_items(items, env, path)[0]
+
+
+def eval_items(items, env, path):
+    """Evaluate the items of a structure in turn; return the final
+    environment and the components of the structure (a dict, see Module).
+    Everything an item defines is a component, except what `open` brings
+    into scope."""
+    exports = {}
     for item in items:
+        exported = True
         match item:
             case S.SLet(rec, bindings):
                 env = eval_let(rec, bindings, env)
             case S.SEval(expr):
                 eval_expr(expr, env)
+                continue
             case S.SType(decls):
                 env = declare_types(decls, env)
             case S.SException(decl, None):
@@ -771,9 +877,31 @@ def eval_structure(items, env, path=None):
                           env)
             case S.STypeExtension(decls):
                 env = declare_extension_constructors(decls, env, path)
+            case S.SModule(name, mexpr):
+                subpath = None if path is None else path + "." + name
+                module = eval_module_expr(mexpr, env, subpath)
+                env = Env({MODULE + name: module}, env)
+            case S.SOpen(mexpr):
+                env = Env(eval_module_expr(mexpr, env, None).vars, env)
+                exported = False
+            case S.SInclude(mexpr):
+                env = Env(eval_module_expr(mexpr, env, None).vars, env)
             case _:
                 raise OCamlError("cannot evaluate %r" % (item,))
-    return env
+        if exported:
+            exports.update(env.vars)
+    return env, exports
+
+
+def eval_module_expr(mexpr, env, path):
+    """The Module value of a module expression. `path` is the path of the
+    module, if it is bound to a name (used to name exceptions)."""
+    match mexpr:
+        case S.MStruct(items):
+            return Module(eval_items(items, env, path)[1])
+        case S.MPath(names):
+            return env.module_path(names)
+    raise OCamlError("cannot evaluate module %r" % (mexpr,))
 
 
 prims.apply = apply

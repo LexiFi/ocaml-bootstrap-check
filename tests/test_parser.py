@@ -23,8 +23,10 @@ def show(e):
     match e:
         case S.Const(v):
             return v.decode() if type(v) is bytearray else repr(v)
-        case S.Var(name):
+        case S.Var(name, None):
             return name
+        case S.Var(name, path):
+            return ".".join(path + (name,))
         case S.Construct(name, None):
             return name
         case S.Construct(name, arg):
@@ -53,6 +55,14 @@ def show(e):
                                                     show(body))
         case S.PException(p):
             return "(exception %s)" % show(p)
+        case S.LetOpen(m, body):
+            return "(open %s in %s)" % (show(m), show(body))
+        case S.LetModule(name, m, body):
+            return "(module %s = %s in %s)" % (name, show(m), show(body))
+        case S.MPath(names):
+            return ".".join(names)
+        case S.MStruct(items):
+            return "(struct %d items)" % len(items)
         case S.SetField(e, name, v):
             return "(%s.%s <- %s)" % (show(e), name, show(v))
         case S.Array(items):
@@ -319,6 +329,33 @@ class TestPrecedence(unittest.TestCase):
         self.check("fun ?x:(Some a = None) ~y:(b, c) -> a",
                    "(fun ?x:(Some a)=None ~y:(b, c) -> a)")
         self.check("let f ~x ?y () = x in f", "(let f = (fun ~x:x ?y:y () -> x) in f)")
+
+    def test_modules(self):
+        self.check("M.N.x + M.x", "(+ M.N.x M.x)")
+        self.check("M.( + ) 1 M.C", "(M.+ 1 M.C)")
+        self.check("M.(x + y) z", "((open M in (+ x y)) z)")
+        self.check("M.N.(x)", "(open M.N in x)")
+        self.check("M.[x; y]", "(open M in (:: (x, (:: (y, [])))))")
+        self.check("M.{ a = 1 }", "(open M in {a = 1})")
+        self.check("M.x.f.N.g", "M.x.f.N.g")
+        self.check("r.M.f <- 1", "(r.M.f <- 1)")
+        self.check("{ M.a = 1; b }", "{M.a = 1; b = b}")
+        self.check("{ M.a }", "{M.a = a}")
+        self.check("let open M in x; y", "(open M in (x; y))")
+        self.check("let open! M in x", "(open M in x)")
+        self.check("let module X = M.N in X.y",
+                   "(module X = M.N in X.y)")
+        self.check("let module X = struct let x = 1 end in X.x",
+                   "(module X = (struct 1 items) in X.x)")
+        self.check("f M.C x", "(f M.C x)")
+        self.check("M.C (x, y)", "(M.C (x, y))")
+        items = parse_implementation(
+            "module M = struct let x = 1 module N = M end\n"
+            "open M include N open! struct end module P = (M.N)")
+        self.assertEqual([type(i).__name__ for i in items],
+                         ["SModule", "SOpen", "SInclude", "SOpen", "SModule"])
+        self.assertEqual(len(items[0].mexpr.items), 2)
+        self.assertEqual(items[4].mexpr.names, ("M", "N"))
 
     def test_errors(self):
         for source in ["1 +", "let x = in x", "(a", "fun -> x", "f )",

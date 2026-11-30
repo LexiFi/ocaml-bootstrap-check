@@ -120,9 +120,6 @@ VARIANCE_TOKENS = {"PLUS", "MINUS", "BANG", "PREFIXOP", "INFIXOP2"}
 # Indexing: brackets after a DOTOP, and the suffix of the operator's name.
 INDEX_BRACKETS = {"LPAREN": "()", "LBRACKET": "[]", "LBRACE": "{}"}
 
-# `e1.(e2) <- e3` is `Array.set e1 e2 e3`, `e1.%(e2) <- e3` is
-# `( .%()<- ) e1 e2 e3`, etc.
-INDEX_SETTERS = {"Array.get": "Array.set", "String.get": "String.set"}
 
 
 # Name of the parameter introduced by `function`; it cannot clash with
@@ -204,13 +201,14 @@ class Parser:
 
     # -- structures ------------------------------------------------------
 
-    def parse_structure(self):
-        """A whole implementation file: a list of structure items."""
+    def parse_structure(self, end="EOF"):
+        """Structure items, up to the token `end` (not consumed): a whole
+        implementation file, or the contents of `struct ... end`."""
         items = []
         while True:
             while self.accept("SEMISEMI"):
                 pass
-            if self.kind() == "EOF":
+            if self.kind() == end:
                 return items
             items.append(self.parse_structure_item())
 
@@ -235,7 +233,21 @@ class Parser:
                 alias = self.parse_constructor_path()
             self.skip_attributes(("LBRACKETATAT",))
             return S.SException(decl, alias)
-        if k == "LET" and self.kind(1) != "EXCEPTION":
+        if k == "MODULE" and self.kind(1) == "UIDENT":
+            self.advance()
+            name = self.advance().value
+            self.expect("EQUAL")
+            mexpr = self.parse_module_expr()
+            self.skip_attributes(("LBRACKETATAT",))
+            return S.SModule(name, mexpr)
+        if k in ("OPEN", "INCLUDE"):
+            self.advance()
+            self.accept("BANG")             # open! M
+            self.skip_attributes()
+            mexpr = self.parse_module_expr()
+            self.skip_attributes(("LBRACKETATAT",))
+            return S.SOpen(mexpr) if k == "OPEN" else S.SInclude(mexpr)
+        if k == "LET" and self.kind(1) not in ("EXCEPTION", "MODULE", "OPEN"):
             let = self.advance()
             self.skip_attributes()
             rec = bool(self.accept("REC"))
@@ -275,9 +287,8 @@ class Parser:
             if type(lhs) is S.Field:
                 return S.SetField(lhs.expr, lhs.name, rhs)
             if (type(lhs) is S.Apply and type(lhs.func) is S.Var
-                    and is_index_getter(lhs.func.name)):
-                return S.Apply(S.Var(index_setter(lhs.func.name)),
-                               lhs.args + [rhs])
+                    and is_index_getter(lhs.func)):
+                return S.Apply(index_setter(lhs.func), lhs.args + [rhs])
             raise ParseError("invalid left-hand side for <-", tok)
         return lhs
 
@@ -317,13 +328,15 @@ class Parser:
 
     def parse_application(self):
         k = self.kind()
-        if k == "UIDENT" and not self.at_value_path():
-            # Constructor application: `C arg` takes one simple expression.
-            name = self.parse_constructor_path()
-            arg = None
-            if self.kind() in SIMPLE_EXPR_START:
-                arg = self.parse_simple_expr()
-            head = S.Construct(name, arg)
+        if k == "UIDENT":
+            head = self.parse_uident_expr()
+            if type(head) is S.Construct:
+                # Constructor application: `C arg` takes one simple
+                # expression.
+                if self.kind() in SIMPLE_EXPR_START:
+                    head.arg = self.parse_simple_expr()
+            else:
+                head = self.parse_postfix(head)
         elif k in APPLICATION_KEYWORDS:
             tok = self.advance()
             arg = self.parse_simple_expr()
@@ -384,16 +397,20 @@ class Parser:
     def parse_simple_expr(self):
         """A simple expression, followed by any number of field accesses
         `e.f` and indexing operations `e.(i)`, `e.[i]`, `e.%(i)`."""
-        e = self.parse_simple_expr_base()
+        return self.parse_postfix(self.parse_simple_expr_base())
+
+    def parse_postfix(self, e):
+        """Field accesses and indexing operations after `e`."""
         while True:
             k, k1 = self.kind(), self.kind(1)
-            if k == "DOT" and k1 == "LIDENT":
+            if k == "DOT" and k1 in ("LIDENT", "UIDENT") and \
+                    self.at_field_label(1):
                 self.advance()
-                e = S.Field(e, self.advance().value)
+                e = S.Field(e, self.parse_field_label())
             elif k == "DOT" and k1 in ("LPAREN", "LBRACKET"):
                 self.advance()
-                getter = "Array.get" if k1 == "LPAREN" else "String.get"
-                e = S.Apply(S.Var(getter), [e, self.parse_index()])
+                module = "Array" if k1 == "LPAREN" else "String"
+                e = S.Apply(S.Var("get", (module,)), [e, self.parse_index()])
             elif k == "DOTOP" and k1 in INDEX_BRACKETS:
                 # user-defined indexing operator, e.g. .%() or .%{}
                 op = self.advance().value
@@ -410,14 +427,56 @@ class Parser:
         self.expect(close)
         return e
 
-    def at_value_path(self):
-        """Are we at `M.N.x` (a value path, as opposed to a constructor)?"""
-        i = 0
+    def at_field_label(self, i=0):
+        """Is there a field label `f` or `M.N.f` at offset i?"""
         while self.kind(i) == "UIDENT" and self.kind(i + 1) == "DOT":
-            if self.kind(i + 2) == "LIDENT":
-                return True
             i += 2
-        return False
+        return self.kind(i) == "LIDENT"
+
+    def parse_field_label(self):
+        """`f` or `M.N.f`: return the (dotted) name."""
+        names = []
+        while self.kind() == "UIDENT":
+            names.append(self.advance().value)
+            self.expect("DOT")
+        names.append(self.expect("LIDENT").value)
+        return ".".join(names)
+
+    def parse_uident_expr(self):
+        """At an uppercase identifier: a constructor `M.C` (returned as a
+        Construct without argument), a value `M.x` or `M.( + )`, or a local
+        open `M.(e)`, `M.[e]`, `M.{e}`, `M.[|e|]`."""
+        names = [self.expect("UIDENT").value]
+        while self.kind() == "DOT":
+            k1 = self.kind(1)
+            if k1 == "UIDENT":
+                self.advance()
+                names.append(self.advance().value)
+            elif k1 == "LIDENT":
+                self.advance()
+                return S.Var(self.advance().value, tuple(names))
+            elif k1 == "LPAREN":
+                self.advance()
+                lparen = self.advance()
+                if self.at_operator_in_parens():
+                    op = self.advance()
+                    self.advance()
+                    return S.Var(operator_name(op), tuple(names))
+                if self.accept("RPAREN"):
+                    body = S.Construct("()", None)
+                else:
+                    body = self.parse_seq_expr()
+                    if self.accept("COLON"):
+                        self.parse_core_type()
+                    self.expect("RPAREN")
+                return S.LetOpen(S.MPath(tuple(names)), relocate(body, lparen))
+            elif k1 in ("LBRACKET", "LBRACE", "LBRACKETBAR"):
+                self.advance()
+                return S.LetOpen(S.MPath(tuple(names)),
+                                 self.parse_simple_expr_base())
+            else:
+                break
+        return S.Construct(".".join(names), None)
 
     def parse_simple_expr_base(self):
         tok = self.advance()
@@ -432,15 +491,7 @@ class Parser:
             return S.Var(tok.value)
         if k == "UIDENT":
             self.pos -= 1
-            if self.at_value_path():
-                # M.x: a dotted name for now, until modules (step 9)
-                names = []
-                while self.kind() == "UIDENT":
-                    names.append(self.advance().value)
-                    self.expect("DOT")
-                names.append(self.expect("LIDENT").value)
-                return S.Var(".".join(names))
-            return S.Construct(self.parse_constructor_path(), None)
+            return self.parse_uident_expr()
         if k == "BACKQUOTE":
             self.pos -= 1
             return S.Variant(self.parse_variant_tag(), None)
@@ -512,20 +563,49 @@ class Parser:
         self.pos -= 1
         self.error()
 
+    # -- module expressions --------------------------------------------------
+
+    def parse_module_expr(self):
+        """`struct ... end`, `M.N`, `(mexpr)`."""
+        tok = self.advance()
+        k = tok.kind
+        if k == "STRUCT":
+            items = self.parse_structure("END")
+            self.expect("END")
+            return S.MStruct(items)
+        if k == "UIDENT":
+            names = [tok.value]
+            while self.kind() == "DOT" and self.kind(1) == "UIDENT":
+                self.advance()
+                names.append(self.advance().value)
+            return S.MPath(tuple(names))
+        if k == "LPAREN":
+            mexpr = self.parse_module_expr()
+            self.expect("RPAREN")
+            return mexpr
+        self.pos -= 1
+        self.error("expected a module expression")
+
     def parse_record_expr(self):
         """After `{`: `f1 = e1; ...}` or `e with f1 = e1; ...}`. A field
         without `= e` stands for `f = f` (punning)."""
         base = None
-        if not (self.kind() == "LIDENT"
-                and self.kind(1) in ("EQUAL", "SEMI", "RBRACE", "COLON")):
+        i = 0
+        while self.kind(i) == "UIDENT" and self.kind(i + 1) == "DOT":
+            i += 2
+        if not (self.kind(i) == "LIDENT" and
+                self.kind(i + 1) in ("EQUAL", "SEMI", "RBRACE", "COLON")):
             base = self.parse_simple_expr()
             self.expect("WITH")
         fields = []
         while self.kind() != "RBRACE":
-            name = self.expect("LIDENT").value
+            name = self.parse_field_label()
             if self.accept("COLON"):
                 self.parse_core_type()
-            value = self.parse_expr() if self.accept("EQUAL") else S.Var(name)
+            if self.accept("EQUAL"):
+                value = self.parse_expr()
+            else:
+                value = S.Var(name.split(".")[-1])
             fields.append((name, value))
             if not self.accept("SEMI"):
                 break
@@ -561,6 +641,17 @@ class Parser:
         k = tok.kind
         self.skip_attributes()              # e.g. let[@inline] ...
         if k == "LET":
+            if self.accept("MODULE"):
+                name = self.expect("UIDENT").value
+                self.expect("EQUAL")
+                mexpr = self.parse_module_expr()
+                self.expect("IN")
+                return S.LetModule(name, mexpr, self.parse_seq_expr())
+            if self.accept("OPEN"):
+                self.accept("BANG")
+                mexpr = self.parse_module_expr()
+                self.expect("IN")
+                return S.LetOpen(mexpr, self.parse_seq_expr())
             if self.accept("EXCEPTION"):
                 decl = self.parse_constructor_declaration()
                 self.expect("IN")
@@ -845,14 +936,15 @@ class Parser:
             if self.accept("UNDERSCORE"):
                 pass
             else:
-                tok = self.expect("LIDENT")
+                tok = self.peek()
+                name = self.parse_field_label()
                 if self.accept("COLON"):
                     self.parse_core_type()
                 if self.accept("EQUAL"):
                     p = self.parse_pattern()
                 else:
-                    p = S.PVar(tok.value, location(tok))
-                fields.append((tok.value, p))
+                    p = S.PVar(name.split(".")[-1], location(tok))
+                fields.append((name, p))
             if not self.accept("SEMI"):
                 break
         self.expect("RBRACE")
@@ -1153,15 +1245,21 @@ def make_fun(params, body):
     return S.Fun(params, body) if params else body
 
 
-def is_index_getter(name):
-    """Is `name` the function `e1.(e2)` and the like stand for?"""
-    return name in INDEX_SETTERS or (
-        name.startswith(".") and name[-2:] in INDEX_BRACKETS.values())
+def is_index_getter(var):
+    """Is the Var `var` the function `e1.(e2)` and the like stand for?
+    (Array.get, String.get, or a user-defined indexing operator)"""
+    if var.path in (("Array",), ("String",)):
+        return var.name == "get"
+    return (var.path is None and var.name.startswith(".")
+            and var.name[-2:] in INDEX_BRACKETS.values())
 
 
-def index_setter(name):
-    """The setter of an indexing operator: `.%()` -> `.%()<-`."""
-    return INDEX_SETTERS.get(name, name + "<-")
+def index_setter(var):
+    """The setter for an indexing getter: `e1.(e2) <- e3` is
+    `Array.set e1 e2 e3`, `e1.%(e2) <- e3` is `( .%()<- ) e1 e2 e3`."""
+    if var.path is not None:
+        return S.Var("set", var.path)
+    return S.Var(var.name + "<-")
 
 
 def operator_name(tok):

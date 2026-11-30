@@ -89,8 +89,14 @@ run_tests.py
 ### Phase B: modules
 
 9. Structures, `open`, `include`, `module M = ...`, paths, `let module`,
-   `let open`, local opens. Signatures parsed and skipped.
-10. Functors, `module type`, first-class modules, `module rec`.
+   `let open`, local opens (`M.(e)`, `M.[...]`, `M.{...}`). Exceptions are
+   named after their module path as in ocamlc. Out-of-scope constructors
+   and fields are found in a registry of all declared types (see Known
+   risks).
+10. Signatures and module types (`module M : S`, `module type S`, which
+    restrict the components of a module: this matters for `open` and
+    `include`), functors (exception names like `Foo.F(X).E`), first-class
+    modules, `module rec`.
 11. Multiple files: `foo.ml` becomes `Foo`, loaded in a given dependency order.
 
 ### Phase C: the real stdlib
@@ -125,11 +131,20 @@ run_tests.py
   (3-10x), then PyPy. The interpreter only runs `ocamlc` once (step 21).
 - **Deep recursion.** Run in a thread with a large stack, raise
   `sys.setrecursionlimit`.
-- **Type-directed disambiguation** of constructors/fields in compiler sources:
-  handle case by case, documented. Related: fields of inline records
-  (`C of { x : int }`) are put in scope like ordinary record fields, so they
-  can shadow an ordinary field of the same name (in OCaml they are only
-  reachable through the type).
+- **Type-directed disambiguation** of constructors/fields. The compiler is
+  built with warnings 40-42 disabled, so it may use constructors and fields
+  that are out of scope, or ambiguous between several types in scope; the
+  type checker then picks them by type. `tools/ambiguous_names.ml` counts,
+  in the sources of the bytecode compiler, 135 constructor names and 143
+  field names declared by several types with different representations.
+  What we do: out-of-scope names are looked up in a registry of all
+  declared types (accepted if all candidates agree); record expressions
+  and patterns pick a type with the right fields. What we don't do yet:
+  constructors or fields that are in scope but belong to another type than
+  the one the type checker would pick. To be measured when loading the
+  compiler; options then: values carrying their constructor's name for
+  matching, or a small table of hints. Related: fields of inline records
+  (`C of { x : int }`) are put in scope like ordinary record fields.
 - **Generated `parsing/parser.ml`** (Menhir output, checked in) is trusted
   as-is; out of scope, stated openly.
 
@@ -170,6 +185,7 @@ run_tests.py
   the closure eventually reached, which agrees in well-typed programs
   except in rare cases. Primitives don't accept labels yet (step 12,
   `external` with labelled types).
+- [x] Step 9: modules (structures). Signatures and functors: step 10.
 
 ## Decisions (formerly open questions)
 

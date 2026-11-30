@@ -240,6 +240,18 @@ def format_exception(exn):
 
 # -- Functions -------------------------------------------------------------
 
+# -- Modules ------------------------------------------------------------------
+
+class Module:
+    """A module (structure) value: its components, in a dict with the same
+    keys as environment frames (see eval.py): "x" for a value, "module M",
+    "constructor C", "field f"..."""
+    __slots__ = ("vars",)
+
+    def __init__(self, vars):
+        self.vars = vars
+
+
 # Marks a parameter of a partially applied closure that has no argument yet.
 MISSING = object()
 
