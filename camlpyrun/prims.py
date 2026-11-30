@@ -454,5 +454,5 @@ def prelude():
 
 
 # The other primitives are in these modules, which register them here.
-from . import (hash, marshal, prim_bigarray, prim_format, prim_io,  # noqa
-               prim_misc)
+from . import (hash, marshal, prim_bigarray, prim_engines,  # noqa
+               prim_format, prim_io, prim_misc)

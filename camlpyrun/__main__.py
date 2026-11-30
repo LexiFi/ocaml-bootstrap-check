@@ -1,11 +1,12 @@
 """Command-line entry point:
 
-    python3 -m camlpyrun [--stdlib DIR | --prelude] FILE.ml...
+    python3 -m camlpyrun [--stdlib DIR | --prelude] FILE.ml... [-- ARG...]
 
 Runs the program made of the given .ml files, in link order (see
 driver.py), with the standard library from the OCaml sources in DIR
 (default: ocaml/stdlib in this repository), or with the small Python prelude
-of prims.py instead (--prelude)."""
+of prims.py instead (--prelude). The ARGs are the program's command-line
+arguments (Sys.argv)."""
 
 import signal
 import sys
@@ -37,9 +38,13 @@ def main(argv):
             stdlib_dir = args.pop(0)
         else:
             args = []
+    program_args = []
+    if "--" in args:
+        i = args.index("--")
+        args, program_args = args[:i], args[i + 1:]
     if not args:
         print("usage: python3 -m camlpyrun [--stdlib DIR | --prelude] "
-              "FILE.ml...", file=sys.stderr)
+              "FILE.ml... [-- ARG...]", file=sys.stderr)
         return 2
     stdlib = None if prelude else (
         Stdlib(stdlib_dir) if stdlib_dir else Stdlib())
@@ -48,7 +53,7 @@ def main(argv):
     def run():
         nonlocal status
         try:
-            status = run_program(args, stdlib)
+            status = run_program(args, stdlib, program_args)
         except (LexError, ParseError) as e:
             print("Error: %s" % e, file=sys.stderr)
             status = 2
@@ -79,10 +84,10 @@ def main(argv):
     return status
 
 
-def run_program(args, stdlib):
+def run_program(files, stdlib, args):
     """Run the program; return its exit status."""
     try:
-        run_files(args, stdlib)
+        run_files(files, stdlib, args)
         return 0
     except prim_io.ProgramExit as e:
         return e.code
