@@ -175,12 +175,18 @@ def boxed_int_of_literal(lit, cls):
 # -- Blocks ------------------------------------------------------------------
 
 class Block:
-    """A heap block: a tag (0..245) and a list of fields."""
-    __slots__ = ("tag", "fields")
+    """A heap block: a tag (0..245) and a list of fields.
+
+    `rtype`: for a block built by a record expression, its record type
+    (eval.RecordType). Not part of the OCaml value (Marshal, compare and
+    hash ignore it): it only helps find which field a field name refers to
+    (the type checker uses the type of the record for that)."""
+    __slots__ = ("tag", "fields", "rtype")
 
     def __init__(self, tag, fields):
         self.tag = tag
         self.fields = fields
+        self.rtype = None
 
     def __repr__(self):
         return "Block(%d, %r)" % (self.tag, self.fields)

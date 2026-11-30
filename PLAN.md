@@ -225,6 +225,22 @@ run_tests.py
   ocamllex's output on lex/lexer.mll and on parsing/lexer.mll (the
   compiler's lexer, ~110 s). Ports of caml_lex_engine, caml_new_lex_engine
   and caml_parse_engine (`prim_engines.py`).
+- [ ] Step 20 (in progress): ocamlc runs in the interpreter
+  (`bootstrap/ocamlc.py`). It compiles camlinternalFormatBasics.ml{i}
+  (about 2 minutes): the .cmi is byte-identical to what a compiler without
+  zstd writes, the .cmo too except for the interface CRC, which digests the
+  .cmi file and so depends on compression.
+  **To decide:** the real compiler and ocamlrun use zstd when available
+  (configure), which changes CRCs embedded in .cmo files and executables.
+  For byte-identical bootstrap outputs, probably configure without zstd.
+  Type-directed disambiguation, without types, is now resolved by: the
+  record type remembered in record blocks (`Block.rtype`), the declared
+  types of record fields and constructor arguments, sibling constructors
+  of a match, arity, block sizes, the file where a name is used and the
+  units it mentions, and a hint table for what remains
+  (`bootstrap/ocamlc_hints.txt`, one entry so far). The real compiler
+  counts ~2500 uses of disambiguation in ocamlc's sources (warnings
+  40-42), so patching the sources instead is not realistic.
 - [x] Syntax of the compiler sources: all 511 .ml/.mli files of the
   compiler (utils/ parsing/ typing/ lambda/ bytecomp/ file_formats/
   driver/ lex/ boot/menhir/ middle_end/ tools/) and the standard library

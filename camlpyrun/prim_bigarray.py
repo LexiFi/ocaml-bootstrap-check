@@ -15,18 +15,32 @@ M64 = (1 << 64) - 1
 
 class Bigarray:
     """A bigarray: kind, layout (0: C, 1: Fortran), dimensions, and its
-    elements (as raw numbers, boxed when read according to the kind)."""
-    __slots__ = ("kind", "layout", "dims", "data")
+    elements (as raw numbers, boxed when read according to the kind): a
+    bytearray for characters and bytes, a list otherwise. A sub-array shares
+    the data of its parent, from `start`."""
+    __slots__ = ("kind", "layout", "dims", "data", "start")
 
-    def __init__(self, kind, layout, dims):
+    def __init__(self, kind, layout, dims, data=None, start=0):
         self.kind = kind
         self.layout = layout
         self.dims = dims
+        self.start = start
+        if data is None:
+            size = 1
+            for d in dims:
+                size *= d
+            if kind in (CHAR, INT8_UNSIGNED):
+                data = bytearray(size)
+            else:
+                zero = 0.0 if kind in (FLOAT16, FLOAT32, FLOAT64) else 0
+                data = [zero] * size
+        self.data = data
+
+    def size(self):
         size = 1
-        for d in dims:
+        for d in self.dims:
             size *= d
-        zero = 0.0 if kind in (FLOAT16, FLOAT32, FLOAT64) else 0
-        self.data = [zero] * size
+        return size
 
     def offset(self, indices):
         """The position of an element, checking bounds."""
@@ -36,7 +50,7 @@ class Bigarray:
             if not 0 <= i < d:
                 raise invalid_argument("index out of bounds")
             pos = pos * d + i
-        return pos
+        return self.start + pos
 
     def get(self, indices):
         v = self.data[self.offset(indices)]
@@ -89,14 +103,50 @@ primitive("caml_ba_set_generic", 3)(lambda ba, ix, v: ba.set(ix.fields, v))
 def ba_fill(ba, v):
     first = [ba.layout] * len(ba.dims)
     ba.set(first, v)                        # converts v as the kind says
-    ba.data = [ba.data[ba.offset(first)]] * len(ba.data)
+    x = ba.data[ba.offset(first)]
+    for i in range(ba.start, ba.start + ba.size()):
+        ba.data[i] = x
     return 0
 
 
 @primitive("caml_ba_blit")
 def ba_blit(src, dst):
-    dst.data[:] = src.data
+    n = src.size()
+    if dst.size() != n:
+        raise invalid_argument("Bigarray.blit: dimension mismatch")
+    dst.data[dst.start:dst.start + n] = src.data[src.start:src.start + n]
     return 0
+
+
+@primitive("caml_ba_sub")
+def ba_sub(ba, ofs, length):
+    """A view of length `length` along the first (C layout) or last
+    (Fortran) dimension, sharing the data."""
+    ofs -= ba.layout
+    if ofs < 0 or length < 0 or ofs + length > (
+            ba.dims[0] if ba.layout == 0 else ba.dims[-1]):
+        raise invalid_argument("Bigarray.sub: bad sub-array")
+    stride = ba.size() // (ba.dims[0] if ba.layout == 0 else ba.dims[-1])
+    dims = ([length] + ba.dims[1:] if ba.layout == 0
+            else ba.dims[:-1] + [length])
+    return Bigarray(ba.kind, ba.layout, dims, ba.data,
+                    ba.start + ofs * stride)
+
+
+@primitive("caml_ml_output_bigarray")
+def output_bigarray(ch, ba, ofs, length):
+    from .prim_io import output
+    data = bytearray(ba.data[ba.start + ofs:ba.start + ofs + length])
+    return output(ch, data, 0, length)
+
+
+@primitive("caml_ml_input_bigarray")
+def input_bigarray(ch, ba, ofs, length):
+    from .prim_io import input as channel_input
+    buf = bytearray(length)
+    n = channel_input(ch, buf, 0, length)
+    ba.data[ba.start + ofs:ba.start + ofs + n] = buf[:n]
+    return n
 
 
 # -- Random (LXM, runtime/prng.c) -------------------------------------------

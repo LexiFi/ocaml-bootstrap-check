@@ -20,6 +20,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OCAML = os.path.join(ROOT, "ocaml")
 BUILD = os.path.join(ROOT, "bootstrap", "_build", "ocamlc")
+HINTS = os.path.join(ROOT, "bootstrap", "ocamlc_hints.txt")
 sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
 
 from ocamllex import bootstrapped_ocamllex  # noqa: E402
@@ -121,8 +122,8 @@ def prepare():
 def run(args):
     """Run the interpreted ocamlc."""
     return subprocess.run(
-        [sys.executable, "-m", "camlpyrun"] + sources() + ["--"] + args,
-        env=dict(os.environ, PYTHONPATH=ROOT)).returncode
+        [sys.executable, "-m", "camlpyrun", "--hints", HINTS] + sources()
+        + ["--"] + args, env=dict(os.environ, PYTHONPATH=ROOT)).returncode
 
 
 def main(argv):

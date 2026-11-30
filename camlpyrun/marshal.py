@@ -6,7 +6,9 @@ The format: a header (magic number, length of the data, number of objects,
 sizes on 32-bit and 64-bit platforms), then the value, depth first, fields
 in order. A block, string, float or custom value seen before (same object)
 is written as a reference back to it (sharing), unless No_sharing is given.
-The Compression flag is ignored, as by a runtime built without zstd.
+The Compression flag is ignored when writing, as by a runtime built without
+zstd; compressed data can be read (with Python's zstd module), in which
+shared references are absolute object numbers rather than relative.
 """
 
 import struct
@@ -242,16 +244,36 @@ def output_value_to_buffer(buf, ofs, length, v, flags):
 
 # -- Input -----------------------------------------------------------------------
 
+def read_vlq(data, i):
+    n = 0
+    while True:
+        c = data[i]
+        i += 1
+        n = (n << 7) | (c & 0x7F)
+        if c < 0x80:
+            return n, i
+
+
 def header_info(data, ofs):
-    """(header length, data length) of the marshalled value at `ofs`."""
+    """(header length, data length, compressed?) of the marshalled value
+    at `ofs` (the header must be there)."""
     magic = struct.unpack_from(">I", data, ofs)[0]
     if magic == MAGIC_SMALL:
-        return 20, struct.unpack_from(">I", data, ofs + 4)[0]
+        return 20, struct.unpack_from(">I", data, ofs + 4)[0], False
     if magic == MAGIC_BIG:
-        return 32, struct.unpack_from(">Q", data, ofs + 8)[0]
+        return 32, struct.unpack_from(">Q", data, ofs + 8)[0], False
     if magic == MAGIC_COMPRESSED:
-        raise failure("input_value: compressed object, cannot decompress")
+        return data[ofs + 4], read_vlq(data, ofs + 5)[0], True
     raise failure("input_value: bad object")
+
+
+def payload(data, ofs, hlen, dlen, compressed):
+    """The (uncompressed) data of a marshalled value."""
+    data = bytes(data[ofs + hlen:ofs + hlen + dlen])
+    if compressed:
+        import compression.zstd
+        data = compression.zstd.decompress(data)
+    return bytearray(data)
 
 
 ATOMS = {0: EMPTY_ARRAY}
@@ -263,9 +285,10 @@ def atom(tag):
     return ATOMS[tag]
 
 
-def intern(data, pos):
+def intern(data, pos, absolute=False):
     """Read the value whose marshalled data (without header) starts at
-    data[pos]."""
+    data[pos]. `absolute`: shared references are absolute (compressed
+    data)."""
     objects = []
 
     def read(n):
@@ -321,7 +344,8 @@ def intern(data, pos):
                       CODE_SHARED64):
             n = {CODE_SHARED8: 1, CODE_SHARED16: 2, CODE_SHARED32: 4,
                  CODE_SHARED64: 8}[code]
-            v = objects[len(objects) - unsigned(n)]
+            d = unsigned(n)
+            v = objects[d if absolute else len(objects) - d]
         elif code in (CODE_BLOCK32, CODE_BLOCK64):
             hd = unsigned(4 if code == CODE_BLOCK32 else 8)
             v = block_value(hd & 0xFF, hd >> 10, objects, stack)
@@ -375,13 +399,13 @@ def block_value(tag, size, objects, stack):
 
 @primitive("caml_input_value_from_bytes")
 def input_value_from_bytes(s, ofs):
-    hlen, _ = header_info(s, ofs)
-    return intern(s, ofs + hlen)[0]
+    hlen, dlen, compressed = header_info(s, ofs)
+    return intern(payload(s, ofs, hlen, dlen, compressed), 0, compressed)[0]
 
 
 @primitive("caml_marshal_data_size")
 def marshal_data_size(buf, ofs):
-    hlen, dlen = header_info(buf, ofs)
+    hlen, dlen, _ = header_info(buf, ofs)
     return hlen - 16 + dlen         # Marshal.header_size is 16
 
 
@@ -399,13 +423,15 @@ def input_value(ch):
                 raise failure("input_value: truncated object")
             got += r
         return buf
-    head = read_exactly(20)
-    hlen, dlen = header_info(head, 0)
-    if hlen > 20:
-        head += read_exactly(hlen - 20)
-        hlen, dlen = header_info(head, 0)
-    data = read_exactly(dlen)
-    return intern(data, 0)[0]
+    head = read_exactly(5)
+    magic = struct.unpack_from(">I", head, 0)[0]
+    if magic == MAGIC_COMPRESSED:
+        head += read_exactly(head[4] - 5)
+    else:
+        head += read_exactly((32 if magic == MAGIC_BIG else 20) - 5)
+    hlen, dlen, compressed = header_info(head, 0)
+    data = head + read_exactly(dlen)
+    return intern(payload(data, 0, hlen, dlen, compressed), 0, compressed)[0]
 
 
 primitive("caml_input_value_to_outside_heap")(input_value)

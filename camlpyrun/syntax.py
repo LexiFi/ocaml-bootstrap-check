@@ -40,9 +40,11 @@ class Var:
 @dataclass(slots=True)
 class Construct:
     """A constructor, possibly applied: `None`, `Some e`, `()`, `true`,
-    `x :: l`. For a constructor with several arguments, `arg` is a Tuple."""
+    `x :: l`. For a constructor with several arguments, `arg` is a Tuple.
+    `where`: its location, for error messages."""
     name: str
     arg: object         # expression or None
+    where: object = None
 
 
 @dataclass(slots=True)
@@ -67,9 +69,10 @@ class Record:
 
 @dataclass(slots=True)
 class Field:
-    """Field access `expr.name`."""
+    """Field access `expr.name` (`where`: location, for errors)."""
     expr: object
     name: str
+    where: object = None
 
 
 @dataclass(slots=True)
@@ -413,6 +416,7 @@ class TypeDecl:
     fields: object = None           # list of FieldDecl, or None
     variant: object = None          # (list of str, list of tuple) or None
     unboxed: bool = False           # [@@unboxed]
+    file: object = None             # where it is declared
 
 
 # -- Module expressions --------------------------------------------------------

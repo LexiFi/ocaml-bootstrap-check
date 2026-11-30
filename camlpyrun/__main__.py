@@ -1,13 +1,15 @@
 """Command-line entry point:
 
-    python3 -m camlpyrun [--stdlib DIR | --prelude] FILE.ml... [-- ARG...]
+    python3 -m camlpyrun [--stdlib DIR | --prelude] [--hints FILE]
+                         FILE.ml... [-- ARG...]
 
 Runs the program made of the given .ml files, in link order (see
 driver.py), with the standard library from the OCaml sources in DIR
 (default: ocaml/stdlib in this repository), or with the small Python prelude
 of prims.py instead (--prelude). The ARGs are the program's command-line
-arguments (Sys.argv)."""
+arguments (Sys.argv). --hints: see eval.load_hints."""
 
+import os
 import signal
 import sys
 import threading
@@ -15,7 +17,7 @@ import traceback
 
 from . import prim_io, prim_misc, prims
 from .driver import Stdlib, run_files
-from .eval import apply
+from .eval import apply, load_hints
 from .lexer import LexError
 from .parser import ParseError
 from .values import OCamlError, OCamlException, format_exception
@@ -36,6 +38,8 @@ def main(argv):
             prelude = True
         elif option == "--stdlib" and args:
             stdlib_dir = args.pop(0)
+        elif option == "--hints" and args:
+            load_hints(args.pop(0))
         else:
             args = []
     program_args = []
@@ -60,6 +64,8 @@ def main(argv):
         except OCamlError as e:
             prims.stdout.flush()
             print("Fatal error: %s" % e, file=sys.stderr)
+            if os.environ.get("CAMLPYRUN_TRACE"):
+                print_ocaml_backtrace(e.__traceback__)
             status = 2
         except RecursionError:
             prims.stdout.flush()
@@ -84,6 +90,34 @@ def main(argv):
     return status
 
 
+def print_ocaml_backtrace(tb):
+    """For debugging: the OCaml function calls being evaluated, found in
+    the frames of eval_expr (innermost last)."""
+    from . import syntax as S
+    calls = []
+    while tb is not None:
+        expr = tb.tb_frame.f_locals.get("expr")
+        if type(expr) is S.Apply and type(expr.func) is S.Var and \
+                expr.func.loc is not None:
+            f = expr.func
+            name = ".".join((f.path or ()) + (f.name,))
+            calls.append("  %s (%s:%d)" % (name, f.loc[0], f.loc[1]))
+        tb = tb.tb_next
+    print("OCaml calls being evaluated (innermost last):", file=sys.stderr)
+    for c in calls[-25:]:
+        print(c, file=sys.stderr)
+    print_recent_calls()
+
+
+def print_recent_calls(calls=None):
+    from .eval import RECENT_CALLS
+    print("Last function applications (most recent last):", file=sys.stderr)
+    for f, _ in calls if calls is not None else (RECENT_CALLS or ()):
+        name = ".".join((f.path or ()) + (f.name,))
+        where = "%s:%d" % (f.loc[0], f.loc[1]) if f.loc else "?"
+        print("  %s (%s)" % (name, where), file=sys.stderr)
+
+
 def run_program(files, stdlib, args):
     """Run the program; return its exit status."""
     try:
@@ -100,6 +134,13 @@ def uncaught_exception(exn):
     registered by Printexc if there is one; otherwise run the at_exit
     functions, then print the exception. Returns the exit status."""
     prims.stdout.flush()
+    if os.environ.get("CAMLPYRUN_TRACE"):
+        context = prims.RAISE_CONTEXT.get(id(exn))
+        if context is not None:
+            print("When the exception was first raised:", file=sys.stderr)
+            print_recent_calls(context[1])
+        else:
+            print_recent_calls()
     try:
         handler = prim_misc.named_values.get(
             "Printexc.handle_uncaught_exception")

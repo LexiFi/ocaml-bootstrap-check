@@ -473,7 +473,8 @@ class Parser:
             if k == "DOT" and k1 in ("LIDENT", "UIDENT") and \
                     self.at_field_label(1):
                 self.advance()
-                e = S.Field(e, self.parse_field_label())
+                where = location(self.peek())
+                e = S.Field(e, self.parse_field_label(), where)
             elif k == "DOT" and k1 in ("LPAREN", "LBRACKET"):
                 self.advance()
                 module = "Array" if k1 == "LPAREN" else "String"
@@ -513,7 +514,8 @@ class Parser:
         """At an uppercase identifier: a constructor `M.C` (returned as a
         Construct without argument), a value `M.x` or `M.( + )`, or a local
         open `M.(e)`, `M.[e]`, `M.{e}`, `M.[|e|]`."""
-        names = [self.expect("UIDENT").value]
+        first = self.expect("UIDENT")
+        names = [first.value]
         while self.kind() == "DOT":
             k1 = self.kind(1)
             if k1 == "UIDENT":
@@ -544,7 +546,7 @@ class Parser:
                                  self.parse_simple_expr_base())
             else:
                 break
-        return S.Construct(".".join(names), None)
+        return S.Construct(".".join(names), None, location(first))
 
     def parse_simple_expr_base(self):
         tok = self.advance()
@@ -1546,8 +1548,8 @@ class Parser:
 
     def parse_type_declaration(self):
         self.parse_type_params()
-        name = self.expect("LIDENT").value
-        decl = S.TypeDecl(name)
+        tok = self.expect("LIDENT")
+        decl = S.TypeDecl(tok.value, file=tok.file)
         if self.accept("EQUAL") or self.accept("COLONEQUAL"):
             self.accept("PRIVATE")
             if not self.parse_type_representation(decl):
@@ -1800,11 +1802,29 @@ def split_exception_cases(cases):
     return (value cases, exception cases or None)."""
     values, exceptions = [], []
     for c in cases:
-        if type(c.pat) is S.PException:
-            exceptions.append(S.Case(c.pat.pat, c.guard, c.body))
-        else:
-            values.append(c)
+        # An or-pattern may mix both: `| exception E | () -> e`
+        alternatives = or_alternatives(c.pat)
+        exns = [p.pat for p in alternatives if type(p) is S.PException]
+        vals = [p for p in alternatives if type(p) is not S.PException]
+        if exns:
+            exceptions.append(S.Case(or_pattern(exns), c.guard, c.body))
+        if vals:
+            values.append(S.Case(or_pattern(vals), c.guard, c.body)
+                          if exns else c)
     return values, (exceptions or None)
+
+
+def or_alternatives(p):
+    if type(p) is S.POr:
+        return or_alternatives(p.left) + or_alternatives(p.right)
+    return [p]
+
+
+def or_pattern(alternatives):
+    p = alternatives[0]
+    for q in alternatives[1:]:
+        p = S.POr(p, q, p.loc)
+    return p
 
 
 def make_fun(params, body):

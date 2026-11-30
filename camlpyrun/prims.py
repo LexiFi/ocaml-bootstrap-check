@@ -32,7 +32,15 @@ def bool_value(b):
 
 # -- Integers --------------------------------------------------------------
 
+# For debugging (CAMLPYRUN_TRACE=1): for each exception value raised, the
+# last function applications at the time it was first raised.
+RAISE_CONTEXT = {}
+
+
 def raise_exception(exn):
+    from . import eval as evaluator
+    if evaluator.RECENT_CALLS is not None and id(exn) not in RAISE_CONTEXT:
+        RAISE_CONTEXT[id(exn)] = (exn, list(evaluator.RECENT_CALLS))
     raise OCamlException(exn)
 
 
@@ -258,6 +266,7 @@ PRIMITIVES = {
     "%raise": (1, raise_exception),
     "%reraise": (1, raise_exception),
     "%raise_notrace": (1, raise_exception),
+    "%raise_with_backtrace": (2, lambda exn, bt: raise_exception(exn)),
     # Application (see also eval.py, for their evaluation order)
     "%apply": (2, lambda f, x: apply(f, [x])),
     "%revapply": (2, lambda x, f: apply(f, [x])),

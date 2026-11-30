@@ -12,6 +12,7 @@ components of tuples and constructor arguments, are evaluated right to left
 right.
 """
 
+import collections
 import os
 
 from . import prims
@@ -74,7 +75,7 @@ class Env:
                 module = module.resolve()
         return module
 
-    def constructor(self, name, hint=None, arity=None):
+    def constructor(self, name, hint=None, arity=None, where=None):
         """The constructor `name`. As the type checker, which knows the
         expected type, may pick a constructor that is not in scope, or not
         the last one defined with that name (type-directed
@@ -82,43 +83,90 @@ class Env:
         anything (`hint`): the names of the other constructors of the type
         (a frozenset, from the other cases of a match), or the type itself
         (a TypeInfo, from the declaration of a record field or constructor
-        argument); and whether it has an argument (`arity`: 0 if not, 1 if
-        it has, None if unknown)."""
+        argument); and the number of arguments it is written with (`arity`,
+        None if unknown, -1 if some, see written_arity).
+
+        The constructor in scope is used if it is compatible with that
+        (it has arguments or not as written, and the type in `hint`).
+        Otherwise we look for one that is, among all the constructors with
+        that name: first those declared in the same file as the one in scope
+        (shadowed by it), then those declared in the file where the name is
+        used (`where`) or in the units it mentions, then all; preferring the
+        exact number of arguments written (but a constructor with one
+        argument may be given a tuple)."""
         try:
             c = self.lookup_in(CONSTRUCTOR, name)
         except OCamlError:
             c = None
 
-        def fits(x):
-            return ((hint is None or has_type(x, hint)) and
-                    (arity is None or (x.arity == 0) == (arity == 0)))
+        def fits(x, exact):
+            # (exceptions and other extension constructors have no TypeInfo:
+            # type hints don't apply to them)
+            if hint is not None and x.slot is None and not has_type(x, hint):
+                return False
+            if arity is None:
+                return True
+            if arity == 0 or x.arity == 0:
+                return arity == x.arity
+            return x.arity == arity or arity == -1 or not exact
+        if where is not None and HINTS:
+            for suffix, line, col, origin in HINTS.get(name, ()):
+                if where[1] == line and where[2] == col and \
+                        where[0].endswith(suffix):
+                    for x in ALL_CONSTRUCTORS.get(name, ()):
+                        if x.origin is not None and x.origin.endswith(origin):
+                            return x
         if (hint is not None or arity is not None) and \
-                (c is None or not fits(c)):
-            candidates = [x for x in ALL_CONSTRUCTORS.get(
-                name.rpartition(".")[2], []) if fits(x)]
-            if len({(x.tag, x.arity) for x in candidates}) == 1:
-                return candidates[-1]
+                (c is None or not fits(c, False)):
+            everywhere = ALL_CONSTRUCTORS.get(name.rpartition(".")[2], [])
+            same_file = [x for x in everywhere if c is not None
+                         and c.origin is not None and x.origin == c.origin]
+            visible = visible_origins(where)
+            mentioned = [x for x in everywhere if x.origin in visible]
+            for group in (same_file, mentioned, everywhere):
+                for exact in (True, False):
+                    candidates = [x for x in group if fits(x, exact)]
+                    if len({(x.tag, x.arity) for x in candidates}) == 1:
+                        return candidates[-1]
         if c is not None:
             return c
         return out_of_scope(ALL_CONSTRUCTORS, name, "constructor",
                             lambda c: (c.tag, c.arity))
 
-    def field(self, name):
+    def field(self, name, size=None):
+        """The field `name`. If the record it is accessed in is known
+        (`size`: its number of fields), and the field in scope belongs to a
+        record type of another size, a field of that name in a record type
+        of that size (type-directed disambiguation)."""
         try:
-            return self.lookup_in(FIELD, name)
+            f = self.lookup_in(FIELD, name)
         except OCamlError:
-            return out_of_scope(ALL_FIELDS, name, "field",
-                                lambda f: f.index)
+            f = None
+        if f is not None and (size is None or f.record.unboxed
+                              or record_size(f.record) == size):
+            return f
+        candidates = [x for x in ALL_FIELDS.get(name.rpartition(".")[2], [])
+                      if size is None or (not x.record.unboxed
+                                          and record_size(x.record) == size)]
+        if candidates and len({x.index for x in candidates}) == 1:
+            return candidates[-1]
+        if f is not None:
+            return f
+        return out_of_scope(ALL_FIELDS, name, "field", lambda f: f.index)
 
-    def record_type(self, names, exact):
+    def record_type(self, names, exact, size=None):
         """The record type of a record expression (`exact`: it must have
-        exactly the fields `names`) or pattern (it must have them all). The
-        type of the first field in scope, if it fits; otherwise, as the type
-        checker would do using the expected type (type-directed
-        disambiguation), the most recently defined type that fits."""
+        exactly the fields `names`) or pattern (it must have them all, and
+        `size` fields if given: that of the value matched). The type of the
+        first field in scope, if it fits; otherwise, as the type checker
+        would do using the expected type (type-directed disambiguation), the
+        most recently defined type that fits."""
         def fits(record):
             have = set(record.names)
             want = {name.rpartition(".")[2] for name in names}
+            if size is not None and not record.unboxed and \
+                    record_size(record) != size:
+                return False
             return have == want if exact else want <= have
         try:
             record = self.field(names[0]).record
@@ -139,6 +187,71 @@ class Env:
 # and accept them if all the candidates have the same representation.
 ALL_CONSTRUCTORS = {}       # name -> list of Constructor
 ALL_FIELDS = {}             # name -> list of Field
+
+
+def written_arity(arg):
+    """The number of arguments a constructor is written with: 0, n for a
+    tuple of n, 1 for another expression or pattern, or -1 if it has some
+    but we can't tell how many (a record: an inline record has one per
+    field; `_` in a pattern)."""
+    if arg is None:
+        return 0
+    if type(arg) in (S.Tuple, S.PTuple):
+        return len(arg.items)
+    if type(arg) in (S.Record, S.PRecord, S.PAny):
+        return -1
+    return 1
+
+
+def record_size(record):
+    """The number of fields of the blocks of a record type."""
+    return record.offset + len(record.names)
+
+
+def located_error(e, loc):
+    """The error e, with the location loc (file, line, column) added."""
+    if loc is None:
+        return e
+    return OCamlError("%s:%d:%d: %s" % (loc[0], loc[1], loc[2], e))
+
+
+# Hints for type-directed disambiguation, where nothing else can tell which
+# constructor a name refers to (see load_hints): constructor name ->
+# list of (file suffix, line, column, suffix of the file declaring it).
+HINTS = {}
+
+
+def load_hints(path):
+    """Read a file of hints: lines `FILE:LINE:COLUMN NAME DECLARING-FILE`,
+    meaning that the constructor NAME used at FILE:LINE:COLUMN is the one
+    declared in DECLARING-FILE (without extension); `#` starts a comment."""
+    with open(path) as f:
+        for line in f:
+            line = line.split("#")[0].split()
+            if not line:
+                continue
+            where, name, origin = line
+            file, l, c = where.rsplit(":", 2)
+            HINTS.setdefault(name, []).append((file, int(l), int(c), origin))
+
+
+# Set by the driver: for each source file, the names of the units it
+# mentions; for each unit, its source file (without extension).
+FILE_UNITS = {}
+UNIT_FILES = {}
+
+
+def visible_origins(where):
+    """The files (without extension) whose types a source file can use:
+    itself and the units it mentions. `where` is a location in it."""
+    if where is None:
+        return ()
+    file = where[0]
+    origins = {os.path.splitext(file)[0]}
+    for unit in FILE_UNITS.get(file, ()):
+        if unit in UNIT_FILES:
+            origins.add(UNIT_FILES[unit])
+    return origins
 
 
 def has_type(c, hint):
@@ -193,6 +306,12 @@ def lookup_component(module, namespace, name):
             from None
 
 
+# For debugging (CAMLPYRUN_TRACE=1): the last function applications
+# evaluated, as (Var, env).
+RECENT_CALLS = (collections.deque(maxlen=40)
+                if os.environ.get("CAMLPYRUN_TRACE") else None)
+
+
 # -- Constructors and records ------------------------------------------------
 
 class Constructor:
@@ -212,12 +331,13 @@ class Constructor:
     The only constructor (with a single argument) of a type declared
     [@@unboxed] is represented by its argument (`unboxed`)."""
     __slots__ = ("name", "tag", "arity", "record", "slot", "unboxed",
-                 "type_info", "arg_types", "env")
+                 "type_info", "arg_types", "env", "origin")
 
     def __init__(self, name, tag, arity, record=None, slot=None,
                  unboxed=False):
         self.type_info = None       # its TypeInfo, for variant types
         self.arg_types = None       # paths of the types of the arguments
+        self.origin = None          # the file declaring it (no extension)
         self.env = None             # where they are looked up
         self.name = name
         self.tag = tag
@@ -341,6 +461,8 @@ def declare_types(decls, env):
                 constructor.type_info = info
                 constructor.arg_types = c.arg_types
                 constructor.env = new_env
+                if decl.file is not None:
+                    constructor.origin = os.path.splitext(decl.file)[0]
                 info.constructors[c.name] = constructor
                 vars[CONSTRUCTOR + c.name] = constructor
                 ALL_CONSTRUCTORS.setdefault(c.name, []).append(constructor)
@@ -456,11 +578,15 @@ def eval_expr(expr, env):
                 return location_value(v.kind, loc) if type(v) is LocPrim else v
 
             case S.Construct(name, arg):
-                c = env.constructor(name, None, 0 if arg is None else 1)
+                try:
+                    c = env.constructor(name, None, written_arity(arg),
+                                        expr.where)
+                except OCamlError as e:
+                    raise located_error(e, expr.where) from None
                 if c.unboxed and c.record is None and arg is not None:
                     expr = arg              # the value is the argument
                     continue
-                return construct(c, arg, env)
+                return construct(c, arg, env, expr.where)
 
             case S.Variant(tag, arg):
                 if arg is None:
@@ -473,14 +599,31 @@ def eval_expr(expr, env):
                 return eval_record(expr, env, record, 0)
 
             case S.Field(e, name):
-                field = env.field(name)
+                r = eval_expr(e, env)
+                if type(r) is Block and r.rtype is not None and \
+                        name.rpartition(".")[2] in r.rtype.names:
+                    return r.fields[r.rtype.index(name)]
+                field = env.field(name, len(r.fields) if type(r) is Block
+                                  else None)
                 if field.record.unboxed:
-                    return eval_expr(e, env)
-                return eval_expr(e, env).fields[field.index]
+                    return r
+                if field.index >= len(r.fields):
+                    candidates = ALL_FIELDS.get(name.rpartition(".")[2], [])
+                    raise located_error(OCamlError(
+                        "field %s: no record type with this field has %d "
+                        "fields (candidates: %s)" % (name, len(r.fields), ", ".join(
+                            "{%s}" % "; ".join(x.record.names)
+                            for x in candidates))), expr.where)
+                return r.fields[field.index]
 
             case S.SetField(e, name, value):
                 v = eval_expr(value, env)
-                eval_expr(e, env).fields[env.field(name).index] = v
+                r = eval_expr(e, env)
+                if r.rtype is not None and \
+                        name.rpartition(".")[2] in r.rtype.names:
+                    r.fields[r.rtype.index(name)] = v
+                else:
+                    r.fields[env.field(name, len(r.fields)).index] = v
                 return 0
 
             case S.Object(vals):
@@ -591,6 +734,8 @@ def eval_expr(expr, env):
                 expr = body
 
             case S.Apply(func, args, labels):
+                if RECENT_CALLS is not None and type(func) is S.Var:
+                    RECENT_CALLS.append((func, env))
                 op = lazy_operator(func, args, env)
                 if op is not None:
                     # e1 && e2, e1 || e2: the second operand is in tail
@@ -672,13 +817,15 @@ def select_case(cases, value, env):
     return None
 
 
-def construct(c, arg, env):
-    """The value of the constructor c applied to the expression arg."""
+def construct(c, arg, env, where=None):
+    """The value of the constructor c applied to the expression arg
+    (`where`: the location, for errors)."""
     if c.arity == 0:
         return c.tag if c.slot is None else c.slot
     if arg is None:
-        raise OCamlError("constructor %s used without its argument (wrong "
-                         "constructor of that name?)" % c.name)
+        raise located_error(OCamlError(
+            "constructor %s used without its argument (wrong constructor of "
+            "that name?)" % c.name), where)
     if c.unboxed and c.record is None:
         return eval_expr(arg, env)
     if c.record is not None:
@@ -720,8 +867,11 @@ def eval_argument(c, i, e, env):
     if type(e) is S.Construct:
         t = argument_type(c, i)
         if t is not None:
-            arity = 0 if e.arg is None else 1
-            return construct(env.constructor(e.name, t, arity), e.arg, env)
+            try:
+                c = env.constructor(e.name, t, written_arity(e.arg), e.where)
+            except OCamlError as err:
+                raise located_error(err, e.where) from None
+            return construct(c, e.arg, env, e.where)
     return eval_expr(e, env)
 
 
@@ -731,8 +881,8 @@ def eval_field(record, name, e, env):
     if type(e) is S.Construct:
         t = record.field_type(name)
         if t is not None:
-            arity = 0 if e.arg is None else 1
-            return construct(env.constructor(e.name, t, arity), e.arg, env)
+            return construct(env.constructor(e.name, t, written_arity(e.arg),
+                                             e.where), e.arg, env, e.where)
     return eval_expr(e, env)
 
 
@@ -761,7 +911,9 @@ def eval_record(record_expr, env, record, tag):
         fields[i] = eval_field(record, name, e, env)
     if record.float and tag == 0:
         tag = DOUBLE_ARRAY_TAG
-    return Block(tag, fields)
+    block = Block(tag, fields)
+    block.rtype = record
+    return block
 
 
 def eval_right_to_left(exprs, env):
@@ -1011,7 +1163,11 @@ def match_pattern(pat, value, vars, env):
             return all(match_pattern(p, v, vars, env)
                        for p, v in zip(items, value.fields))
         case S.PConstruct(name, arg):
-            c = env.constructor(name, pat.siblings, 0 if arg is None else 1)
+            try:
+                c = env.constructor(name, pat.siblings, written_arity(arg),
+                                    pat.loc)
+            except OCamlError as e:
+                raise located_error(e, pat.loc) from None
             if type(value) is bytearray and c.name == "Format" and \
                     c.arity == 2:
                 value = string_to_format(value, c)
@@ -1034,6 +1190,12 @@ def match_pattern(pat, value, vars, env):
                 args = value.fields[1:]
             if c.record is not None:
                 if type(arg) is S.PRecord:
+                    if record_size(c.record) != len(value.fields):
+                        raise located_error(OCamlError(
+                            "constructor %s: its inline record has %d "
+                            "fields, not %d (wrong constructor?)"
+                            % (name, record_size(c.record),
+                               len(value.fields))), pat.loc)
                     return match_record(arg, value, vars, env, c.record)
                 # C r: r is the block itself (or C _)
                 return match_pattern(arg, value, vars, env)
@@ -1078,7 +1240,16 @@ def match_pattern(pat, value, vars, env):
             return True
         case S.PRecord(fields):
             names = [name for name, _ in fields]
-            record = env.record_type(names, exact=False)
+            size = len(value.fields) if type(value) is Block else None
+            if size is not None and value.rtype is not None and all(
+                    n.rpartition(".")[2] in value.rtype.names for n in names):
+                return match_record(pat, value, vars, env, value.rtype)
+            record = env.record_type(names, exact=False, size=size)
+            if size is not None and not record.unboxed and \
+                    record_size(record) != size:
+                raise located_error(OCamlError(
+                    "record pattern {%s}: no record type of size %d"
+                    % ("; ".join(names), size)), pat.loc)
             return match_record(pat, value, vars, env, record)
         case S.PAlias(p, name):
             if not match_pattern(p, value, vars, env):

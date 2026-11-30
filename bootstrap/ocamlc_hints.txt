@@ -1,0 +1,7 @@
+# Hints for type-directed disambiguation in the sources of ocamlc (see
+# camlpyrun/eval.py, load_hints): where the type checker picks a constructor
+# by its expected type, and nothing the interpreter can see tells which.
+# Each line: FILE:LINE:COLUMN NAME FILE-DECLARING-IT (without extension).
+
+# match (Simple.head p).pat_desc with Any -> ...  (Patterns.Head.desc)
+lambda/matching.ml:1443:4 Any typing/patterns
