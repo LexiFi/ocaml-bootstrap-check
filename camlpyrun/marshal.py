@@ -409,3 +409,7 @@ def input_value(ch):
 
 
 primitive("caml_input_value_to_outside_heap")(input_value)
+
+
+# No compression (as a runtime built without zstd)
+primitive("caml_zstd_initialize", 1)(lambda _: 0)

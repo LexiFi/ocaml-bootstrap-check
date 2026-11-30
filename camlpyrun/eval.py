@@ -31,7 +31,7 @@ CONSTRUCTOR = "constructor "
 FIELD = "field "
 MODULE = "module "
 MODTYPE = "modtype "
-TYPE = "type "              # only for #t patterns, see VariantType
+TYPE = "type "              # see TypeInfo
 
 
 class Env:
@@ -66,20 +66,42 @@ class Env:
     def module_path(self, names):
         """The module `M.N...` given as a sequence of names."""
         module = self.lookup_in(MODULE, names[0])
-        if type(module) is ModuleAlias:
+        if type(module) is LazyModule:
             module = module.resolve()
         for name in names[1:]:
             module = lookup_component(module, MODULE, name)
-            if type(module) is ModuleAlias:
+            if type(module) is LazyModule:
                 module = module.resolve()
         return module
 
-    def constructor(self, name):
+    def constructor(self, name, hint=None, arity=None):
+        """The constructor `name`. As the type checker, which knows the
+        expected type, may pick a constructor that is not in scope, or not
+        the last one defined with that name (type-directed
+        disambiguation), we use what we know of the expected type, if
+        anything (`hint`): the names of the other constructors of the type
+        (a frozenset, from the other cases of a match), or the type itself
+        (a TypeInfo, from the declaration of a record field or constructor
+        argument); and whether it has an argument (`arity`: 0 if not, 1 if
+        it has, None if unknown)."""
         try:
-            return self.lookup_in(CONSTRUCTOR, name)
+            c = self.lookup_in(CONSTRUCTOR, name)
         except OCamlError:
-            return out_of_scope(ALL_CONSTRUCTORS, name, "constructor",
-                                lambda c: (c.tag, c.arity))
+            c = None
+
+        def fits(x):
+            return ((hint is None or has_type(x, hint)) and
+                    (arity is None or (x.arity == 0) == (arity == 0)))
+        if (hint is not None or arity is not None) and \
+                (c is None or not fits(c)):
+            candidates = [x for x in ALL_CONSTRUCTORS.get(
+                name.rpartition(".")[2], []) if fits(x)]
+            if len({(x.tag, x.arity) for x in candidates}) == 1:
+                return candidates[-1]
+        if c is not None:
+            return c
+        return out_of_scope(ALL_CONSTRUCTORS, name, "constructor",
+                            lambda c: (c.tag, c.arity))
 
     def field(self, name):
         try:
@@ -119,6 +141,17 @@ ALL_CONSTRUCTORS = {}       # name -> list of Constructor
 ALL_FIELDS = {}             # name -> list of Field
 
 
+def has_type(c, hint):
+    """Does the constructor c have the type described by hint (see
+    Env.constructor)?"""
+    t = c.type_info
+    if t is None:
+        return False
+    if type(hint) is frozenset:
+        return hint <= t.constructors.keys()
+    return t is hint
+
+
 def out_of_scope(registry, name, kind, representation):
     candidates = registry.get(name.rpartition(".")[2], [])
     if not candidates:
@@ -129,23 +162,27 @@ def out_of_scope(registry, name, kind, representation):
     return candidates[-1]
 
 
-class ModuleAlias:
-    """`module M = N.P`: as in OCaml with -no-alias-deps (as the standard
-    library is compiled), the path is only looked up when M is used (e.g.
-    stdlib.ml has aliases to all the units of the standard library, most of
-    which are usually not linked)."""
-    __slots__ = ("names", "env", "module")
+class LazyModule:
+    """A module computed when first used: `compute` is a function."""
+    __slots__ = ("compute", "module")
 
-    def __init__(self, names, env):
-        self.names = names
-        self.env = env
+    def __init__(self, compute):
+        self.compute = compute
         self.module = None
 
     def resolve(self):
         if self.module is None:
-            self.module = self.env.module_path(self.names)
-            self.env = None
+            self.module = self.compute()
+            self.compute = None
         return self.module
+
+
+def ModuleAlias(names, env):
+    """`module M = N.P`: as in OCaml with -no-alias-deps (as the standard
+    library is compiled), the path is only looked up when M is used (e.g.
+    stdlib.ml has aliases to all the units of the standard library, most of
+    which are usually not linked)."""
+    return LazyModule(lambda: env.module_path(names))
 
 
 def lookup_component(module, namespace, name):
@@ -174,10 +211,14 @@ class Constructor:
 
     The only constructor (with a single argument) of a type declared
     [@@unboxed] is represented by its argument (`unboxed`)."""
-    __slots__ = ("name", "tag", "arity", "record", "slot", "unboxed")
+    __slots__ = ("name", "tag", "arity", "record", "slot", "unboxed",
+                 "type_info", "arg_types", "env")
 
     def __init__(self, name, tag, arity, record=None, slot=None,
                  unboxed=False):
+        self.type_info = None       # its TypeInfo, for variant types
+        self.arg_types = None       # paths of the types of the arguments
+        self.env = None             # where they are looked up
         self.name = name
         self.tag = tag
         self.arity = arity
@@ -195,14 +236,28 @@ class RecordType:
     As in OCaml, a record whose fields are all floats is a float array
     (tag 254), and a record with a single field declared [@@unboxed] is
     represented by the value of its field."""
-    __slots__ = ("names", "mutable", "offset", "float", "unboxed")
+    __slots__ = ("names", "mutable", "offset", "float", "unboxed",
+                 "type_paths", "env")
 
     def __init__(self, field_decls, offset=0, unboxed=False):
+        self.type_paths = [f.type_path for f in field_decls]
+        self.env = None             # where the field types are looked up
         self.names = [f.name for f in field_decls]
         self.mutable = [f.mutable for f in field_decls]
         self.offset = offset
         self.float = offset == 0 and all(f.is_float for f in field_decls)
         self.unboxed = unboxed
+
+    def field_type(self, name):
+        """The TypeInfo of the type of a field, if known (else None)."""
+        path = self.type_paths[self.names.index(name.rpartition(".")[2])]
+        if path is None or self.env is None:
+            return None
+        try:
+            t = self.env.lookup_in(TYPE, ".".join(path))
+        except OCamlError:
+            return None
+        return None if t is None else t.resolve()
 
     def index(self, name):
         """The index of the field `name` (possibly qualified: "M.f") in the
@@ -223,16 +278,33 @@ class Field:
         self.index = index
 
 
-class VariantType:
-    """What `#t` patterns need to know about a type t: the polymorphic
-    variant tags it has directly, and the types it includes (or is an
-    abbreviation of), looked up in `env`."""
-    __slots__ = ("tags", "includes", "env")
+class TypeInfo:
+    """What we know of a type t (in the TYPE namespace): its constructors,
+    if it is a variant type (to disambiguate constructor names); for `#t`
+    patterns, the polymorphic variant tags it has directly, and the types it
+    includes or is an abbreviation of (paths looked up in `env`)."""
+    __slots__ = ("constructors", "tags", "includes", "env")
 
-    def __init__(self, tags, includes, env):
+    def __init__(self, constructors, tags, includes, env):
+        self.constructors = constructors    # name -> Constructor
         self.tags = tags
         self.includes = includes
         self.env = env
+
+    def resolve(self):
+        """The type itself, or the one it abbreviates."""
+        t, seen = self, set()
+        while not t.constructors and len(t.includes) == 1 and not t.tags \
+                and id(t) not in seen:
+            seen.add(id(t))
+            try:
+                u = t.env.lookup_in(TYPE, ".".join(t.includes[0]))
+            except OCamlError:
+                return t
+            if u is None:
+                return t
+            t = u
+        return t
 
     def all_tags(self, seen=None):
         """The hashes of all the tags of the type."""
@@ -250,10 +322,10 @@ def declare_types(decls, env):
     vars = {}
     new_env = Env(vars, env)
     for decl in decls:
-        vars[TYPE + decl.name] = None
-        if decl.variant is not None:
-            # (types can be recursive: look up in the new environment)
-            vars[TYPE + decl.name] = VariantType(*decl.variant, new_env)
+        # (types can be recursive: paths are looked up in the new env)
+        tags, includes = decl.variant or ([], [])
+        info = TypeInfo({}, tags, includes, new_env)
+        vars[TYPE + decl.name] = info
         if decl.constructors is not None:
             constant_tag = block_tag = 0
             for c in decl.constructors:
@@ -266,11 +338,16 @@ def declare_types(decls, env):
                 record = inline_record(c, 0, vars, unboxed)
                 constructor = Constructor(c.name, tag, c.arity, record,
                                           unboxed=unboxed)
+                constructor.type_info = info
+                constructor.arg_types = c.arg_types
+                constructor.env = new_env
+                info.constructors[c.name] = constructor
                 vars[CONSTRUCTOR + c.name] = constructor
                 ALL_CONSTRUCTORS.setdefault(c.name, []).append(constructor)
         if decl.fields is not None:
             record = RecordType(decl.fields,
                                 unboxed=decl.unboxed and len(decl.fields) == 1)
+            record.env = new_env
             for name in record.names:
                 field = Field(record, record.index(name))
                 vars[FIELD + name] = field
@@ -379,30 +456,11 @@ def eval_expr(expr, env):
                 return location_value(v.kind, loc) if type(v) is LocPrim else v
 
             case S.Construct(name, arg):
-                c = env.constructor(name)
-                if c.arity == 0:
-                    return c.tag if c.slot is None else c.slot
-                if c.unboxed and c.record is None:
+                c = env.constructor(name, None, 0 if arg is None else 1)
+                if c.unboxed and c.record is None and arg is not None:
                     expr = arg              # the value is the argument
                     continue
-                if c.record is not None:
-                    if type(arg) is not S.Record:
-                        raise OCamlError("constructor %s expects a record"
-                                         % name)
-                    block = eval_record(arg, env, c.record, c.tag)
-                    if c.slot is not None:
-                        block.fields[0] = c.slot
-                    return block
-                if c.arity == 1:
-                    args = [eval_expr(arg, env)]
-                elif type(arg) is not S.Tuple or len(arg.items) != c.arity:
-                    raise OCamlError("constructor %s expects %d arguments"
-                                     % (name, c.arity))
-                else:
-                    args = eval_right_to_left(arg.items, env)
-                if c.slot is not None:
-                    return Block(0, [c.slot] + args)
-                return Block(c.tag, args)
+                return construct(c, arg, env)
 
             case S.Variant(tag, arg):
                 if arg is None:
@@ -614,6 +672,70 @@ def select_case(cases, value, env):
     return None
 
 
+def construct(c, arg, env):
+    """The value of the constructor c applied to the expression arg."""
+    if c.arity == 0:
+        return c.tag if c.slot is None else c.slot
+    if arg is None:
+        raise OCamlError("constructor %s used without its argument (wrong "
+                         "constructor of that name?)" % c.name)
+    if c.unboxed and c.record is None:
+        return eval_expr(arg, env)
+    if c.record is not None:
+        if type(arg) is not S.Record:
+            raise OCamlError("constructor %s expects a record" % c.name)
+        block = eval_record(arg, env, c.record, c.tag)
+        if c.slot is not None:
+            block.fields[0] = c.slot
+        return block
+    if c.arity == 1:
+        args = [eval_argument(c, 0, arg, env)]
+    elif type(arg) is not S.Tuple or len(arg.items) != c.arity:
+        raise OCamlError("constructor %s expects %d arguments"
+                         % (c.name, c.arity))
+    else:
+        args = [None] * c.arity
+        for i in range(c.arity - 1, -1, -1):
+            args[i] = eval_argument(c, i, arg.items[i], env)
+    if c.slot is not None:
+        return Block(0, [c.slot] + args)
+    return Block(c.tag, args)
+
+
+def argument_type(c, i):
+    """The TypeInfo of the type of the i-th argument of the constructor c,
+    if known (else None)."""
+    if not c.arg_types or c.arg_types[i] is None or c.env is None:
+        return None
+    try:
+        t = c.env.lookup_in(TYPE, ".".join(c.arg_types[i]))
+    except OCamlError:
+        return None
+    return None if t is None else t.resolve()
+
+
+def eval_argument(c, i, e, env):
+    """The value of the i-th argument of the constructor c. A constructor
+    there has the type of the argument (type-directed disambiguation)."""
+    if type(e) is S.Construct:
+        t = argument_type(c, i)
+        if t is not None:
+            arity = 0 if e.arg is None else 1
+            return construct(env.constructor(e.name, t, arity), e.arg, env)
+    return eval_expr(e, env)
+
+
+def eval_field(record, name, e, env):
+    """The value of the field `name` of a record expression. A constructor
+    there has the type of the field (type-directed disambiguation)."""
+    if type(e) is S.Construct:
+        t = record.field_type(name)
+        if t is not None:
+            arity = 0 if e.arg is None else 1
+            return construct(env.constructor(e.name, t, arity), e.arg, env)
+    return eval_expr(e, env)
+
+
 def eval_record(record_expr, env, record, tag):
     """Evaluate `{ f1 = e1; ... }` or `{ base with f1 = e1; ... }` for the
     given RecordType, as a block with the given tag.
@@ -624,7 +746,8 @@ def eval_record(record_expr, env, record, tag):
         # a single field: the record is its value
         if record_expr.base is not None:
             eval_expr(record_expr.base, env)
-        return eval_expr(record_expr.fields[0][1], env)
+        name, e = record_expr.fields[0]
+        return eval_field(record, name, e, env)
     if record_expr.base is None:
         if len(record_expr.fields) != len(record.names):
             raise OCamlError("some record fields are undefined")
@@ -632,10 +755,10 @@ def eval_record(record_expr, env, record, tag):
     else:
         base = eval_expr(record_expr.base, env)
         fields = list(base.fields)
-    by_index = sorted((record.index(name), e)
+    by_index = sorted((record.index(name), name, e)
                       for name, e in record_expr.fields)
-    for i, e in reversed(by_index):
-        fields[i] = eval_expr(e, env)
+    for i, name, e in reversed(by_index):
+        fields[i] = eval_field(record, name, e, env)
     if record.float and tag == 0:
         tag = DOUBLE_ARRAY_TAG
     return Block(tag, fields)
@@ -888,7 +1011,7 @@ def match_pattern(pat, value, vars, env):
             return all(match_pattern(p, v, vars, env)
                        for p, v in zip(items, value.fields))
         case S.PConstruct(name, arg):
-            c = env.constructor(name)
+            c = env.constructor(name, pat.siblings, 0 if arg is None else 1)
             if type(value) is bytearray and c.name == "Format" and \
                     c.arity == 2:
                 value = string_to_format(value, c)
@@ -915,14 +1038,16 @@ def match_pattern(pat, value, vars, env):
                 # C r: r is the block itself (or C _)
                 return match_pattern(arg, value, vars, env)
             if c.arity == 1:
-                return match_pattern(arg, args[0], vars, env)
+                return match_pattern(with_type(arg, argument_type(c, 0)),
+                                     args[0], vars, env)
             if type(arg) is S.PAny:         # C _ for any number of args
                 return True
             if type(arg) is not S.PTuple or len(arg.items) != c.arity:
                 raise OCamlError("constructor %s expects %d arguments"
                                  % (name, c.arity))
-            return all(match_pattern(p, v, vars, env)
-                       for p, v in zip(arg.items, args))
+            return all(match_pattern(with_type(p, argument_type(c, i)), v,
+                                     vars, env)
+                       for i, (p, v) in enumerate(zip(arg.items, args)))
         case S.PVariant(tag, arg):
             h = hash_variant(tag)
             if arg is None:
@@ -996,11 +1121,25 @@ def string_to_format(s, constructor):
     return value
 
 
+def with_type(p, t):
+    """The pattern p, knowing that it has the type t (a TypeInfo, or None
+    if unknown): for a constructor pattern without other information, the
+    constructors of t are its siblings (see Env.constructor)."""
+    if t is not None and type(p) is S.PConstruct and p.siblings is None \
+            and t.constructors:
+        return S.PConstruct(p.name, p.arg, p.loc, frozenset(t.constructors))
+    return p
+
+
 def match_record(pat, value, vars, env, record):
     """Match a record pattern `{ f1 = p1; ... }` against a block."""
+    def match_field(name, p, v):
+        # a constructor there has the type of the field
+        return match_pattern(with_type(p, record.field_type(name)), v, vars,
+                             env)
     if record.unboxed:
-        return all(match_pattern(p, value, vars, env) for _, p in pat.fields)
-    return all(match_pattern(p, value.fields[record.index(name)], vars, env)
+        return all(match_field(name, p, value) for name, p in pat.fields)
+    return all(match_field(name, p, value.fields[record.index(name)])
                for name, p in pat.fields)
 
 
@@ -1205,6 +1344,12 @@ def eval_module_type(mtype, env):
             return sig
         case S.MTTypeOf(S.MPath(names)):
             return signature_of(env.module_path(names))
+        case S.MTTypeOf(_):
+            # e.g. `module type of struct include F(X) end`: computing it
+            # would mean evaluating the module (applying F). We don't
+            # restrict instead; in the compiler sources, such a module type
+            # is that of a module defined by the same expression.
+            return None
         case S.MTAlias(_):
             return None
     raise OCamlError("cannot evaluate module type %r" % (mtype,))
@@ -1281,6 +1426,34 @@ def eval_signature(items, env):
     return Signature(vars)
 
 
+def interface_module(items, env):
+    """The module of a compilation unit that has an interface (.mli) but
+    no implementation, such as Parsetree: it only defines types, whose
+    constructors and fields the units using it need (and module types)."""
+    vars = {}
+    for item in items:
+        match item:
+            case S.SigType(decls):
+                env = declare_types(decls, env)
+                vars.update(env.vars)
+            case S.SigModule(name, S.MTSig(sub_items)):
+                vars[MODULE + name] = interface_module(sub_items, env)
+                env = Env({MODULE + name: vars[MODULE + name]}, env)
+            case S.SigModuleType(name, mtype):
+                sig = None if mtype is None else eval_module_type(mtype, env)
+                vars[MODTYPE + name] = sig
+                env = Env({MODTYPE + name: sig}, env)
+            case S.SigOpen(names):
+                env = Env(env.module_path(names).vars, env)
+            case S.SigValue(_) | S.SigModule(_, _) | S.SigException(_) \
+                    | S.SigTypeExtension(_) | S.SigInclude(_):
+                pass            # (only the types are needed)
+            case _:
+                raise OCamlError("unsupported item in an interface-only "
+                                 "unit: %r" % (item,))
+    return Module(vars)
+
+
 def coerce(value, sig):
     """Coerce a module or functor to a module type: keep only the
     components the signature lists (recursively)."""
@@ -1302,7 +1475,7 @@ def coerce(value, sig):
             raise OCamlError("the module has no component %s" % key)
         elif key.startswith(MODULE):
             component = value.vars[key]
-            if sub is not None and type(component) is ModuleAlias:
+            if sub is not None and type(component) is LazyModule:
                 component = component.resolve()
             vars[key] = coerce(component, sub)
         else:

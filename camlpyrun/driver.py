@@ -1,7 +1,9 @@
 """Loading compilation units.
 
 A program is a list of .ml files, given in link order (each file may only
-refer to the files before it). Each file foo.ml is a compilation unit, the
+refer to the files before it). A .mli file without an implementation (a
+unit that only defines types, such as the compiler's Parsetree) can be
+given too. Each file foo.ml is a compilation unit, the
 module Foo; if a file foo.mli exists next to it, it is the interface of the
 unit, which then only exports what the interface lists. As in OCaml, the
 code of the units runs in order, and units are looked up after all other
@@ -19,14 +21,19 @@ Python prelude of prims.py instead (used by unit tests).
 
 import os
 import re
+import sys
 
 from .deps import free_module_names
-from .eval import (MODULE, Env, coerce, eval_items, eval_signature,
-                   initial_env, predefined_env)
+from .eval import (MODULE, Env, LazyModule, coerce, eval_items,
+                   eval_signature, initial_env, interface_module,
+                   predefined_env)
 from . import prim_io, prims
 from .parser import parse_implementation, parse_interface
 from . import values
 from .values import Module, ocaml_string
+
+# CAMLPYRUN_TRACE=1: print the units as they are loaded
+TRACE = bool(os.environ.get("CAMLPYRUN_TRACE"))
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_STDLIB = os.path.join(ROOT, "ocaml", "stdlib")
@@ -170,9 +177,20 @@ class Program:
         """Run the compilation unit of the .ml file `path`; return its
         module."""
         name = name or unit_name(path)
+        if TRACE:
+            print("[camlpyrun] loading %s (%s)" % (name, path),
+                  file=sys.stderr, flush=True)
         env = self.initial_env(pervasives)
         if text is None:
             text = read_source(path)
+        if path.endswith(".mli"):
+            # A unit with only an interface (e.g. type definitions): its
+            # module is computed when first used (it can use units that
+            # come later in the link order).
+            module = LazyModule(lambda: interface_module(
+                parse_interface(text, path), env))
+            self.units[MODULE + name] = module
+            return module
         items = parse_implementation(text, path)
         module = Module(eval_items(items, env, name)[1])
         interface = os.path.splitext(path)[0] + ".mli"
@@ -185,6 +203,23 @@ class Program:
         if name == "CamlinternalFormat":
             prims.fmt_ebb_of_string = module.vars["fmt_ebb_of_string"]
         return module
+
+    def declare_interfaces(self, paths):
+        """Make the types of the units of the program (from their .mli)
+        available before their code runs: as in OCaml, where a unit can use
+        the constructors and fields of a later unit (they are compiled to
+        constants), e.g. the compiler's Typeopt opens Lambda. The real
+        module replaces this one when the unit is loaded."""
+        for path in paths:
+            interface = os.path.splitext(path)[0] + ".mli"
+            name = unit_name(path)
+            if path.endswith(".ml") and os.path.exists(interface) and \
+                    MODULE + name not in self.units:
+                text = read_source(interface)
+                env = self.initial_env()
+                self.units[MODULE + name] = LazyModule(
+                    lambda text=text, path=interface, env=env:
+                    interface_module(parse_interface(text, path), env))
 
     def link_stdlib(self, sources):
         """Load the units of the standard library used by the program made
@@ -235,6 +270,7 @@ def run_files(paths, stdlib=None, args=()):
         sources.append(("std_exit.ml", read_source(
             os.path.join(stdlib.directory, "std_exit.ml"))))
         program.link_stdlib(sources)
+        program.declare_interfaces(paths)
         for path, text in sources:
             program.load(path, text)
     else:

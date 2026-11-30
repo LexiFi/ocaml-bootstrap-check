@@ -498,3 +498,26 @@ for _name, _value in [("%word_size", 64), ("%int_size", 63),
 @primitive("caml_sys_temp_dir_name")
 def temp_dir_name(_):
     return ocaml_string("")         # as the runtime, except on Windows
+
+
+# The standard library directory that ocamlc defaults to (normally set when
+# linking the runtime). We use an absolute path: the stdlib sources, where
+# the bootstrap puts the compiled library.
+standard_library_default = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "ocaml", "stdlib")
+
+
+@primitive("%standard_library_default")
+def get_standard_library_default(_):
+    return ocaml_string(standard_library_default)
+
+
+primitive("caml_sys_const_standard_library_default", 1)(
+    get_standard_library_default)
+
+
+@primitive("caml_sys_get_stdlib_dirs")
+def get_stdlib_dirs(path):
+    # an absolute path: (the directory, no relative root)
+    return Block(0, [path, 0])

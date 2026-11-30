@@ -100,6 +100,15 @@ def compare_with_reference(result, mll, name):
               "DIFFERENT from the real ocamllex: %s" % ref)
 
 
+def bootstrapped_ocamllex(args, cwd):
+    """Run the bootstrapped ocamllex (bootstrapping it if needed)."""
+    lexer_ml = os.path.join(BUILD, "stage_b", "src", "lexer.ml")
+    if not os.path.exists(lexer_ml):
+        if main([sys.argv[0]]) != 0:
+            raise RuntimeError("cannot bootstrap ocamllex")
+    ocamllex(lexer_ml, args, cwd)
+
+
 def main(argv):
     os.makedirs(BUILD, exist_ok=True)
     shutil.copy(os.path.join(LEX, "parser.mly"), BUILD)

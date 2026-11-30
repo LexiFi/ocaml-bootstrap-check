@@ -1080,6 +1080,14 @@ class Parser:
         cases = [self.parse_case()]
         while self.accept("BAR"):
             cases.append(self.parse_case())
+        # The constructors at the top of the cases all have the type of the
+        # matched value: remember their names in each of them.
+        top = []
+        for c in cases:
+            top += top_constructors(c.pat)
+        siblings = frozenset(p.name.rpartition(".")[2] for p in top)
+        for p in top:
+            p.siblings = siblings
         return cases
 
     def parse_case(self):
@@ -1727,11 +1735,14 @@ class Parser:
             decl.record = self.parse_record_declaration()
             decl.arity = len(decl.record)
             return
-        self.parse_app_type()
-        decl.arity = 1
-        while self.accept("STAR"):
+        decl.arg_types = []
+        while True:
+            start = self.pos
             self.parse_app_type()
-            decl.arity += 1
+            decl.arg_types.append(type_name(self.tokens[start:self.pos]))
+            if not self.accept("STAR"):
+                break
+        decl.arity = len(decl.arg_types)
 
     def parse_record_declaration(self):
         """`{ [mutable] f1 : t1; ... }`: return the list of FieldDecl."""
@@ -1743,16 +1754,45 @@ class Parser:
             self.expect("COLON")
             start = self.pos
             self.parse_poly_type()
-            written = [t.value for t in self.tokens[start:self.pos]]
+            tokens = self.tokens[start:self.pos]
+            written = [t.value for t in tokens]
             is_float = written in (["float"], ["Float", None, "t"],
                                    ["Stdlib", None, "Float", None, "t"])
             self.skip_attributes()
-            fields.append(S.FieldDecl(name, mutable, is_float))
+            fields.append(S.FieldDecl(name, mutable, is_float,
+                                      type_name(tokens)))
             if not self.accept("SEMI"):
                 break
             self.skip_attributes()
         self.expect("RBRACE")
         return fields
+
+
+def top_constructors(pat):
+    """The constructor patterns at the top of a pattern (through `|` and
+    `as`)."""
+    if type(pat) is S.PConstruct and pat.name not in ("::", "[]", "()",
+                                                      "true", "false"):
+        return [pat]
+    if type(pat) is S.POr:
+        return top_constructors(pat.left) + top_constructors(pat.right)
+    if type(pat) is S.PAlias:
+        return top_constructors(pat.pat)
+    return []
+
+
+def type_name(tokens):
+    """If the tokens of a type are `[params] M.N.t` (and nothing else),
+    the path of the type constructor ("M", "N", "t"), else None."""
+    if not tokens or tokens[-1].kind != "LIDENT" or any(
+            t.kind in ("MINUSGREATER", "STAR", "AS") for t in tokens):
+        return None
+    names = [tokens[-1].value]
+    i = len(tokens) - 2
+    while i >= 1 and tokens[i].kind == "DOT" and tokens[i - 1].kind == "UIDENT":
+        names.insert(0, tokens[i - 1].value)
+        i -= 2
+    return tuple(names)
 
 
 def split_exception_cases(cases):

@@ -290,10 +290,13 @@ class PTuple:
 class PConstruct:
     """A constructor pattern, possibly with an argument: `()`, `Some p`,
     `p1 :: p2`. For a constructor with several arguments, `arg` is a
-    PTuple."""
+    PTuple. `siblings`: the names of the constructors at the top of the
+    other cases of the match, if it is at the top of a case (they help
+    finding the constructor's type, see Env.constructor in eval.py)."""
     name: str
     arg: object         # pattern or None
     loc: object = None
+    siblings: object = None     # frozenset of names, or None
 
 
 @dataclass(slots=True)
@@ -381,10 +384,12 @@ class POr:
 class ConstructorDecl:
     """A constructor of a variant type. `arity` is its number of arguments
     (0 for a constant constructor); `record` is the list of FieldDecl of an
-    inline record argument (`C of { ... }`), or None."""
+    inline record argument (`C of { ... }`), or None. `arg_types`: for each
+    argument, the path of its type if it is a type name, else None."""
     name: str
     arity: int
     record: object = None
+    arg_types: object = None
 
 
 @dataclass(slots=True)
@@ -394,6 +399,7 @@ class FieldDecl:
     name: str
     mutable: bool
     is_float: bool = False
+    type_path: object = None    # the field's type, if a type name: tuple
 
 
 @dataclass(slots=True)
