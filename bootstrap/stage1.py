@@ -4,7 +4,7 @@
 
 builds, in bootstrap/_build/stage1 (a clone of ocaml/, configured as
 ocaml/ is), the given targets of the OCaml Makefile (default: coldstart,
-i.e. the standard library, then ocamlc), with boot/ocamlc and
+i.e. the standard library, then ocamlc and ocamllex), with boot/ocamlc and
 boot/ocamllex (binaries) replaced by scripts running the interpreted
 ocamlc (bootstrap/bin/ocamlc, through a server, see camlpyrun/server.py)
 and the bootstrapped ocamllex (bootstrap/bin/ocamllex). They are run
@@ -35,7 +35,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OCAML = os.path.join(ROOT, "ocaml")
 STAGE1 = os.path.join(ROOT, "bootstrap", "_build", "stage1")
 REF = os.path.join(ROOT, "bootstrap", "_build", "reference")
-TARGETS = ["coldstart", "ocamlc"]
+TARGETS = ["coldstart", "ocamlc", "ocamllex"]
 BIN = os.path.join(ROOT, "bootstrap", "bin")
 CONFIGURE = ["--disable-native-compiler", "--disable-ocamldoc",
              "--disable-debugger", "--without-zstd"]
