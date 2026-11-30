@@ -21,6 +21,9 @@ run in parallel (e.g. with make -j).
 
 The environment and working directory the program sees during its
 initialisation are the server's.
+
+If the client's environment sets CAMLPYRUN_PROFILE=FILE, the child runs
+under cProfile and writes its statistics to FILE.
 """
 
 import json
@@ -89,7 +92,15 @@ def handle(conn, program, paths, main, std_exit, execute):
         def run():
             for p, text in (main, std_exit):
                 program.load(p, text)
-        status = execute(run)
+        profile = os.environ.get("CAMLPYRUN_PROFILE")
+        if profile:
+            # Profile the child (cProfile format, see pstats)
+            import cProfile
+            profiler = cProfile.Profile()
+            status = profiler.runcall(execute, run)
+            profiler.dump_stats(profile)
+        else:
+            status = execute(run)
     except Exception as e:
         print("camlpyrun server: %s" % e, file=sys.stderr)
         status = 3

@@ -245,6 +245,19 @@ run_tests.py
   remains the portable path) initialises ocamlc's units once and forks a
   child per compilation (`python3 -m camlpyrun.client SOCKET ARG...`).
   The fixed cost of an ocamlc invocation goes from ~8 s to ~1 s.
+- [x] Speed, part 2 (quick wins in the evaluator, measured with
+  `tools/bench_ocamlc.py`: compiling stdlib.mli 18.4 s -> 7.5 s, stdlib.ml
+  34.9 s -> 13.5 s): dispatch on the node type by decreasing frequency
+  instead of a `match` statement (Apply was the last case); `&&`, `|>`...
+  recognised by name before evaluating the operator; constructor
+  resolution remembered on each node (valid while the constructor in scope
+  and the candidates are the same); lookups beyond the frame of a
+  structure item cached on it (the frames it chains to no longer change;
+  the units placeholder of declare_interfaces forwards to the real
+  module); fast paths for a closure or primitive applied to exactly its
+  arguments without labels.
+  Next: compile the AST to Python closures (static scoping of local
+  variables, compiled patterns).
   Type-directed disambiguation, without types, is now resolved by: the
   record type remembered in record blocks (`Block.rtype`), the declared
   types of record fields and constructor arguments, sibling constructors

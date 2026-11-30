@@ -27,6 +27,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -163,13 +164,10 @@ class Server:
     """A server for the interpreted ocamlc, in the background, for the
     duration of a `with` block; `command` runs ocamlc through it."""
 
-    def __init__(self, directory):
-        self.socket = os.path.join(directory, "ocamlc.sock")
-        self.process = None
-
     def __enter__(self):
-        if os.path.exists(self.socket):
-            os.remove(self.socket)
+        # (in a temporary directory: the path of a Unix socket is short)
+        self.directory = tempfile.mkdtemp(prefix="camlpyrun-")
+        self.socket = os.path.join(self.directory, "ocamlc.sock")
         self.process = subprocess.Popen(
             server_command(self.socket),
             env=dict(os.environ, PYTHONPATH=ROOT))
@@ -192,8 +190,7 @@ class Server:
     def __exit__(self, *_):
         self.process.terminate()
         self.process.wait()
-        if os.path.exists(self.socket):
-            os.remove(self.socket)
+        shutil.rmtree(self.directory)
 
 
 class NoServer:
@@ -240,7 +237,7 @@ def hello():
                      "stdlib.cmo", "hello.cmo", "std_exit.cmo",
                      "-o", "hello"],
     ]
-    with (Server(directory) if can_serve() else NoServer()) as server:
+    with (Server() if can_serve() else NoServer()) as server:
         for args in steps:
             print("+ ocamlc " + " ".join(args), flush=True)
             start = time.time()

@@ -214,6 +214,10 @@ class Program:
         if os.path.exists(interface):
             items = self.parse(interface, read_source(interface))[0]
             module = coerce(module, eval_signature(items, env))
+        placeholder = self.units.get(MODULE + name)
+        if type(placeholder) is LazyModule:
+            # (see declare_interfaces) for whoever has it already
+            placeholder.compute, placeholder.module = None, module
         self.units[MODULE + name] = module
         if name == "CamlinternalLazy":
             prims.force_lazy_block = module.vars["force_lazy_block"]
@@ -226,7 +230,8 @@ class Program:
         available before their code runs: as in OCaml, where a unit can use
         the constructors and fields of a later unit (they are compiled to
         constants), e.g. the compiler's Typeopt opens Lambda. The real
-        module replaces this one when the unit is loaded."""
+        module replaces this one when the unit is loaded (and this one then
+        stands for it)."""
         for path in paths:
             interface = os.path.splitext(path)[0] + ".mli"
             name = unit_name(path)

@@ -15,7 +15,7 @@ of an expression or pattern in parentheses (or begin ... end) is extended to
 include the outermost parentheses.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 # -- Expressions ---------------------------------------------------------
@@ -45,6 +45,8 @@ class Construct:
     name: str
     arg: object         # expression or None
     where: object = None
+    # constructors it was resolved to (see Env.constructor in eval.py)
+    cache: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(slots=True)
@@ -300,6 +302,8 @@ class PConstruct:
     arg: object         # pattern or None
     loc: object = None
     siblings: object = None     # frozenset of names, or None
+    # constructors it was resolved to (see Env.constructor in eval.py)
+    cache: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(slots=True)
