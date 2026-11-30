@@ -255,7 +255,8 @@ class TestPrecedence(unittest.TestCase):
     def test_records_and_variants(self):
         self.check("r.x.y", "r.x.y")
         self.check("f r.x", "(f r.x)")
-        self.check("!r.x", "(! r.x)")
+        self.check("!r.x", "(! r).x")        # checked with ocamlc
+        self.check("!a.(0)", "(Array.get (! a) 0)")
         self.check("{ x = 1; y }", "{x = 1; y = y}")
         self.check("{ r with x = a, b; }", "{r with x = (a, b)}")
         self.check("{ (f x) with x = 1 }", "{(f x) with x = 1}")

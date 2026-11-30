@@ -342,6 +342,21 @@ class PUnpack:
 
 
 @dataclass(slots=True)
+class PLocalOpen:
+    """`M.(p)`, `M.{ ... }`, `M.[ ... ]` in a pattern."""
+    mexpr: object
+    pat: object
+    loc: object = None
+
+
+@dataclass(slots=True)
+class PType:
+    """`#t`: any tag of the polymorphic variant type t (names: its path)."""
+    names: tuple
+    loc: object = None
+
+
+@dataclass(slots=True)
 class PAlias:
     """`pat as name`."""
     pat: object
@@ -381,10 +396,13 @@ class FieldDecl:
 @dataclass(slots=True)
 class TypeDecl:
     """`type name = ...`. `constructors` (for a variant type) and `fields`
-    (for a record type) are None for other kinds of types."""
+    (for a record type) are None for other kinds of types. For `#t`
+    patterns, `variant` describes a type that is a polymorphic variant type
+    or an abbreviation: (tags, paths of the included types)."""
     name: str
     constructors: object = None     # list of ConstructorDecl, or None
     fields: object = None           # list of FieldDecl, or None
+    variant: object = None          # (list of str, list of tuple) or None
 
 
 # -- Module expressions --------------------------------------------------------

@@ -31,6 +31,7 @@ CONSTRUCTOR = "constructor "
 FIELD = "field "
 MODULE = "module "
 MODTYPE = "modtype "
+TYPE = "type "              # only for #t patterns, see VariantType
 
 
 class Env:
@@ -211,11 +212,37 @@ class Field:
         self.index = index
 
 
+class VariantType:
+    """What `#t` patterns need to know about a type t: the polymorphic
+    variant tags it has directly, and the types it includes (or is an
+    abbreviation of), looked up in `env`."""
+    __slots__ = ("tags", "includes", "env")
+
+    def __init__(self, tags, includes, env):
+        self.tags = tags
+        self.includes = includes
+        self.env = env
+
+    def all_tags(self, seen=None):
+        """The hashes of all the tags of the type."""
+        result = {hash_variant(tag) for tag in self.tags}
+        for names in self.includes:
+            t = self.env.lookup_in(TYPE, ".".join(names))
+            if t is not None and t not in (seen or ()):
+                result |= t.all_tags((seen or set()) | {self})
+        return result
+
+
 def declare_types(decls, env):
     """Bring the constructors and fields of type declarations in scope;
     return the new environment."""
     vars = {}
+    new_env = Env(vars, env)
     for decl in decls:
+        vars[TYPE + decl.name] = None
+        if decl.variant is not None:
+            # (types can be recursive: look up in the new environment)
+            vars[TYPE + decl.name] = VariantType(*decl.variant, new_env)
         if decl.constructors is not None:
             constant_tag = block_tag = 0
             for c in decl.constructors:
@@ -233,7 +260,7 @@ def declare_types(decls, env):
                 field = Field(record, record.index(name))
                 vars[FIELD + name] = field
                 ALL_FIELDS.setdefault(name, []).append(field)
-    return Env(vars, env)
+    return new_env
 
 
 def inline_record(decl, offset, vars):
@@ -877,6 +904,16 @@ def match_pattern(pat, value, vars, env):
                             for p, v in zip(items, value.fields)))
         case S.PLazy(p):
             return match_pattern(p, prims.lazy_force(value), vars, env)
+        case S.PLocalOpen(mexpr, p):
+            module = eval_module_expr(mexpr, env, None)
+            return match_pattern(p, value, vars, Env(module.vars, env))
+        case S.PType(names):
+            t = env.lookup_in(TYPE, ".".join(names))
+            if t is None:
+                raise OCamlError("#%s: not a polymorphic variant type"
+                                 % ".".join(names))
+            tag = value if type(value) is int else value.fields[0]
+            return tag in t.all_tags()
         case S.PUnpack(name):
             if name is not None:
                 vars[MODULE + name] = value
@@ -1178,6 +1215,7 @@ def eval_signature(items, env):
                 vars[name] = None
             case S.SigType(decls):
                 for decl in decls:
+                    vars[TYPE + decl.name] = None
                     add_constructors(decl.constructors or [])
                     for f in decl.fields or []:
                         vars[FIELD + f.name] = None
@@ -1223,7 +1261,7 @@ def coerce(value, sig):
         raise OCamlError("a structure was expected")
     vars = {}
     for key, sub in sig.vars.items():
-        if key.startswith(MODTYPE):
+        if key.startswith(MODTYPE) or key.startswith(TYPE):
             vars[key] = value.vars.get(key, sub)
         elif key not in value.vars:
             raise OCamlError("the module has no component %s" % key)

@@ -206,13 +206,14 @@ run_tests.py
   the type checker does). Printf, Format, Scanf work.
 - [x] Step 15: `caml_hash` (hash.py), exact; exception ids allocated as in
   OCaml (checked through Hashtbl.hash).
-- [ ] Next (before Phase D/E): syntax the compiler sources use that we
-  don't parse yet (327 of 368 files of utils/ parsing/ typing/ lambda/
-  bytecomp/ driver/ ... parse): binding operators (`let*`), constructor
-  applications as constructor arguments in patterns (`Some Right x`),
-  `p as x :: l`, local opens in patterns (`M.{ f }`), `let ( .%() )`,
-  labelled tuple types (5.4), and `#t` patterns (needs the tags of
-  polymorphic variant types).
+- [x] Syntax of the compiler sources: all 511 .ml/.mli files of the
+  compiler (utils/ parsing/ typing/ lambda/ bytecomp/ file_formats/
+  driver/ lex/ boot/menhir/ middle_end/ tools/) and the standard library
+  parse. Added: binding operators (`let*`, `and*`), labelled tuples (labels
+  dropped: the sources use them in type order), constructor applications
+  as constructor arguments in patterns, `p as x :: l`, local opens in
+  patterns, `let ( .%() )`, `#t` patterns (tags of polymorphic variant
+  types are recorded), and `!r.f` is `(!r).f`.
 
 ## Decisions (formerly open questions)
 
