@@ -258,7 +258,7 @@ run_tests.py
   arguments without labels.
   Next: compile the AST to Python closures (static scoping of local
   variables, compiled patterns).
-- [ ] Step 21 (in progress): `bootstrap/stage1.py` builds the standard
+- [x] Step 21: `bootstrap/stage1.py` builds the standard
   library and ocamlc with the real Makefile in bootstrap/_build/stage1 (a
   clone of ocaml/), boot/ocamlc and boot/ocamllex being scripts that run
   the interpreted ocamlc (through a server, make -j8) and the bootstrapped
@@ -284,6 +284,13 @@ run_tests.py
     debug info) shares less than with the real compiler.
   - .cmt files contain Sys.argv: the program name must be that of the
     real build (../boot/ocamlc).
+  - Evaluation order: `match (e1, ..., en) with` (without exception
+    cases) evaluates the components left to right.
+  Result (clean build, `make -j8`, ~50 minutes: stdlib ~9, compiler ~40):
+  all 990 compiled files (.cmi, .cmo, .cma, .cmt, .cmti, and ocamlc) are
+  byte-identical to those of the reference build; the stage 1 ocamlc
+  compiles and links programs. No oracle is needed: the hint table has
+  2 entries.
   Type-directed disambiguation, without types, is now resolved by: the
   record type remembered in record blocks (`Block.rtype`), the declared
   types of record fields and constructor arguments, sibling constructors
