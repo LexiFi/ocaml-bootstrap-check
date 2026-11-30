@@ -25,6 +25,7 @@ from .eval import (MODULE, Env, coerce, eval_items, eval_signature,
                    initial_env, predefined_env)
 from . import prim_io, prims
 from .parser import parse_implementation, parse_interface
+from . import values
 from .values import Module, ocaml_string
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -151,6 +152,10 @@ class Program:
     def __init__(self, stdlib=None):
         self.units = {}         # MODULE + name -> Module
         self.stdlib = stdlib
+        if stdlib is not None:
+            # As in a new process: the ids of exceptions (and objects) are
+            # allocated from 0 (the Python prelude may have used some).
+            values.next_oo_id = 0
 
     def initial_env(self, pervasives=True):
         """The environment in which units are evaluated."""
@@ -177,6 +182,8 @@ class Program:
         self.units[MODULE + name] = module
         if name == "CamlinternalLazy":
             prims.force_lazy_block = module.vars["force_lazy_block"]
+        if name == "CamlinternalFormat":
+            prims.fmt_ebb_of_string = module.vars["fmt_ebb_of_string"]
         return module
 
     def link_stdlib(self, sources):

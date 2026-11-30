@@ -823,6 +823,9 @@ def match_pattern(pat, value, vars, env):
                        for p, v in zip(items, value.fields))
         case S.PConstruct(name, arg):
             c = env.constructor(name)
+            if type(value) is bytearray and c.name == "Format" and \
+                    c.arity == 2:
+                value = string_to_format(value, c)
             if c.slot is None:
                 if c.arity == 0:
                     return type(value) is int and value == c.tag
@@ -883,6 +886,34 @@ def match_pattern(pat, value, vars, env):
             return (match_pattern(left, value, vars, env)
                     or match_pattern(right, value, vars, env))
     raise OCamlError("cannot match pattern %r" % (pat,))
+
+
+# -- Format strings -------------------------------------------------------------
+#
+# When the expected type of a string literal is a format type, the type
+# checker turns it into a format value `Format (fmt, "...")`
+# (CamlinternalFormatBasics), where `fmt` is computed by
+# CamlinternalFormat.fmt_ebb_of_string. Without types, we do this when a
+# string is matched against the constructor Format, which is how the
+# functions using formats (Printf.fprintf, (^^), string_of_format...) take
+# them apart.
+
+FORMATS = {}        # id of a string -> (the string, its format value)
+
+
+def string_to_format(s, constructor):
+    entry = FORMATS.get(id(s))
+    if entry is not None and entry[0] is s:
+        return entry[1]
+    if prims.fmt_ebb_of_string is None:
+        raise OCamlError("format string without CamlinternalFormat")
+    # fmt_ebb_of_string ~legacy_behavior:false s (-strict-formats is the
+    # default), which returns Fmt_EBB fmt
+    ebb = apply(prims.fmt_ebb_of_string, [Block(0, [0]), s],
+                ["?legacy_behavior", ""])
+    value = Block(constructor.tag, [ebb.fields[0], s])
+    FORMATS[id(s)] = (s, value)
+    return value
 
 
 def match_record(pat, value, vars, env, record):

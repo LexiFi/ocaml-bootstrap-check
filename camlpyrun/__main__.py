@@ -7,6 +7,7 @@ driver.py), with the standard library from the OCaml sources in DIR
 (default: ocaml/stdlib in this repository), or with the small Python prelude
 of prims.py instead (--prelude)."""
 
+import signal
 import sys
 import threading
 import traceback
@@ -40,21 +41,17 @@ def main(argv):
         print("usage: python3 -m camlpyrun [--stdlib DIR | --prelude] "
               "FILE.ml...", file=sys.stderr)
         return 2
+    stdlib = None if prelude else (
+        Stdlib(stdlib_dir) if stdlib_dir else Stdlib())
     status = 0
 
     def run():
         nonlocal status
         try:
-            stdlib = None if prelude else (
-                Stdlib(stdlib_dir) if stdlib_dir else Stdlib())
-            run_files(args, stdlib)
+            status = run_program(args, stdlib)
         except (LexError, ParseError) as e:
             print("Error: %s" % e, file=sys.stderr)
             status = 2
-        except prim_io.ProgramExit as e:
-            status = e.code
-        except OCamlException as e:
-            status = uncaught_exception(e.value)
         except OCamlError as e:
             prims.stdout.flush()
             print("Fatal error: %s" % e, file=sys.stderr)
@@ -71,32 +68,47 @@ def main(argv):
             status = 3
         prims.stdout.flush()
 
-    def uncaught_exception(exn):
-        """As the runtime (caml_fatal_uncaught_exception): use the handler
-        registered by Printexc if there is one; otherwise run the at_exit
-        functions, then print the exception."""
-        prims.stdout.flush()
-        try:
-            handler = prim_misc.named_values.get(
-                "Printexc.handle_uncaught_exception")
-            if handler is not None:
-                apply(handler, [exn, 0])
-            else:
-                at_exit = prim_misc.named_values.get("Pervasives.do_at_exit")
-                if at_exit is not None:
-                    apply(at_exit, [0])
-                print("Fatal error: exception %s" % format_exception(exn),
-                      file=sys.stderr)
-        except prim_io.ProgramExit as e:
-            return e.code
-        return 2
-
+    # Like an OCaml program, die silently when writing to a closed pipe
+    # (Python ignores SIGPIPE by default).
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     sys.setrecursionlimit(RECURSION_LIMIT)
     threading.stack_size(STACK_SIZE)
     thread = threading.Thread(target=run)
     thread.start()
     thread.join()
     return status
+
+
+def run_program(args, stdlib):
+    """Run the program; return its exit status."""
+    try:
+        run_files(args, stdlib)
+        return 0
+    except prim_io.ProgramExit as e:
+        return e.code
+    except OCamlException as e:
+        return uncaught_exception(e.value)
+
+
+def uncaught_exception(exn):
+    """As the runtime (caml_fatal_uncaught_exception): use the handler
+    registered by Printexc if there is one; otherwise run the at_exit
+    functions, then print the exception. Returns the exit status."""
+    prims.stdout.flush()
+    try:
+        handler = prim_misc.named_values.get(
+            "Printexc.handle_uncaught_exception")
+        if handler is not None:
+            apply(handler, [exn, 0])
+        else:
+            at_exit = prim_misc.named_values.get("Pervasives.do_at_exit")
+            if at_exit is not None:
+                apply(at_exit, [0])
+            print("Fatal error: exception %s" % format_exception(exn),
+                  file=sys.stderr)
+    except prim_io.ProgramExit as e:
+        return e.code
+    return 2
 
 
 if __name__ == "__main__":

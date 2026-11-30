@@ -99,9 +99,10 @@ def create_bytes(n):
 UNDEFINED_SLOT = exception_slot("CamlinternalLazy.Undefined")
 
 
-# CamlinternalLazy.force_lazy_block, once the standard library is loaded
-# (set by the driver).
+# CamlinternalLazy.force_lazy_block and CamlinternalFormat.
+# fmt_ebb_of_string, once loaded (set by the driver).
 force_lazy_block = None
+fmt_ebb_of_string = None
 
 
 def lazy_force(v):
@@ -449,4 +450,4 @@ def prelude():
 
 
 # The other primitives are in these modules, which register them here.
-from . import prim_format, prim_io, prim_misc  # noqa: E402,F401
+from . import hash, prim_format, prim_io, prim_misc  # noqa: E402,F401

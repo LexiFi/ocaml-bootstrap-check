@@ -449,3 +449,17 @@ def array_of_list(l):
         l = l.fields[1]
     return make_array(values)
 
+
+# -- Backtraces ---------------------------------------------------------------
+#
+# Backtraces are not recorded (as if OCAMLRUNPARAM=b were never set).
+
+primitive("caml_record_backtrace", 1)(lambda b: 0)
+primitive("caml_backtrace_status", 1)(lambda _: 0)
+primitive("caml_get_exception_raw_backtrace", 1)(lambda _: EMPTY_ARRAY)
+primitive("caml_get_current_callstack", 1)(lambda n: EMPTY_ARRAY)
+primitive("caml_convert_raw_backtrace", 1)(lambda bt: EMPTY_ARRAY)
+primitive("caml_raw_backtrace_length", 1)(lambda bt: 0)
+primitive("caml_raw_backtrace_next_slot", 1)(lambda slot: 0)
+primitive("caml_restore_raw_backtrace", 2)(lambda exn, bt: 0)
+primitive("caml_ml_debug_info_status", 1)(lambda _: 0)

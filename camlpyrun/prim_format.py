@@ -193,3 +193,39 @@ for _cls, _name in ((Int32, "int32"), (Int64, "int64"),
     primitive("caml_%s_of_float" % _name, 1)(
         lambda x, cls=_cls: cls(float_to_int(x, cls.BITS)))
     primitive("caml_%s_to_float" % _name, 1)(lambda n: float(n.value))
+
+
+@primitive("caml_hexstring_of_float")
+def hexstring_of_float(x, prec, style):
+    """A direct port of caml_hexstring_of_float (runtime/floats.c): %h."""
+    import struct
+    bits = struct.unpack("<Q", struct.pack("<d", x))[0]
+    sign, exp, m = bits >> 63, (bits >> 52) & 0x7FF, bits & ((1 << 52) - 1)
+    out = "-" if sign else {43: "+", 32: " "}.get(style, "")
+    if exp == 0x7FF:
+        return ocaml_string(out + ("infinity" if m == 0 else "nan"))
+    out += "0x"
+    if exp == 0:
+        if m != 0:
+            exp = -1022                         # denormal
+    else:
+        exp -= 1023
+        m |= 1 << 52
+    if 0 <= prec < 13:
+        # round the mantissa to prec digits, to nearest, ties to even
+        unit = 1 << (52 - prec * 4)
+        half, mask = unit >> 1, unit - 1
+        frac = m & mask
+        m &= ~mask
+        if frac > half or (frac == half and m & unit):
+            m += unit
+    digits = "0123456789abcdef"
+    out += digits[m >> 52]
+    m = (m << 4) & ((1 << 56) - 1)
+    if (prec > 0) if prec >= 0 else m != 0:
+        out += "."
+        while (prec > 0) if prec >= 0 else m != 0:
+            out += digits[m >> 52]
+            m = (m << 4) & ((1 << 56) - 1)
+            prec -= 1
+    return ocaml_string("%sp%+d" % (out, exp))
