@@ -1495,10 +1495,13 @@ def pattern_construct(pat, ps):
     name, arg, siblings, annot, where = (pat.name, pat.arg, pat.siblings,
                                          pat.annot, pat.where)
     whole = None if arg is None else compile_pattern(arg, ps)
-    whole_typed = type(arg) is S.PConstruct     # (see the matchers)
+    # (the sub-patterns that use the declared type of the argument: see
+    # the matchers of constructors and records)
+    typed_patterns = (S.PConstruct, S.PRecord)
+    whole_typed = type(arg) in typed_patterns
     record = arg if type(arg) is S.PRecord else None
     record_fields = None if record is None else record_matchers(record, ps)
-    items = [(compile_pattern(p, ps), type(p) is S.PConstruct)
+    items = [(compile_pattern(p, ps), type(p) in typed_patterns)
              for p in arg.items] if type(arg) is S.PTuple else None
     arg_is_any = type(arg) is S.PAny
 
@@ -1604,6 +1607,14 @@ def pattern_record(pat, ps):
         if size is not None and value.rtype is not None and all(
                 n in value.rtype.names for n in shorts):
             return match_record(fields, value, f, env, value.rtype)
+        # The type of the value, if known (`C {f = ...}`, from the declared
+        # type of the argument of C), e.g. Val_prim {prim_name = ...} in
+        # 5.6's typecore.ml, where another record with a prim_name field,
+        # and as many fields, is in scope (Typedtree.primitive_description)
+        if t is not None and t.record is not None and size is not None \
+                and all(n in t.record.names for n in shorts) \
+                and (t.record.unboxed or record_size(t.record) == size):
+            return match_record(fields, value, f, env, t.record)
         record = env.record_type(names, exact=False, size=size)
         if size is not None and not record.unboxed and \
                 record_size(record) != size:

@@ -23,3 +23,16 @@ let () =
   print_endline (name d');
   let t = { prim_id = 1; prim_name = "bar" } in
   print_endline t.prim_name
+
+(* The same in a pattern, under a constructor whose argument has a declared
+   type (OCaml 5.6, typing/typecore.ml: Val_prim {prim_name="%apply"}) *)
+type value_kind = Val_reg | Val_prim of Primitive.description
+
+let is_apply = function
+  | Val_prim {prim_name = "%apply"} -> true
+  | _ -> false
+
+let () =
+  let k : value_kind = Marshal.from_string (Marshal.to_string
+    (Val_prim { Primitive.prim_name = "%apply"; prim_arity = 2 }) []) 0 in
+  print_endline (string_of_bool (is_apply k))
