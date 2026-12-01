@@ -274,6 +274,18 @@ run_tests.py
   A clean stage 1 build (step 21) takes 22 minutes instead of ~50 (stdlib
   4, compiler 17), and is still byte-identical; stage 2 still reproduces
   boot/ocamlc and boot/ocamllex.
+- PyPy (tried with PyPy 3.11, December 2026): the tests pass (after
+  raising the stack size limit of the process, which PyPy reads at
+  startup), but it is not an option for the bootstrap. In PyPy, floats
+  have no identity (equal floats are `is`), so Marshal shares floats that
+  the real runtime writes twice: stdlib__Float.cmo and stdlib__Complex.cmo
+  differ (OCaml's `==` on floats differs too). It is also not faster in
+  this setting: each compilation runs in a fresh forked child for a few
+  seconds, mostly JIT warm-up and garbage collection of the inherited
+  heap (short compilations 2x slower, the largest, typecore.ml, 1.35x
+  faster; the stdlib part of stage 1 took 21 minutes instead of 4).
+  Making floats boxed objects would fix the first point at a cost for
+  CPython.
 - [x] Step 21: `bootstrap/stage1.py` builds the standard
   library and ocamlc with the real Makefile in bootstrap/_build/stage1 (a
   clone of ocaml/), boot/ocamlc and boot/ocamllex being scripts that run

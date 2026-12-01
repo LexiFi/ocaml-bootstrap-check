@@ -38,7 +38,12 @@ def raise_stack_limit_for_pypy(argv):
     """PyPy limits the depth of recursion according to the stack size
     limit of the process (ulimit -s) when it starts, whatever the stack
     size of threads (see with_big_stack): raise the limit to STACK_SIZE
-    and start again (once)."""
+    and start again (once).
+
+    (PyPy runs the programs, but not exactly as OCaml does: in PyPy,
+    floats have no identity (two equal floats are `is`), so OCaml's
+    physical equality on floats, and the sharing in Marshal output, are
+    not those of the real runtime. The bootstrap needs CPython.)"""
     if sys.implementation.name != "pypy":
         return
     try:
