@@ -1,8 +1,9 @@
 # The status page of OCaml's bootstrap, on GitHub Pages (branch gh-pages):
-# is boot/ocamlc on OCaml's trunk verified, i.e. rebuilt from its sources
-# by camlpyrun (bootstrap/verify.py)? See tools/bootstrap_status.py.
+# is boot/ocamlc on a branch of OCaml (OCAML_REF, below) verified, i.e.
+# rebuilt from its sources by camlpyrun (bootstrap/verify.py)? See
+# tools/bootstrap_status.py.
 #
-# Every hour, this looks at trunk; when the last commit that changed
+# Every hour, this looks at the branch; when the last commit that changed
 # boot/ocamlc is not the one checked already (or a check could not be
 # made by an older version of camlpyrun), it checks it (an hour or two),
 # then publishes the result. The site is a single commit on gh-pages,
@@ -19,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       commit:
-        description: "OCaml commit to check (default: the last one that changed boot/ocamlc on trunk)"
+        description: "OCaml commit to check (default: the last one that changed boot/ocamlc on the branch)"
         required: false
         default: ""
       force:
@@ -29,6 +30,11 @@ on:
 
 permissions:
   contents: write
+
+env:
+  # The branch of OCaml whose bootstrap compiler is checked (camlpyrun
+  # supports OCaml 5.5 for now)
+  OCAML_REF: "5.5"
 
 concurrency:
   group: bootstrap-status
@@ -59,21 +65,21 @@ jobs:
             mkdir published
           fi
 
-      - name: Fetch OCaml (trunk)
+      - name: Fetch OCaml
         run: git clone --quiet --filter=blob:none --no-checkout https://github.com/ocaml/ocaml.git ocaml
 
       - name: Plan
         id: plan
         run: |
           python3 tools/bootstrap_status.py plan --upstream ocaml --site published \
-            --commit "${{ inputs.commit }}" ${{ inputs.force && '--force' || '' }} | tee -a "$GITHUB_OUTPUT"
+            --ref "$OCAML_REF" --commit "${{ inputs.commit }}" ${{ inputs.force && '--force' || '' }} | tee -a "$GITHUB_OUTPUT"
 
       - name: Publish "checking"
         if: steps.plan.outputs.run == 'true'
         run: |
           python3 tools/bootstrap_status.py publish --site published --out site-out \
             --upstream ocaml --commit "${{ steps.plan.outputs.commit }}" \
-            --trunk "${{ steps.plan.outputs.trunk }}" --checking \
+            --ref "$OCAML_REF" --head "${{ steps.plan.outputs.head }}" --checking \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           tools/push_site.sh site-out
 
@@ -97,6 +103,6 @@ jobs:
           fi
           python3 tools/bootstrap_status.py publish --site published --out site-out \
             --upstream ocaml --commit "${{ steps.plan.outputs.commit }}" \
-            --trunk "${{ steps.plan.outputs.trunk }}" $result \
+            --ref "$OCAML_REF" --head "${{ steps.plan.outputs.head }}" $result \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           tools/push_site.sh site-out

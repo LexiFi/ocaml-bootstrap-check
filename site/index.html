@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OCaml Bootstrap Status</title>
-<meta name="description" content="Is the bootstrap compiler checked into OCaml's trunk (boot/ocamlc) reproducible from its sources?">
+<meta name="description" content="Is the bootstrap compiler checked into OCaml's repository (boot/ocamlc) reproducible from its sources?">
 <style>
   :root {
     --bg: #f6f7f9;
@@ -47,7 +47,7 @@
   /* The banner */
   .banner {
     --c1: var(--unknown); --c2: var(--unknown-2);
-    min-height: 62vh;
+    min-height: min(62vh, 640px);
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     text-align: center;
     padding: 48px 16px;
@@ -122,7 +122,7 @@
 </head>
 <body>
 <header class="banner" id="banner">
-  <div class="eyebrow">OCaml trunk &middot; bootstrap compiler</div>
+  <div class="eyebrow" id="eyebrow">OCaml &middot; bootstrap compiler</div>
   <div class="mark" id="mark" aria-hidden="true">?</div>
   <h1 id="headline">UNKNOWN</h1>
   <p class="lede" id="lede">No result yet.</p>
@@ -155,7 +155,8 @@
     (stage&nbsp;1), which then bootstraps itself with OCaml's Makefile
     (<code>make coreboot</code>, stage&nbsp;2). The result is compared, byte for
     byte, with the binaries of the last commit that changed
-    <code>boot/ocamlc</code> on trunk. The checked-in binaries are never run.</p>
+    <code>boot/ocamlc</code> on the branch. The checked-in binaries are never
+    run.</p>
     <p>What is trusted: Python, the C compiler (for the runtime,
     <code>ocamlrun</code>), the sources, and the machine doing the check
     (GitHub Actions). <strong>Verified</strong>: rebuilt and identical.
@@ -178,16 +179,20 @@
   }
   var status = data("status-data") || {};
   var history = data("history-data") || [];
+  var where = status.ref === "trunk" ? "OCaml's trunk"
+    : status.ref ? "OCaml " + status.ref : "OCaml";
+  document.getElementById("eyebrow").textContent =
+    (status.ref === "trunk" ? "OCaml trunk" : where) + " \u00b7 bootstrap compiler";
 
   var STATES = {
     verified: { mark: "✔", title: "VERIFIED",
-      lede: "The bootstrap compiler on OCaml's trunk was rebuilt from its sources, without using it, and is identical." },
+      lede: "The bootstrap compiler of " + where + " was rebuilt from its sources, without using it, and is identical." },
     mismatch: { mark: "✘", title: "MISMATCH",
-      lede: "The bootstrap compiler on OCaml's trunk was rebuilt from its sources, and is different." },
+      lede: "The bootstrap compiler of " + where + " was rebuilt from its sources, and is different." },
     unverified: { mark: "!", title: "NOT VERIFIED",
       lede: "The checker could not rebuild these sources (it may need updating for this version of OCaml). Nothing is known about the binaries." },
     checking: { mark: "…", title: "CHECKING",
-      lede: "A new bootstrap compiler landed on trunk; it is being rebuilt from its sources." }
+      lede: "A new bootstrap compiler landed in " + where + "; it is being rebuilt from its sources." }
   };
 
   function el(tag, attrs, children) {
@@ -262,13 +267,14 @@
       el("span", { "class": "pill " + status.previous.state, text: (STATES[status.previous.state] || {}).title || status.previous.state }),
       text(" for "), commitLink(status.previous.commit)]));
   }
-  if (status.trunk) {
-    fact("Trunk last looked at", el("span", {}, [commitLink(status.trunk.commit), text(", "), when(status.trunk.checked)]));
+  if (status.branch) {
+    fact("Branch " + status.branch.name + " looked at", el("span", {}, [commitLink(status.branch.commit), text(", "), when(status.branch.checked)]));
   }
   if (status.steps) {
     var total = 0, list = [];
-    for (var k in status.steps) { total += status.steps[k]; list.push(k + " " + Math.round(status.steps[k] / 60) + " min"); }
-    fact("Duration", Math.round(total / 60) + " min (" + list.join(", ") + ")");
+    function minutes(s) { return s < 60 ? Math.round(s) + " s" : Math.round(s / 60) + " min"; }
+    for (var k in status.steps) { total += status.steps[k]; list.push(k + " " + minutes(status.steps[k])); }
+    fact("Duration", minutes(total) + " (" + list.join(", ") + ")");
   }
   var links = [];
   if (status.log) links.push(el("a", { href: status.log, text: "log" }));

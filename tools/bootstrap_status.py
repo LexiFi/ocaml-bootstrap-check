@@ -1,26 +1,28 @@
 """The status page of OCaml's bootstrap (see .github/workflows/
-bootstrap-status.yml): is boot/ocamlc on OCaml's trunk verified (rebuilt
-from the sources by bootstrap/verify.py)?
+bootstrap-status.yml): is boot/ocamlc on a branch of OCaml verified
+(rebuilt from the sources by bootstrap/verify.py)?
 
     python3 tools/bootstrap_status.py plan --upstream DIR --site DIR
-            [--commit SHA] [--force]
+            [--ref BRANCH] [--commit SHA] [--force]
 
-DIR (upstream): a clone of OCaml (its HEAD: trunk); DIR (site): the
-published site (possibly empty). Prints, as `key=value` lines (for
-$GITHUB_OUTPUT): `trunk` (its commit), `commit` (the commit to check:
-the last one that changed boot/ocamlc, unless --commit), `run` (true if
-it must be checked: not checked yet, or checked by an older camlpyrun
-that could not verify it, or --force).
+DIR (upstream): a clone of OCaml; DIR (site): the published site
+(possibly empty); BRANCH: the branch of OCaml (default: trunk). Prints,
+as `key=value` lines (for $GITHUB_OUTPUT): `head` (the commit of the
+branch), `commit` (the commit to check: the last one of the branch that
+changed boot/ocamlc, unless --commit), `run` (true if it must be
+checked: not checked yet, or checked by an older camlpyrun that could
+not verify it, or --force).
 
     python3 tools/bootstrap_status.py publish --site DIR --out DIR
-            --upstream DIR --commit SHA [--trunk SHA] [--result FILE]
-            [--log FILE] [--checking] [--run-url URL] [--repository R]
+            --upstream DIR --commit SHA [--ref BRANCH] [--head SHA]
+            [--result FILE] [--log FILE] [--checking] [--run-url URL]
+            [--repository R]
 
 Makes the site in --out from the published one (--site): index.html (from
 site/index.html), status.json, history.json, badge.json (for
 shields.io), logs/. With --result (written by verify.py), the result of a
 new check; with --checking, a check of --commit is in progress; otherwise
-only the date of the last look at trunk is updated. --repository: this
+only the date of the last look at the branch is updated. --repository: this
 repository on GitHub, OWNER/NAME (default: $GITHUB_REPOSITORY).
 """
 
@@ -57,17 +59,17 @@ def camlpyrun_commit():
     return git(ROOT, "rev-parse", "HEAD")
 
 
-def plan(upstream, site, commit=None, force=False):
-    trunk = git(upstream, "rev-parse", "HEAD")
+def plan(upstream, site, ref="trunk", commit=None, force=False):
+    head = git(upstream, "rev-parse", "origin/" + ref)
     if not commit:
-        commit = git(upstream, "log", "-1", "--format=%H", "HEAD", "--",
+        commit = git(upstream, "log", "-1", "--format=%H", head, "--",
                      "boot/ocamlc")
     status = load(os.path.join(site, "status.json"), {})
     run = (force or status.get("commit") != commit
            or status.get("state") in (None, "checking")
            or (status.get("state") == "unverified"
                and status.get("camlpyrun_commit") != camlpyrun_commit()))
-    return {"trunk": trunk, "commit": commit, "run": "true" if run
+    return {"head": head, "commit": commit, "run": "true" if run
             else "false"}
 
 
@@ -77,8 +79,9 @@ BADGE = {"verified": ("verified", "brightgreen"),
          "checking": ("checking", "blue")}
 
 
-def publish(site, out, upstream, commit, trunk=None, result=None, log=None,
-            checking=False, run_url=None, repository=None):
+def publish(site, out, upstream, commit, ref="trunk", head=None,
+            result=None, log=None, checking=False, run_url=None,
+            repository=None):
     status = load(os.path.join(site, "status.json"), {})
     history = load(os.path.join(site, "history.json"), [])
     if os.path.exists(out):
@@ -117,8 +120,9 @@ def publish(site, out, upstream, commit, trunk=None, result=None, log=None,
         if previous.get("state") in ("verified", "mismatch", "unverified"):
             status["previous"] = {k: previous.get(k) for k in (
                 "state", "commit", "commit_date")}
-    if trunk is not None:
-        status["trunk"] = {"commit": trunk, "checked": now()}
+    status["ref"] = ref
+    if head is not None:
+        status["branch"] = {"name": ref, "commit": head, "checked": now()}
     with open(os.path.join(out, "status.json"), "w") as f:
         json.dump(status, f, indent=2)
     with open(os.path.join(out, "history.json"), "w") as f:
@@ -159,12 +163,14 @@ def main(argv):
             return 2
     if command == "plan":
         for key, value in plan(options["upstream"], options["site"],
+                               options.get("ref") or "trunk",
                                options.get("commit") or None,
                                "force" in flags).items():
             print("%s=%s" % (key, value))
     else:
         publish(options["site"], options["out"], options["upstream"],
-                options["commit"], options.get("trunk"),
+                options["commit"], options.get("ref") or "trunk",
+                options.get("head"),
                 options.get("result"), options.get("log"),
                 "checking" in flags, options.get("run_url"),
                 options.get("repository"))

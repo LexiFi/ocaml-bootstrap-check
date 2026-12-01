@@ -280,7 +280,9 @@ run_tests.py
   through the sources). OCaml 5.5.2: verified, 25 minutes.
 - [x] Status page (`.github/workflows/bootstrap-status.yml`,
   `tools/bootstrap_status.py`, `site/index.html`): every hour, look at the
-  last commit that changed boot/ocamlc on OCaml's trunk; if it was not
+  last commit that changed boot/ocamlc on a branch of OCaml (OCAML_REF:
+  5.5 for now; trunk, 5.7 development, needs work, e.g. new syntax in its
+  stdlib); if it was not
   checked yet, check it with verify.py; publish the result on GitHub
   Pages (branch gh-pages, one force-pushed commit; history.json keeps the
   results, badge.json is a shields.io endpoint).

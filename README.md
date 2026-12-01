@@ -1,0 +1,47 @@
+# camlpyrun
+
+An interpreter of OCaml written in Python, simple enough to read, to
+bootstrap the OCaml compiler without trusting an existing OCaml binary.
+
+It runs the compiler's own sources to build the standard library and the
+compiler (stage 1), which then bootstraps itself with OCaml's Makefile
+(stage 2). For OCaml 5.5, the result, `boot/ocamlc` and `boot/ocamllex`,
+is byte-identical to the bootstrap binaries checked into OCaml's
+repository: they are reproduced from the sources, without ever running
+them. What is trusted: Python (CPython 3.11 or later), the C compiler
+(for the runtime, `ocamlrun`), and the sources.
+
+See [PLAN.md](PLAN.md) for the design and the history of the project.
+
+## Verifying OCaml's bootstrap binaries
+
+    git clone https://github.com/ocaml/ocaml.git ocaml
+    git -C ocaml checkout 5.5.2
+    python3 bootstrap/verify.py --json result.json
+
+(about 25 minutes with 8 cores) builds the C runtime and tools, rebuilds
+`boot/ocamlc` and `boot/ocamllex` from the sources, and compares them with
+those of the commit. The result is `verified`, `mismatch`, or
+`unverified` if camlpyrun could not get through the sources. For a
+branch, check the last commit that changed `boot/ocamlc` (on trunk, the
+sources usually change after it, until the next bootstrap).
+
+## Status page
+
+![OCaml bootstrap](https://img.shields.io/endpoint?url=https://OWNER.github.io/camlpyrun/badge.json)
+
+The workflow `.github/workflows/bootstrap-status.yml` checks, every hour,
+whether the last commit that changed `boot/ocamlc` on OCaml's 5.5 branch
+(`OCAML_REF`) is verified, and publishes the result on GitHub Pages
+(branch `gh-pages`). To set it up on a fork:
+
+1. push the repository to GitHub;
+2. run the workflow once (Actions > Bootstrap status > Run workflow);
+3. in Settings > Pages, choose "Deploy from a branch", branch `gh-pages`,
+   folder `/`.
+
+The page is `site/index.html`, filled in by `tools/bootstrap_status.py`.
+
+## Tests
+
+    python3 run_tests.py
