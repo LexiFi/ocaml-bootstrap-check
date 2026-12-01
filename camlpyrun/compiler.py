@@ -106,18 +106,19 @@ class Scope:
     open`, whose module may hide the variables before it), innermost
     first. `frame` is the FrameScope of the code being compiled; `env`
     where the current environment is, as (FrameScope, slot)."""
-    __slots__ = ("frame", "kind", "name", "slot", "env", "next")
+    __slots__ = ("frame", "kind", "name", "slot", "env", "next", "annot")
 
-    def __init__(self, frame, kind, name, slot, env, next):
+    def __init__(self, frame, kind, name, slot, env, next, annot=None):
         self.frame = frame
         self.kind = kind
         self.name = name
         self.slot = slot
         self.env = env
         self.next = next
+        self.annot = annot      # VAR: the path of its type, if annotated
 
-    def bind(self, name, slot):
-        return Scope(self.frame, VAR, name, slot, self.env, self)
+    def bind(self, name, slot, annot=None):
+        return Scope(self.frame, VAR, name, slot, self.env, self, annot)
 
     def with_env(self, slot, opened=False):
         """The environment is now in `slot` of the current frame."""
@@ -337,7 +338,7 @@ class FunCode:
         if self.simple:
             self.binders = None
             for p in params:
-                sc = sc.bind(p.pat.name, frame.alloc())
+                sc = sc.bind(p.pat.name, frame.alloc(), p.pat.annot)
         else:
             self.binders = []
             for p in params:
@@ -962,6 +963,29 @@ def compile_field(expr, sc, tail):
     record_code, name, where = compile(expr.expr, sc), expr.name, expr.where
     short = name.rpartition(".")[2]
     env = env_getter(sc)
+    # `x.f` where x is a parameter `(x : M.t)`: f is a field of M.t (as the
+    # type checker would pick, e.g. for a record read from a .cmi, which
+    # does not remember its type)
+    annot = None
+    if type(expr.expr) is S.Var and expr.expr.path is None and "." not in name:
+        found = resolve(sc, expr.expr.name)
+        if found is not None and not found[1]:
+            annot = found[0].annot
+    annotated = [None, None]        # (environment, position) last looked up
+
+    def annotated_position(e):
+        if annotated[0] is not e:
+            position = None
+            try:
+                t = e.lookup_in(E.TYPE, ".".join(annot))
+            except OCamlError:
+                t = None
+            if t is not None:
+                t = t.resolve()
+                if t.record is not None:
+                    position = t.record.positions.get(short)
+            annotated[0], annotated[1] = e, position
+        return annotated[1]
 
     def code(f):
         r = record_code(f)
@@ -970,6 +994,10 @@ def compile_field(expr, sc, tail):
             if rtype is not None:
                 position = rtype.positions.get(short)
                 if position is not None:
+                    return r.fields[position]
+            if annot is not None:
+                position = annotated_position(env(f))
+                if position is not None and position < len(r.fields):
                     return r.fields[position]
         field = env(f).field(name, len(r.fields) if type(r) is Block
                              else None)

@@ -434,8 +434,25 @@ class Parser:
             else:
                 break
         if args:
+            if (type(head) is S.Var and head.path
+                    and head.path[0] in LABELS_MODULES
+                    and all(label[:1] in ("", "~") for label in labels)):
+                # A function of a *Labels module of the stdlib (e.g.
+                # BytesLabels.blit_string): only its interface has labels
+                # (the implementation is `include Bytes`, compiled with
+                # -nolabels). The type checker orders the arguments as the
+                # labels of the interface, which we do not know: we take
+                # them in the order of the source. (Were they not in that
+                # order, the rebuilt compiler would differ: this cannot
+                # make a check succeed wrongly.)
+                labels = [""] * len(labels)
             if all(label == "" for label in labels):
                 labels = None
+            if type(head) is S.Var and head.path:
+                # `M.f C`: C may be of a type of M (see Env.constructor)
+                for a in args:
+                    if type(a) is S.Construct:
+                        a.applied_in = head.path[0]
             return S.Apply(head, args, labels)
         return head
 
@@ -1917,6 +1934,12 @@ def make_fun(params, body):
     return S.Fun(params, body) if params else body
 
 
+# The modules of the stdlib whose functions have labels only in their
+# interface (see parse_application)
+LABELS_MODULES = {"ArrayLabels", "BytesLabels", "ListLabels", "StringLabels",
+                  "FloatArrayLabels"}
+
+
 def is_index_getter(var):
     """Is the Var `var` the function `e1.(e2)` and the like stand for?
     (Array.get, String.get, or a user-defined indexing operator)"""
@@ -1988,7 +2011,7 @@ def annotate_pattern(p, path):
     if path is None:
         return
     t = type(p)
-    if t is S.PConstruct:
+    if t is S.PConstruct or t is S.PVar:
         if p.annot is None:
             p.annot = path
     elif t is S.POr:

@@ -47,3 +47,11 @@ let () =
   let a = [| 1; 2; 3 |] in
   a.Table.Deep.%(1) <- 5;
   Printf.printf "%d %d\n" a.Table.Deep.%(0) a.Table.Deep.%(1)
+
+(* Labelled arguments for a function of a *Labels module, whose
+   implementation has no labels (OCaml 5.6: utils/utf8_lexeme.ml) *)
+let () =
+  let res = Bytes.make 6 '.' in
+  BytesLabels.blit_string ~src:"abcdef" ~src_pos:1 ~dst:res ~dst_pos:1 ~len:5;
+  print_endline (Bytes.to_string res);
+  print_endline (StringLabels.sub "labels" ~pos:1 ~len:3)

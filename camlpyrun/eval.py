@@ -107,7 +107,8 @@ class Env:
             c = None
         return self.resolve_constructor(name, c, hint, arity, where)
 
-    def resolve_constructor(self, name, c, hint, arity, where):
+    def resolve_constructor(self, name, c, hint, arity, where,
+                            applied_in=None):
         """See `constructor`: `c` is the constructor in scope (or None)."""
 
         short = name.rpartition(".")[2]
@@ -158,7 +159,10 @@ class Env:
                          and c.origin is not None and x.origin == c.origin]
             visible = visible_origins(where)
             mentioned = [x for x in everywhere if x.origin in visible]
-            for group in (same_file, mentioned, everywhere):
+            # (`M.f C`: those of the unit M, if the others are ambiguous)
+            origin = applied_in and unit_file(applied_in)
+            of_unit = [x for x in mentioned if origin and x.origin == origin]
+            for group in (same_file, mentioned, of_unit, everywhere):
                 for exact in (True, False):
                     candidates = [x for x in group if fits(x, exact)]
                     if len({(x.tag, x.arity) for x in candidates}) == 1:
@@ -509,10 +513,12 @@ class TypeInfo:
     if it is a variant type (to disambiguate constructor names); for `#t`
     patterns, the polymorphic variant tags it has directly, and the types it
     includes or is an abbreviation of (paths looked up in `env`)."""
-    __slots__ = ("constructors", "tags", "includes", "env", "names", "name")
+    __slots__ = ("constructors", "tags", "includes", "env", "names", "name",
+                 "record")
 
     def __init__(self, constructors, tags, includes, env, name=None):
         self.name = name
+        self.record = None                  # RecordType, of a record type
         self.constructors = constructors    # name -> Constructor
         self.tags = tags
         self.includes = includes
@@ -590,6 +596,7 @@ def declare_types(decls, env, path=None):
             record = RecordType(decl.fields,
                                 unboxed=decl.unboxed and len(decl.fields) == 1)
             record.env = new_env
+            info.record = record
             for name in record.names:
                 field = Field(record, record.index(name))
                 vars[FIELD + name] = field
@@ -768,7 +775,8 @@ def node_constructor(node, arg, hint, env, where):
         return result
     try:
         result = env.resolve_constructor(node.name, c, hint, cache.arity,
-                                         where)
+                                         where, getattr(node, "applied_in",
+                                                        None))
     except OCamlError as e:
         if not ORACLE:
             raise located_error(e, where) from None

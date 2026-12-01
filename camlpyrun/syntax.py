@@ -51,6 +51,8 @@ class Construct:
     cache: object = field(default=None, compare=False, repr=False)
     # its value, if it is a constant (see eval.is_static), or False
     shared: object = field(default=None, compare=False, repr=False)
+    # the unit of the function it is an argument of (`M.f C`), if any
+    applied_in: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(slots=True)
@@ -278,6 +280,9 @@ class PAny:
 class PVar:
     name: str
     loc: object = None
+    # the path of its type, if given by an annotation `(x : M.t)` (see
+    # parser.annotate_pattern): for the fields of a record (compile_field)
+    annot: object = field(default=None, compare=False, repr=False)
 
 
 @dataclass(slots=True)
