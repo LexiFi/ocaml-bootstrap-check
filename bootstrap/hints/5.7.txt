@@ -1,0 +1,7 @@
+# Hints for type-directed disambiguation in the sources of ocamlc 5.7 (see
+# bootstrap/hints/5.5.txt for the format and camlpyrun/eval.py, load_hints).
+# Line numbers are those of the boot commit of the branch.
+
+# dump_set Lambda, where dump_set flag () = Clflags.Dump_option.set flag true
+# (in scope: Clflags.Compiler_pass.Lambda too)
+driver/main_args.ml:1770:28 Lambda Clflags.Dump_option.t

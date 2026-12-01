@@ -1124,6 +1124,18 @@ def eval_module_type(mtype, env):
             return sig
         case S.MTTypeOf(S.MPath(names)):
             return signature_of(env.module_path(names))
+        case S.MTTypeOf(S.MStruct(items)) if items and all(
+                type(i) is S.SInclude and type(i.mexpr) is S.MPath
+                for i in items):
+            # `module type of struct include M end`, e.g. to extend a module
+            # of the stdlib (OCaml 5.6): the union of the signatures
+            vars = {}
+            for i in items:
+                sig = signature_of(env.module_path(i.mexpr.names))
+                if sig is None:
+                    return None
+                vars.update(sig.vars)
+            return Signature(vars)
         case S.MTTypeOf(_):
             # e.g. `module type of struct include F(X) end`: computing it
             # would mean evaluating the module (applying F). We don't
@@ -1198,7 +1210,8 @@ def eval_signature(items, env):
             case S.SigInclude(mtype):
                 sig = eval_module_type(mtype, env)
                 if type(sig) is not Signature:
-                    raise OCamlError("include of a non-signature module type")
+                    raise OCamlError("include of a non-signature module "
+                                     "type: %r" % (mtype,))
                 vars.update(sig.vars)
                 env = Env(sig.vars, env)
             case S.SigOpen(names):
