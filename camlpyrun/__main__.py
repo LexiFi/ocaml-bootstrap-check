@@ -34,7 +34,30 @@ STACK_SIZE = 1 << 30            # 1 GiB (virtual memory, only used if needed)
 RECURSION_LIMIT = 1_000_000
 
 
+def raise_stack_limit_for_pypy(argv):
+    """PyPy limits the depth of recursion according to the stack size
+    limit of the process (ulimit -s) when it starts, whatever the stack
+    size of threads (see with_big_stack): raise the limit to STACK_SIZE
+    and start again (once)."""
+    if sys.implementation.name != "pypy":
+        return
+    try:
+        import resource
+    except ImportError:
+        return
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    if soft == resource.RLIM_INFINITY or soft >= STACK_SIZE:
+        return
+    target = STACK_SIZE if hard == resource.RLIM_INFINITY \
+        else min(STACK_SIZE, hard)
+    if target <= soft:
+        return
+    resource.setrlimit(resource.RLIMIT_STACK, (target, hard))
+    os.execv(sys.executable, [sys.executable, "-m", "camlpyrun"] + argv[1:])
+
+
 def main(argv):
+    raise_stack_limit_for_pypy(argv)
     args = argv[1:]
     stdlib_dir, prelude, serve_socket, argv0 = None, False, None, None
     while args and args[0].startswith("--"):
