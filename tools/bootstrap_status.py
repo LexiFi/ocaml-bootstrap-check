@@ -139,7 +139,7 @@ def publish(site, out, upstream, commit, ref="trunk", head=None,
     page = page.replace("__STATUS__", embed(status))
     page = page.replace("__HISTORY__", embed(history))
     page = page.replace("__REPOSITORY__", repository or os.environ.get(
-        "GITHUB_REPOSITORY", "OWNER/camlpyrun"))
+        "GITHUB_REPOSITORY", "nojb/ocaml-bootstrap-check"))
     with open(os.path.join(out, "index.html"), "w") as f:
         f.write(page)
     # (GitHub Pages: no Jekyll processing)

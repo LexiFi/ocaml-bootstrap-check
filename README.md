@@ -28,7 +28,9 @@ sources usually change after it, until the next bootstrap).
 
 ## Status page
 
-![OCaml bootstrap](https://img.shields.io/endpoint?url=https://OWNER.github.io/camlpyrun/badge.json)
+[![OCaml bootstrap](https://img.shields.io/endpoint?url=https://nojb.github.io/ocaml-bootstrap-check/badge.json)](https://nojb.github.io/ocaml-bootstrap-check/)
+
+<https://nojb.github.io/ocaml-bootstrap-check/>
 
 The workflow `.github/workflows/bootstrap-status.yml` checks, every hour,
 whether the last commit that changed `boot/ocamlc` on OCaml's 5.5 branch
