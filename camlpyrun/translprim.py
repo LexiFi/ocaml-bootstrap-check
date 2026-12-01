@@ -11,7 +11,8 @@ import math
 
 from . import prims
 from .prims import alias, invalid_argument, raise_exception
-from .runtime import bigarray, domain, str as runtime_str, sys as runtime_sys
+from .runtime import bigarray, domain, ints as runtime_ints, str as runtime_str, \
+    sys as runtime_sys
 from .runtime.array import caml_array_get, caml_array_set
 from .values import (FORCING_TAG, FORWARD_TAG, LAZY_TAG, MIN_INT, Block,
                      Int32, Int64, Nativeint, OCamlException, Prim,
@@ -142,6 +143,13 @@ def obj_set_field(b, i, v):
 
 # -- Lazy values ------------------------------------------------------------------
 
+def todo(_):
+    """Fun.todo () (%todo, OCaml >= 5.6): raises Todo (file, line) of the
+    call. The location is not known here ("-", line 0); the compiler does
+    not call it."""
+    raise predefined_exception("Todo", Block(0, [bytearray(), 0]))
+
+
 def lazy_force(v):
     """%lazy_force: as compiled by ocamlc, a forward block gives its value,
     and a lazy block is forced by CamlinternalLazy.force_lazy_block. Without
@@ -195,6 +203,11 @@ def atomic_fetch_add(r, n):
 
 
 # [%atomic.loc r.f] is Block(0, [r, index of f])
+
+def check_array_bound(a, i):
+    check_index(a.fields, i)
+    return 0
+
 
 def atomic_load_loc(loc):
     block, i = loc.fields
@@ -339,6 +352,7 @@ PRIMITIVES = {
     "%lazy_force": (1, lazy_force),
     # Exceptions
     "%raise": (1, raise_exception),
+    "%todo": (1, todo),
     "%reraise": (1, raise_exception),
     "%raise_notrace": (1, raise_exception),
     "%raise_with_backtrace": (2, lambda exn, bt: raise_exception(exn)),
@@ -354,6 +368,9 @@ PRIMITIVES = {
     "%atomic_exchange_loc": (2, atomic_exchange_loc),
     "%atomic_cas_loc": (3, atomic_cas_loc),
     "%atomic_fetch_add_loc": (2, atomic_fetch_add_loc),
+    # (OCaml >= 5.6: Atomic.Array; the location of a.(i))
+    "%atomic_unsafe_index": (2, lambda a, i: Block(0, [a, i])),
+    "%check_array_bound": (2, check_array_bound),
     "%dls_get": (1, lambda _: domain.dls_state[0]),
     "%poll": (1, lambda _: 0),
     # The system (see runtime/sys.py)
@@ -421,6 +438,13 @@ for _name, _cls in BOXED_INT_TYPES:
                 1, lambda a, cls=_cls: cls(a.value))
             PRIMITIVES["%%%s_to_%s" % (_name, _other)] = (
                 1, lambda a, cls=_other_cls: cls(a.value))
+
+# Conversions with floats: %int64_of_float... (OCaml >= 5.6; before, the
+# C primitives caml_int64_of_float...)
+for _name, _ in BOXED_INT_TYPES:
+    for _conversion in ("of_float", "to_float"):
+        PRIMITIVES["%%%s_%s" % (_name, _conversion)] = (1, getattr(
+            runtime_ints, "caml_%s_%s" % (_name, _conversion)))
 
 for _name, (_arity, _fn) in PRIMITIVES.items():
     alias(_name, _fn, _arity)

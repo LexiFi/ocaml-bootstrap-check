@@ -37,7 +37,8 @@ BUILD = os.path.join(ROOT, "bootstrap", "_build", "ocamllex")
 HAND_WRITTEN = os.path.join(ROOT, "bootstrap", "ocamllex", "lexer.ml")
 
 UNITS = ["cset", "syntax", "parser", "lexer", "table", "lexgen", "compact",
-         "common", "output", "outputbis", "main"]
+         "common", "exhaustiveness", "output", "outputbis", "main"]
+# (exhaustiveness: from OCaml 5.6)
 
 
 def run(cmd, **kwargs):
@@ -53,12 +54,32 @@ def ocamllex(lexer_ml, args, cwd):
             files.append(os.path.join(BUILD, "parser.ml"))
         elif unit == "lexer":
             files.append(lexer_ml)
-        else:
+        elif os.path.exists(os.path.join(LEX, unit + ".ml")):
             files.append(os.path.join(LEX, unit + ".ml"))
     start = time.time()
     run([sys.executable, "-m", "camlpyrun"] + files + ["--"] + args,
         cwd=cwd, env=dict(os.environ, PYTHONPATH=ROOT))
     print("  (%.1f s)" % (time.time() - start))
+
+
+def hand_written_lexer():
+    """The hand-written lexer, for the version of lex/parser.mly: its
+    tokens carry positions from OCaml 5.6."""
+    with open(os.path.join(LEX, "parser.mly")) as f:
+        positions = "%token <Lexing.position> Tparse" in f.read()
+    keep = "tokens with positions" if positions else \
+        "tokens without positions"
+    with open(HAND_WRITTEN) as f:
+        lines = f.read().split("\n")
+    out, block = [], None
+    for line in lines:
+        if line.startswith("(* BEGIN "):
+            block = line[len("(* BEGIN "):-len(" *)")]
+        elif line == "(* END *)":
+            block = None
+        elif block is None or block == keep:
+            out.append(line)
+    return "\n".join(out)
 
 
 def stage(name, lexer_ml, mll):
@@ -67,7 +88,11 @@ def stage(name, lexer_ml, mll):
     directory = os.path.join(BUILD, name)
     src = os.path.join(directory, "src")
     os.makedirs(src, exist_ok=True)
-    shutil.copy(lexer_ml, os.path.join(src, "lexer.ml"))
+    if lexer_ml == HAND_WRITTEN:
+        with open(os.path.join(src, "lexer.ml"), "w") as f:
+            f.write(hand_written_lexer())
+    else:
+        shutil.copy(lexer_ml, os.path.join(src, "lexer.ml"))
     shutil.copy(os.path.join(LEX, "lexer.mli"), src)
     ocamllex(os.path.join(src, "lexer.ml"),
              [os.path.relpath(mll, directory), "-o", "lexer.ml"], directory)

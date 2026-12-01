@@ -244,13 +244,15 @@ def exception_slot(name):
 
 
 # The predefined exceptions, in the order of runtime/caml/fail.h; the
-# compiler gives them the ids -1, -2, ... (Symtable.init).
+# compiler gives them the ids -1, -2, ... (Symtable.init). Those of all
+# the versions: Todo is new in OCaml 5.6 (older sources do not see it,
+# unless they define their own Todo, which then hides it).
 PREDEFINED_EXCEPTIONS = [
     ("Out_of_memory", 0), ("Sys_error", 1), ("Failure", 1),
     ("Invalid_argument", 1), ("End_of_file", 0), ("Division_by_zero", 0),
     ("Not_found", 0), ("Match_failure", 1), ("Stack_overflow", 0),
     ("Sys_blocked_io", 0), ("Assert_failure", 1),
-    ("Undefined_recursive_module", 1),
+    ("Undefined_recursive_module", 1), ("Todo", 1),
 ]
 PREDEFINED_SLOTS = {
     name: Block(OBJECT_TAG, [ocaml_string(name), -i - 1])

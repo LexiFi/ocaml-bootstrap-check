@@ -50,6 +50,14 @@ alias("caml_array_make", caml_make_vect)
 
 
 @primitive
+def caml_uniform_array_make(n, v):
+    """An array that is never a float array (OCaml >= 5.6: Atomic.Array)"""
+    if n < 0:
+        raise invalid_argument("Array.make")
+    return Block(0, [v] * n) if n else EMPTY_ARRAY
+
+
+@primitive
 def caml_floatarray_create(n):
     return Block(DOUBLE_ARRAY_TAG, [0.0] * n) if n else EMPTY_ARRAY
 

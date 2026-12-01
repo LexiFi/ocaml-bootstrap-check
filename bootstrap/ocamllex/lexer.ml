@@ -47,6 +47,34 @@ let position offset =
   { Lexing.pos_fname = !fname; pos_lnum = !lnum; pos_bol = !bol;
     pos_cnum = offset }
 
+(* -- What depends on the version of OCaml --------------------------------
+
+   The tokens of lex/parser.mly. bootstrap/ocamllex.py keeps one of the
+   two blocks below, the one for the version being bootstrapped (the
+   lines between "(* BEGIN name *)" and "(* END *)"). *)
+
+(* BEGIN tokens with positions *)
+(* OCaml >= 5.6: Tparse and Tparse_shortest carry the position of the
+   keyword; Taction, the location of the code in braces (to the closing
+   brace, at offset end_offset) and the position after that brace. *)
+let tparse start = Tparse (position start)
+let tparse_shortest start = Tparse_shortest (position start)
+let taction f start_offset start_line start_bol end_offset =
+  let start_p = { Lexing.pos_fname = f; pos_lnum = start_line;
+                  pos_bol = start_bol; pos_cnum = start_offset } in
+  Taction (location_of_positions start_p (position end_offset),
+           position (end_offset + 1))
+(* END *)
+
+(* BEGIN tokens without positions *)
+(* OCaml < 5.6 *)
+let tparse _ = Tparse
+let tparse_shortest _ = Tparse_shortest
+let taction f start_offset start_line start_bol end_offset =
+  Taction { loc_file = f; start_pos = start_offset; end_pos = end_offset;
+            start_line; start_col = start_offset - start_bol }
+(* END *)
+
 let error_at offset msg =
   raise (Lexical_error (msg, !fname, !lnum, offset - !bol + 1))
 
@@ -353,7 +381,8 @@ let rec token () =
       let n = span is_identbody !pos in
       pos := !pos + n;
       let tok = match String.sub !text start (n + 1) with
-        | "rule" -> Trule | "parse" -> Tparse | "shortest" -> Tparse_shortest
+        | "rule" -> Trule | "parse" -> tparse start
+        | "shortest" -> tparse_shortest start
         | "and" -> Tand | "eof" -> Teof | "let" -> Tlet | "as" -> Tas
         | "refill" -> Trefill | s -> Tident s in
       (tok, start)
@@ -367,8 +396,7 @@ let rec token () =
       let n1 = !pos and l1 = !lnum and s1 = !bol and f = !fname in
       let line = !lnum and b = !bol in
       let n2 = located (fun () -> action []) start line b in
-      (Taction { loc_file = f; start_pos = n1; end_pos = n2;
-                 start_line = l1; start_col = n1 - s1 }, start)
+      (taction f n1 l1 s1 n2, start)
   | '=' -> (Tequal, start) | '|' -> (Tor, start)
   | '[' -> (Tlbracket, start) | ']' -> (Trbracket, start)
   | '*' -> (Tstar, start) | '?' -> (Tmaybe, start) | '+' -> (Tplus, start)
