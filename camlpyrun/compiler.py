@@ -44,6 +44,7 @@ from dataclasses import fields as dataclass_fields
 from . import prims
 from . import syntax as S
 from . import eval as E
+from .translprim import lazy_force
 from .eval import (MODULE, TYPE, Env, ALL_FIELDS, ELIMINATED,
                    annotation_hint, argument_type, assign,
                    declare_extension_constructors, eval_module_expr,
@@ -1642,7 +1643,7 @@ def pattern_array(pat, ps):
 def pattern_lazy(pat, ps):
     inner = compile_pattern(pat.pat, ps)
     return lambda value, f, env, t=None: \
-        inner(prims.lazy_force(value), f, env)
+        inner(lazy_force(value), f, env)
 
 
 def pattern_local_open(pat, ps):

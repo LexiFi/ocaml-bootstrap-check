@@ -33,7 +33,7 @@ import struct
 import sys
 import warnings
 
-from . import prim_io
+from .runtime import sys as runtime_sys
 from .driver import prepare, program_name
 
 
@@ -45,7 +45,7 @@ def serve(path, paths, stdlib):
     *init, main, std_exit = sources
 
     def initialise():
-        prim_io.set_argv([program_name(paths)])
+        runtime_sys.set_argv([program_name(paths)])
         for p, text in init:
             program.load(p, text)
     status = execute(initialise)
@@ -99,7 +99,7 @@ def handle(conn, program, paths, main, std_exit, execute):
         os.chdir(request["cwd"])
         os.environ.clear()
         os.environ.update(request["env"])
-        prim_io.set_argv([request.get("argv0") or program_name(paths)]
+        runtime_sys.set_argv([request.get("argv0") or program_name(paths)]
                          + request["args"])
 
         def run():

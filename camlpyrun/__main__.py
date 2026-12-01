@@ -6,7 +6,7 @@
 Runs the program made of the given .ml files, in link order (see
 driver.py), with the standard library from the OCaml sources in DIR
 (default: ocaml/stdlib in this repository), or with the small Python prelude
-of prims.py instead (--prelude). The ARGs are the program's command-line
+of prelude.py instead (--prelude). The ARGs are the program's command-line
 arguments (Sys.argv; --argv0: the program name). --hints: see
 eval.load_hints.
 
@@ -20,7 +20,8 @@ import sys
 import threading
 import traceback
 
-from . import prim_io, prim_misc, prims
+from . import prims
+from .runtime import callback, sys as runtime_sys
 from .driver import Stdlib, run_files
 from .compiler import apply
 from .eval import load_hints, set_oracle
@@ -95,7 +96,7 @@ def execute(action):
         try:
             action()
             status = 0
-        except prim_io.ProgramExit as e:
+        except runtime_sys.ProgramExit as e:
             status = e.code
         except OCamlException as e:
             status = uncaught_exception(e.value)
@@ -167,17 +168,17 @@ def uncaught_exception(exn):
         else:
             print_recent_calls()
     try:
-        handler = prim_misc.named_values.get(
+        handler = callback.named_values.get(
             "Printexc.handle_uncaught_exception")
         if handler is not None:
             apply(handler, [exn, 0])
         else:
-            at_exit = prim_misc.named_values.get("Pervasives.do_at_exit")
+            at_exit = callback.named_values.get("Pervasives.do_at_exit")
             if at_exit is not None:
                 apply(at_exit, [0])
             print("Fatal error: exception %s" % format_exception(exn),
                   file=sys.stderr)
-    except prim_io.ProgramExit as e:
+    except runtime_sys.ProgramExit as e:
         return e.code
     return 2
 

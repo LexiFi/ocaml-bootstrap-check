@@ -42,11 +42,17 @@ camlpyrun/
   syntax.py     AST node classes
   parser.py     recursive descent + precedence climbing
   values.py     Block, closures, exceptions, int63 helpers
-  eval.py       expressions, patterns, modules
-  prims.py      table: "caml_foo" -> Python function
-  hash.py       caml_hash, polymorphic variant hash
-  marshal.py    output_value / input_value
+  eval.py       environments, constructors (disambiguation), modules
+  compiler.py   expressions and patterns compiled to Python closures
+  prims.py      the table of primitives: name -> Python function
+  translprim.py the primitives the compiler translates ("%addint"...)
+  runtime/      the primitives of the C runtime: one module per file of
+                ocaml/runtime/*.c (io.py for io.c...), one function per
+                primitive, named as in C (caml_ml_output...)
+  prelude.py    temporary mini-prelude (unit tests)
   driver.py     load files in order, set Sys.argv, run
+  server.py,    the fork server (initialise a program once, run it
+  client.py     many times)
 tests/
 run_tests.py
 ```
@@ -212,9 +218,9 @@ run_tests.py
 - [x] Step 14: format strings are converted when matched against the
   constructor `Format` (calling CamlinternalFormat.fmt_ebb_of_string, as
   the type checker does). Printf, Format, Scanf work.
-- [x] Step 15: `caml_hash` (hash.py), exact; exception ids allocated as in
+- [x] Step 15: `caml_hash` (runtime/hash.py), exact; exception ids allocated as in
   OCaml (checked through Hashtbl.hash).
-- [x] Step 16: Marshal (`marshal.py`, port of extern.c/intern.c): byte-
+- [x] Step 16: Marshal (`runtime/extern.py`, `runtime/intern.py`): byte-
   exact output. Compression is ignored, as by a runtime without zstd
   (the compiler asks for it when writing .cmi files).
 - [x] Step 17: float records (tag 254; "all fields float" is decided on
@@ -224,7 +230,7 @@ run_tests.py
   ~35 s): the fixpoint is reached, and the result is identical to the real
   ocamllex's output on lex/lexer.mll and on parsing/lexer.mll (the
   compiler's lexer, ~110 s). Ports of caml_lex_engine, caml_new_lex_engine
-  and caml_parse_engine (`prim_engines.py`).
+  and caml_parse_engine (`runtime/lexing.py`, `runtime/parsing.py`).
 - [x] Step 20: ocamlc runs in the interpreter (`bootstrap/ocamlc.py`:
   `prepare`, then `hello`, ~3 minutes): it compiles camlinternalFormatBasics,
   stdlib, std_exit and a hello world, links them, and ocamlrun (built from

@@ -6,7 +6,7 @@ patterns are compiled to Python closures (compiler.py).
 import collections
 import os
 
-from . import prims
+from . import prelude, prims
 from . import syntax as S
 from .values import (MISSING, PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block,
                      Functor, FunctorSig, LocPrim, Module, Signature,
@@ -652,7 +652,7 @@ def initial_env(units=None):
     prelude. `units`, if given, is the dict of the compilation units loaded
     so far (see driver.py): they are looked up after everything else."""
     vars = {}
-    for name, value in prims.prelude().items():
+    for name, value in prelude.prelude().items():
         if name[0].isupper():
             # e.g. "Array.get": component `get` of module Array
             module, name = name.split(".")
@@ -662,7 +662,7 @@ def initial_env(units=None):
     for c in PREDEFINED_CONSTRUCTORS:
         vars[CONSTRUCTOR + c.name] = c
     vars[CONSTRUCTOR + "Exit"] = Constructor("Exit", 0, 0,
-                                             slot=prims.EXIT_SLOT)
+                                             slot=prelude.EXIT_SLOT)
     vars[MODULE + "Lazy"].vars[CONSTRUCTOR + "Undefined"] = Constructor(
         "Undefined", 0, 0, slot=prims.UNDEFINED_SLOT)
     # type 'a ref = { mutable contents : 'a }

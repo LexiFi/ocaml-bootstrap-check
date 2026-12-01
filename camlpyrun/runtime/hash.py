@@ -1,12 +1,12 @@
-"""Hashing: caml_hash (Hashtbl.hash), a direct port of runtime/hash.c
+"""runtime/hash.c: caml_hash (Hashtbl.hash), a direct port
 (MurmurHash3-based). The result must be exactly the runtime's: it decides
 the order in which Hashtbl.iter and Hashtbl.fold see the bindings."""
 
 import math
 import struct
 
-from .prims import primitive
-from .values import (DOUBLE_ARRAY_TAG, FORWARD_TAG, OBJECT_TAG, Block, Int32,
+from ..prims import primitive
+from ..values import (DOUBLE_ARRAY_TAG, FORWARD_TAG, OBJECT_TAG, Block, Int32,
                      Int64, Nativeint)
 
 M32 = 0xFFFFFFFF
@@ -93,7 +93,7 @@ def header(tag, size):
     return ((size << 10) | tag) & M32
 
 
-@primitive("caml_hash")
+@primitive
 def caml_hash(count, limit, seed, obj):
     sz = limit if 0 <= limit <= HASH_QUEUE_SIZE else HASH_QUEUE_SIZE
     num = count
@@ -145,6 +145,6 @@ def caml_hash(count, limit, seed, obj):
     return final_mix(h) & 0x3FFFFFFF
 
 
-@primitive("caml_string_hash")
-def string_hash(seed, s):
+@primitive
+def caml_string_hash(seed, s):
     return final_mix(mix_string(seed & M32, s)) & 0x3FFFFFFF

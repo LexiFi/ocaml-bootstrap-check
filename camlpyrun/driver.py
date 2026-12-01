@@ -16,7 +16,7 @@ link order, before the program; std_exit.ml is linked last (it runs the
 at_exit functions, which flush the output channels).
 
 Without a standard library (stdlib_dir None), programs run with the small
-Python prelude of prims.py instead (used by unit tests).
+Python prelude of prelude.py instead (used by unit tests).
 """
 
 import os
@@ -28,7 +28,8 @@ from .eval import (MODULE, Env, LazyModule, coerce, eval_items,
                    eval_signature, initial_env, interface_module,
                    predefined_env)
 from . import eval as evaluator
-from . import prim_io, prims
+from . import prims
+from .runtime import sys as runtime_sys
 from .parser import parse_implementation, parse_interface
 from . import values
 from .values import Module, ocaml_string
@@ -304,7 +305,7 @@ def run_files(paths, stdlib=None, args=(), argv0=None):
     """Run the program made of the given .ml files, in that order, with the
     given command-line arguments (and program name `argv0`, by default
     that of the last file without extension)."""
-    prim_io.set_argv([argv0 or program_name(paths)] + list(args))
+    runtime_sys.set_argv([argv0 or program_name(paths)] + list(args))
     if stdlib is not None:
         program, sources = prepare(paths, stdlib)
         for path, text in sources:
