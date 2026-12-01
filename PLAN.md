@@ -256,8 +256,18 @@ run_tests.py
   the units placeholder of declare_interfaces forwards to the real
   module); fast paths for a closure or primitive applied to exactly its
   arguments without labels.
-  Next: compile the AST to Python closures (static scoping of local
-  variables, compiled patterns).
+- [x] Speed, part 3: expressions and patterns are compiled to Python
+  closures (`camlpyrun/compiler.py`): each node is examined once; tail
+  calls return a TailCall that `run` loops on; local variables are slots
+  of frames (Python lists, one per call), allocated when compiling; the
+  environment (modules, constructors, components of structures) is in a
+  slot too, and lookups in it are cached by environment (they do not
+  change once made). Loop bodies that create closures get a frame per
+  iteration. `tools/bench_ocamlc.py`: stdlib.mli 7.5 -> 3.2 s, stdlib.ml
+  13.5 -> 6.1 s (from the start of the speed work: 18.4 and 34.9 s).
+  A clean stage 1 build (step 21) takes 22 minutes instead of ~50 (stdlib
+  4, compiler 17), and is still byte-identical; stage 2 still reproduces
+  boot/ocamlc and boot/ocamllex.
 - [x] Step 21: `bootstrap/stage1.py` builds the standard
   library and ocamlc with the real Makefile in bootstrap/_build/stage1 (a
   clone of ocaml/), boot/ocamlc and boot/ocamllex being scripts that run
