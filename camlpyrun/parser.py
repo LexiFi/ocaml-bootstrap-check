@@ -291,9 +291,10 @@ class Parser:
                 bindings.append((name, mtype, mexpr))
                 if not self.accept("AND"):
                     return S.SRecModules(bindings)
-        if k == "MODULE" and self.kind(1) == "UIDENT":
+        if k == "MODULE" and self.kind(1) in ("UIDENT", "UNDERSCORE"):
+            # (module _ = M: evaluated for its effects, bound to no name)
             self.advance()
-            name = self.advance().value
+            name = self.advance().value or "_"
             mexpr = self.parse_module_binding_body("EQUAL")
             self.skip_attributes(("LBRACKETATAT",))
             return S.SModule(name, mexpr)
@@ -486,6 +487,17 @@ class Parser:
                 op = self.advance().value
                 name = "." + op + INDEX_BRACKETS[k1]
                 e = S.Apply(S.Var(name), [e, self.parse_index()])
+            elif k == "DOT" and self.at_qualified_index_operator():
+                # the same, from a module: e.M.%(i), e.M.N.%[i]
+                self.advance()
+                path = [self.advance().value]
+                while self.kind() == "DOT":
+                    self.advance()
+                    path.append(self.advance().value)
+                op = self.advance().value
+                name = "." + op + INDEX_BRACKETS[self.kind()]
+                e = S.Apply(S.Var(name, tuple(path)),
+                            [e, self.parse_index()])
             else:
                 return e
 
@@ -496,6 +508,17 @@ class Parser:
         e = self.parse_seq_expr()
         self.expect(close)
         return e
+
+    def at_qualified_index_operator(self):
+        """At `.M.N.%(`? (`.M` is lexed DOT UIDENT, `.%` DOTOP)"""
+        i = 1
+        while self.kind(i) == "UIDENT":
+            if self.kind(i + 1) == "DOTOP":
+                return self.kind(i + 2) in INDEX_BRACKETS
+            if self.kind(i + 1) != "DOT":
+                return False
+            i += 2
+        return False
 
     def at_field_label(self, i=0):
         """Is there a field label `f` or `M.N.f` at offset i?"""
@@ -1001,7 +1024,8 @@ class Parser:
         self.skip_attributes()              # e.g. let[@inline] ...
         if k == "LET":
             if self.accept("MODULE"):
-                name = self.expect("UIDENT").value
+                name = "_" if self.accept("UNDERSCORE") else \
+                    self.expect("UIDENT").value
                 mexpr = self.parse_module_binding_body("EQUAL")
                 self.expect("IN")
                 return S.LetModule(name, mexpr, self.parse_seq_expr())
@@ -1101,7 +1125,13 @@ class Parser:
     def parse_case(self):
         pat = self.parse_pattern()
         guard = self.parse_seq_expr() if self.accept("WHEN") else None
-        self.expect("MINUSGREATER")
+        arrow = self.expect("MINUSGREATER")
+        if self.kind() == "DOT":
+            # A refutation case `p -> .`: the type checker proved that no
+            # value matches p; it is never reached.
+            self.advance()
+            return S.Case(pat, guard, S.Assert(S.Construct("false", None),
+                                               location(arrow)))
         return S.Case(pat, guard, self.parse_seq_expr())
 
     def parse_let_bindings(self):
@@ -1890,18 +1920,18 @@ def make_fun(params, body):
 def is_index_getter(var):
     """Is the Var `var` the function `e1.(e2)` and the like stand for?
     (Array.get, String.get, or a user-defined indexing operator)"""
-    if var.path in (("Array",), ("String",)):
-        return var.name == "get"
-    return (var.path is None and var.name.startswith(".")
+    if var.path in (("Array",), ("String",)) and var.name == "get":
+        return True
+    return (var.name.startswith(".")
             and var.name[-2:] in INDEX_BRACKETS.values())
 
 
 def index_setter(var):
     """The setter for an indexing getter: `e1.(e2) <- e3` is
     `Array.set e1 e2 e3`, `e1.%(e2) <- e3` is `( .%()<- ) e1 e2 e3`."""
-    if var.path is not None:
+    if not var.name.startswith("."):
         return S.Var("set", var.path)
-    return S.Var(var.name + "<-")
+    return S.Var(var.name + "<-", var.path)
 
 
 def operator_name(tok):
