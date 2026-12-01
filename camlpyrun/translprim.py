@@ -111,7 +111,7 @@ def string_get(s, i):
 
 def bytes_set(s, i, c):
     check_index(s, i)
-    s[i] = c
+    s[i] = c & 0xFF   # (as C: the low 8 bits of an int; e.g. 5.1's Digest)
     return 0
 
 

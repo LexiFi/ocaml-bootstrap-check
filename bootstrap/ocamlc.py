@@ -73,11 +73,21 @@ INTERFACE_ONLY = ["parsing/asttypes.mli", "parsing/parsetree.mli",
 def sources():
     """The .ml files of ocamlc, in link order (as in the Makefile),
     preceded by the units that only have an interface."""
-    files = [path(f) for f in INTERFACE_ONLY if not os.path.exists(
-        path(f[:-1]))]
-    for f in make_variable("ocamlcommon_SOURCES") + \
-            make_variable("ocamlbytecomp_SOURCES") + \
-            make_variable("ocamlc_SOURCES"):
+    files = [path(f) for f in INTERFACE_ONLY if os.path.exists(path(f))
+             and not os.path.exists(path(f[:-1]))]
+    units = (make_variable("ocamlcommon_SOURCES")
+             + make_variable("ocamlbytecomp_SOURCES")
+             + make_variable("ocamlc_SOURCES"))
+    if not units:
+        # OCaml < 5.2: compilerlibs/Makefile.compilerlibs lists the
+        # compiled files (.cmo), and ocamlc_MODULES the main one
+        units = [f[:-len(".cmo")] + ".ml" for f in
+                 make_variable("COMMON") + make_variable("BYTECOMP")] + \
+            [f + ".ml" for f in make_variable("ocamlc_MODULES")]
+    if not units:
+        raise SystemExit("ocamlc.py: no list of ocamlc's sources in %s"
+                         % path("Makefile"))
+    for f in units:
         if f.endswith(".mli"):
             continue
         if f.endswith((".mll", ".mly")):
@@ -118,10 +128,12 @@ def prepare():
                          cwd=OCAML, check=True, capture_output=True,
                          text=True).stdout
     write("lambda/runtimedef.ml", out)
-    # Lexers: ocamllex -q, run in ocaml/ (as the build)
+    # Lexers: ocamllex -q, run in ocaml/ (as the build); bytecomp/
+    # byterntm.mll is new in OCaml 5.5
     for mll in ("parsing/lexer.mll", "bytecomp/byterntm.mll",
                 "tools/make_opcodes.mll"):
-        bootstrapped_ocamllex(["-q", mll], OCAML)
+        if os.path.exists(path(mll)):
+            bootstrapped_ocamllex(["-q", mll], OCAML)
     # bytecomp/opcodes.ml: tools/make_opcodes -opcodes < instruct.h
     with open(path("runtime/caml/instruct.h")) as stdin:
         out = subprocess.run(

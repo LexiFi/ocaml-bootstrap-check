@@ -174,6 +174,15 @@ def caml_sys_time(_):
 
 
 @primitive
+def caml_sys_time_include_children(include_children):
+    t = time.process_time()
+    if include_children:
+        children = os.times()
+        t += children.children_user + children.children_system
+    return t
+
+
+@primitive
 def caml_sys_random_seed(_):
     return make_array([int.from_bytes(os.urandom(4), "little")
                        for _ in range(12)])
