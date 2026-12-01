@@ -274,6 +274,16 @@ run_tests.py
   A clean stage 1 build (step 21) takes 22 minutes instead of ~50 (stdlib
   4, compiler 17), and is still byte-identical; stage 2 still reproduces
   boot/ocamlc and boot/ocamllex.
+- [x] `bootstrap/verify.py`: the whole chain on the commit checked out in
+  ocaml/ (configure, bootstrap ocamllex, prepare, stage 1, stage 2), with
+  a result: verified, mismatch, or unverified (camlpyrun could not get
+  through the sources). OCaml 5.5.2: verified, 25 minutes.
+- [x] Status page (`.github/workflows/bootstrap-status.yml`,
+  `tools/bootstrap_status.py`, `site/index.html`): every hour, look at the
+  last commit that changed boot/ocamlc on OCaml's trunk; if it was not
+  checked yet, check it with verify.py; publish the result on GitHub
+  Pages (branch gh-pages, one force-pushed commit; history.json keeps the
+  results, badge.json is a shields.io endpoint).
 - PyPy (tried with PyPy 3.11, December 2026): the tests pass (after
   raising the stack size limit of the process, which PyPy reads at
   startup), but it is not an option for the bootstrap. In PyPy, floats

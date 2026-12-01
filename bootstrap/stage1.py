@@ -56,7 +56,15 @@ def setup(boot=False):
         return 0
     if os.path.exists(STAGE1):
         shutil.rmtree(STAGE1)
-    if run(["git", "clone", "-q", OCAML, STAGE1]) != 0:
+    # The files of the commit checked out in ocaml/ (whatever its build
+    # products, and also for a partial clone)
+    os.makedirs(STAGE1)
+    archive = subprocess.Popen(["git", "-C", OCAML, "archive", "HEAD"],
+                               stdout=subprocess.PIPE)
+    extract = subprocess.run(["tar", "-x", "-C", STAGE1],
+                             stdin=archive.stdout)
+    archive.stdout.close()
+    if archive.wait() != 0 or extract.returncode != 0:
         return 1
     if not boot:
         for tool in ("ocamlc", "ocamllex"):

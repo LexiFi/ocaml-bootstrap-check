@@ -1,0 +1,102 @@
+# The status page of OCaml's bootstrap, on GitHub Pages (branch gh-pages):
+# is boot/ocamlc on OCaml's trunk verified, i.e. rebuilt from its sources
+# by camlpyrun (bootstrap/verify.py)? See tools/bootstrap_status.py.
+#
+# Every hour, this looks at trunk; when the last commit that changed
+# boot/ocamlc is not the one checked already (or a check could not be
+# made by an older version of camlpyrun), it checks it (an hour or two),
+# then publishes the result. The site is a single commit on gh-pages,
+# force-pushed (its history.json keeps the results).
+#
+# Setup (once): Settings > Pages > Build and deployment: "Deploy from a
+# branch", branch gh-pages, folder / (after the first run made it).
+
+name: Bootstrap status
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "OCaml commit to check (default: the last one that changed boot/ocamlc on trunk)"
+        required: false
+        default: ""
+      force:
+        description: "Check even if already checked"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bootstrap-status
+  cancel-in-progress: false
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}     # (tools/push_site.sh)
+    steps:
+      - name: Check out camlpyrun
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Fetch the published site
+        run: |
+          if git fetch --depth=1 origin gh-pages; then
+            git worktree add --detach published FETCH_HEAD
+          else
+            mkdir published
+          fi
+
+      - name: Fetch OCaml (trunk)
+        run: git clone --quiet --filter=blob:none --no-checkout https://github.com/ocaml/ocaml.git ocaml
+
+      - name: Plan
+        id: plan
+        run: |
+          python3 tools/bootstrap_status.py plan --upstream ocaml --site published \
+            --commit "${{ inputs.commit }}" ${{ inputs.force && '--force' || '' }} | tee -a "$GITHUB_OUTPUT"
+
+      - name: Publish "checking"
+        if: steps.plan.outputs.run == 'true'
+        run: |
+          python3 tools/bootstrap_status.py publish --site published --out site-out \
+            --upstream ocaml --commit "${{ steps.plan.outputs.commit }}" \
+            --trunk "${{ steps.plan.outputs.trunk }}" --checking \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          tools/push_site.sh site-out
+
+      - name: Verify
+        if: steps.plan.outputs.run == 'true'
+        run: |
+          git -C ocaml checkout --quiet --detach "${{ steps.plan.outputs.commit }}"
+          python3 bootstrap/verify.py -j 8 --json result.json --log verify.log
+
+      - name: Publish
+        if: always() && steps.plan.outcome == 'success'
+        run: |
+          if [ -f result.json ]; then
+            result="--result result.json --log verify.log"
+          elif [ "${{ steps.plan.outputs.run }}" = true ]; then
+            # the check itself failed (e.g. timeout): unverified
+            python3 -c 'import json, sys; json.dump({"state": "unverified", "commit": sys.argv[1], "failed_step": "workflow", "error": "the check did not finish (see the workflow run)"}, open("result.json", "w"))' "${{ steps.plan.outputs.commit }}"
+            result="--result result.json"
+          else
+            result=""
+          fi
+          python3 tools/bootstrap_status.py publish --site published --out site-out \
+            --upstream ocaml --commit "${{ steps.plan.outputs.commit }}" \
+            --trunk "${{ steps.plan.outputs.trunk }}" $result \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          tools/push_site.sh site-out

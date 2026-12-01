@@ -2,7 +2,9 @@
 build does it (make bootstrap), and we compare the result with the
 bootstrap compiler of the OCaml repository (boot/ocamlc, boot/ocamllex).
 
-    python3 bootstrap/stage2.py
+    python3 bootstrap/stage2.py [-j N]
+
+Exit status: 0 if identical, 1 if different, 2 if the build failed.
 
 In bootstrap/_build/stage2, a copy of bootstrap/_build/stage1 (see
 stage1.py: ocamlc and ocamllex built by the interpreted ocamlc), with the
@@ -36,10 +38,10 @@ def run(cmd, **kwargs):
 
 
 def main(argv):
-    jobs = 8
+    jobs = int(argv[2]) if argv[1:2] == ["-j"] else 8
     if not os.path.exists(os.path.join(STAGE1, "lex", "ocamllex")):
         print("build stage 1 first: python3 bootstrap/stage1.py")
-        return 1
+        return 2
     if os.path.exists(STAGE2):
         shutil.rmtree(STAGE2)
     shutil.copytree(STAGE1, STAGE2, symlinks=True)
@@ -49,7 +51,7 @@ def main(argv):
                     os.path.join(STAGE2, "boot", tool))
     start = time.time()
     if run(["make", "-j%d" % jobs, "coreboot"]) != 0:
-        return 1
+        return 2
     print("(%.0f s)" % (time.time() - start))
     status = 0
     for tool in ("ocamlc", "ocamllex"):

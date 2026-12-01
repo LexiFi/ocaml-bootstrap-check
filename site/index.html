@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OCaml Bootstrap Status</title>
+<meta name="description" content="Is the bootstrap compiler checked into OCaml's trunk (boot/ocamlc) reproducible from its sources?">
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --text: #1d2330;
+    --muted: #5b6475;
+    --line: #e3e6eb;
+    --link: #2557c8;
+    --verified: #12924f;
+    --verified-2: #1fbf6c;
+    --mismatch: #c62828;
+    --mismatch-2: #ef4b3f;
+    --unverified: #c26a06;
+    --unverified-2: #f0a020;
+    --checking: #2f5bd3;
+    --checking-2: #5b8cff;
+    --unknown: #5b6475;
+    --unknown-2: #8a93a6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11141a;
+      --card: #191d25;
+      --text: #e7eaf0;
+      --muted: #9aa3b4;
+      --line: #2a303b;
+      --link: #86a8ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  }
+  a { color: var(--link); }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+
+  /* The banner */
+  .banner {
+    --c1: var(--unknown); --c2: var(--unknown-2);
+    min-height: 62vh;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center;
+    padding: 48px 16px;
+    color: #fff;
+    background: radial-gradient(circle at 50% 35%, var(--c2), var(--c1) 70%);
+  }
+  .banner.verified   { --c1: var(--verified);   --c2: var(--verified-2); }
+  .banner.mismatch   { --c1: var(--mismatch);   --c2: var(--mismatch-2); }
+  .banner.unverified { --c1: var(--unverified); --c2: var(--unverified-2); }
+  .banner.checking   { --c1: var(--checking);   --c2: var(--checking-2); }
+  .eyebrow {
+    font-size: clamp(0.85rem, 2.2vw, 1.05rem);
+    letter-spacing: 0.18em; text-transform: uppercase; opacity: 0.85;
+    margin-bottom: 0.6em;
+  }
+  .mark {
+    font-size: clamp(3rem, 12vw, 6.5rem); line-height: 1;
+    width: 1.5em; height: 1.5em; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(255, 255, 255, 0.18);
+    margin-bottom: 0.25em;
+  }
+  .banner.checking .mark { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(0.9); opacity: 0.6; } }
+  h1 {
+    margin: 0;
+    font-size: clamp(3rem, 13vw, 8.5rem);
+    line-height: 1; font-weight: 900; letter-spacing: 0.02em;
+    text-shadow: 0 4px 24px rgba(0, 0, 0, 0.18);
+  }
+  .lede {
+    max-width: 38em; margin: 0.9em auto 0;
+    font-size: clamp(1.05rem, 2.6vw, 1.35rem);
+  }
+  .lede a { color: #fff; }
+
+  /* Below the banner */
+  main { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; }
+  section {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 20px 22px; margin-bottom: 20px;
+  }
+  h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .error {
+    white-space: pre-wrap; overflow-x: auto; max-height: 22em;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 12px; margin: 12px 0 0; font-size: 0.82em;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 0.95em; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .pill {
+    display: inline-block; padding: 1px 10px; border-radius: 999px;
+    color: #fff; font-weight: 700; font-size: 0.82em; white-space: nowrap;
+  }
+  .pill.verified { background: var(--verified); }
+  .pill.mismatch { background: var(--mismatch); }
+  .pill.unverified { background: var(--unverified); }
+  .pill.checking { background: var(--checking); }
+  .muted { color: var(--muted); }
+  .how p { margin: 0 0 10px; }
+  .how p:last-child { margin: 0; }
+  @media (max-width: 560px) {
+    dl { grid-template-columns: 1fr; gap: 0; }
+    dd { margin-bottom: 8px; }
+    .hide-narrow { display: none; }
+  }
+</style>
+</head>
+<body>
+<header class="banner" id="banner">
+  <div class="eyebrow">OCaml trunk &middot; bootstrap compiler</div>
+  <div class="mark" id="mark" aria-hidden="true">?</div>
+  <h1 id="headline">UNKNOWN</h1>
+  <p class="lede" id="lede">No result yet.</p>
+</header>
+
+<main>
+  <section id="details">
+    <h2>Details</h2>
+    <dl id="facts"></dl>
+    <pre class="error" id="error" hidden></pre>
+  </section>
+
+  <section id="history-section" hidden>
+    <h2>History</h2>
+    <table>
+      <thead><tr><th>Result</th><th>Bootstrap commit</th><th class="hide-narrow">Committed</th><th class="hide-narrow">Checked</th><th></th></tr></thead>
+      <tbody id="history"></tbody>
+    </table>
+  </section>
+
+  <section class="how">
+    <h2>How this works</h2>
+    <p>OCaml's repository contains its bootstrap compiler as bytecode
+    (<code>boot/ocamlc</code>, <code>boot/ocamllex</code>), made by
+    <code>make bootstrap</code>. Its sources are in the same repository, but
+    rebuilding them needs&hellip; an OCaml compiler.</p>
+    <p>This page rebuilds them without one. <a href="https://github.com/__REPOSITORY__">camlpyrun</a>
+    is an interpreter of OCaml written in Python: it runs the compiler's own
+    sources to compile the standard library and the compiler
+    (stage&nbsp;1), which then bootstraps itself with OCaml's Makefile
+    (<code>make coreboot</code>, stage&nbsp;2). The result is compared, byte for
+    byte, with the binaries of the last commit that changed
+    <code>boot/ocamlc</code> on trunk. The checked-in binaries are never run.</p>
+    <p>What is trusted: Python, the C compiler (for the runtime,
+    <code>ocamlrun</code>), the sources, and the machine doing the check
+    (GitHub Actions). <strong>Verified</strong>: rebuilt and identical.
+    <strong>Mismatch</strong>: rebuilt and different. <strong>Not
+    verified</strong>: the checker could not get through these sources
+    (it supports what OCaml uses up to a point, and new versions may need
+    work on it); nothing is known about the binaries.</p>
+  </section>
+</main>
+
+<script id="status-data" type="application/json">__STATUS__</script>
+<script id="history-data" type="application/json">__HISTORY__</script>
+<script>
+(function () {
+  "use strict";
+  var REPO = "https://github.com/ocaml/ocaml";
+  function data(id) {
+    try { return JSON.parse(document.getElementById(id).textContent); }
+    catch (e) { return null; }
+  }
+  var status = data("status-data") || {};
+  var history = data("history-data") || [];
+
+  var STATES = {
+    verified: { mark: "✔", title: "VERIFIED",
+      lede: "The bootstrap compiler on OCaml's trunk was rebuilt from its sources, without using it, and is identical." },
+    mismatch: { mark: "✘", title: "MISMATCH",
+      lede: "The bootstrap compiler on OCaml's trunk was rebuilt from its sources, and is different." },
+    unverified: { mark: "!", title: "NOT VERIFIED",
+      lede: "The checker could not rebuild these sources (it may need updating for this version of OCaml). Nothing is known about the binaries." },
+    checking: { mark: "…", title: "CHECKING",
+      lede: "A new bootstrap compiler landed on trunk; it is being rebuilt from its sources." }
+  };
+
+  function el(tag, attrs, children) {
+    var e = document.createElement(tag);
+    for (var k in attrs || {}) {
+      if (k === "text") e.textContent = attrs[k]; else e.setAttribute(k, attrs[k]);
+    }
+    (children || []).forEach(function (c) { e.appendChild(c); });
+    return e;
+  }
+  function text(s) { return document.createTextNode(s); }
+  function short(sha) { return sha ? sha.slice(0, 12) : "?"; }
+  function commitLink(sha) {
+    return el("a", { href: REPO + "/commit/" + sha, "class": "mono", text: short(sha) });
+  }
+  function ago(iso) {
+    if (!iso) return "";
+    var t = Date.parse(iso);
+    if (isNaN(t)) return iso;
+    var s = Math.max(0, (Date.now() - t) / 1000);
+    var units = [[86400 * 365, "year"], [86400 * 30, "month"], [86400, "day"], [3600, "hour"], [60, "minute"]];
+    for (var i = 0; i < units.length; i++) {
+      var n = Math.floor(s / units[i][0]);
+      if (n >= 1) return n + " " + units[i][1] + (n > 1 ? "s" : "") + " ago";
+    }
+    return "just now";
+  }
+  function date(iso) {
+    if (!iso) return "?";
+    var d = new Date(iso);
+    return isNaN(d) ? iso : d.toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  }
+  function when(iso) {
+    return el("span", { title: date(iso) }, [text(date(iso) + " "), el("span", { "class": "muted", text: "(" + ago(iso) + ")" })]);
+  }
+
+  // The banner
+  var state = STATES[status.state] ? status.state : null;
+  var banner = document.getElementById("banner");
+  if (state) {
+    banner.classList.add(state);
+    document.getElementById("mark").textContent = STATES[state].mark;
+    document.getElementById("headline").textContent = STATES[state].title;
+    document.getElementById("lede").textContent = STATES[state].lede;
+    document.title = "OCaml Bootstrap: " + STATES[state].title.toLowerCase();
+  }
+
+  // The details
+  var facts = document.getElementById("facts");
+  function fact(name, value) {
+    facts.appendChild(el("dt", { text: name }));
+    facts.appendChild(el("dd", {}, [typeof value === "string" ? text(value) : value]));
+  }
+  if (status.commit) {
+    fact("Bootstrap commit", el("span", {}, [commitLink(status.commit),
+      text(" " + (status.commit_subject || ""))]));
+    fact("Committed", when(status.commit_date));
+  }
+  ["ocamlc", "ocamllex"].forEach(function (tool) {
+    var b = (status.boot || {})[tool];
+    if (!b) return;
+    var parts = [el("span", { "class": "mono", text: "blob " + short(b.blob) })];
+    if (b.sha256) parts.push(el("span", { "class": "mono muted", text: " · sha256 " + b.sha256.slice(0, 16) + "…" }));
+    if (b.identical === true) parts.push(text(" · identical"));
+    if (b.identical === false) parts.push(el("strong", { text: " · rebuilt: sha256 " + (b.rebuilt_sha256 || "?").slice(0, 16) + "…" }));
+    fact("boot/" + tool, el("span", {}, parts));
+  });
+  if (status.finished) fact("Checked", when(status.finished));
+  else if (status.started) fact("Check started", when(status.started));
+  if (status.previous) {
+    fact("Previous result", el("span", {}, [
+      el("span", { "class": "pill " + status.previous.state, text: (STATES[status.previous.state] || {}).title || status.previous.state }),
+      text(" for "), commitLink(status.previous.commit)]));
+  }
+  if (status.trunk) {
+    fact("Trunk last looked at", el("span", {}, [commitLink(status.trunk.commit), text(", "), when(status.trunk.checked)]));
+  }
+  if (status.steps) {
+    var total = 0, list = [];
+    for (var k in status.steps) { total += status.steps[k]; list.push(k + " " + Math.round(status.steps[k] / 60) + " min"); }
+    fact("Duration", Math.round(total / 60) + " min (" + list.join(", ") + ")");
+  }
+  var links = [];
+  if (status.log) links.push(el("a", { href: status.log, text: "log" }));
+  if (status.run_url) links.push(el("a", { href: status.run_url, text: "workflow run" }));
+  if (status.camlpyrun_commit) links.push(el("a", { href: "https://github.com/__REPOSITORY__/commit/" + status.camlpyrun_commit, text: "checker " + status.camlpyrun_commit.slice(0, 7) }));
+  if (links.length) {
+    var span = el("span");
+    links.forEach(function (a, i) { if (i) span.appendChild(text(" · ")); span.appendChild(a); });
+    fact("More", span);
+  }
+  if (!facts.children.length) facts.appendChild(el("dd", { "class": "muted", text: "Nothing has been checked yet." }));
+  if (status.failed_step) {
+    var pre = document.getElementById("error");
+    pre.hidden = false;
+    pre.textContent = "Failed step: " + status.failed_step + "\n\n" + (status.error || "");
+  }
+
+  // The history
+  if (history.length) {
+    document.getElementById("history-section").hidden = false;
+    var body = document.getElementById("history");
+    history.forEach(function (h) {
+      var log = h.log ? el("a", { href: h.log, text: "log" }) : text("");
+      body.appendChild(el("tr", {}, [
+        el("td", {}, [el("span", { "class": "pill " + h.state, text: (STATES[h.state] || {}).title || h.state })]),
+        el("td", {}, [commitLink(h.commit), text(" "), el("span", { "class": "muted", text: h.commit_subject || "" })]),
+        el("td", { "class": "hide-narrow", text: date(h.commit_date) }),
+        el("td", { "class": "hide-narrow", text: date(h.finished) }),
+        el("td", {}, [log])
+      ]));
+    });
+  }
+})();
+</script>
+</body>
+</html>
