@@ -280,9 +280,8 @@ run_tests.py
   through the sources). OCaml 5.5.2: verified, 25 minutes.
 - [x] Status page (`.github/workflows/bootstrap-status.yml`,
   `tools/bootstrap_status.py`, `site/index.html`): every hour, look at the
-  last commit that changed boot/ocamlc on a branch of OCaml (OCAML_REF:
-  5.5 for now; trunk, 5.7 development, needs work, e.g. new syntax in its
-  stdlib); if it was not
+  last commit that changed boot/ocamlc on each branch of OCaml (trunk and
+  the 5.x branches, see "Multiple branches" below); if it was not
   checked yet, check it with verify.py; publish the result on GitHub
   Pages (branch gh-pages, one force-pushed commit; history.json keeps the
   results, badge.json is a shields.io endpoint).
@@ -466,6 +465,9 @@ boot/ocamlc and boot/ocamllex of 5.4.1 are byte-identical to upstream's.
 5. **Branch by branch:** trunk and 5.6 (the ones that change), then 5.2,
    5.1, 5.0 (`config.mlp`: `make -C utils config_main.ml` only uses sed).
    Each fix runs `verify_all.py` before it is committed.
+Steps 6 to 8 are done (2026-12-02); step 2 (several trees from one
+checkout) is not, the branches were checked in separate checkouts.
+
 6. **Status data:** status.json becomes `{"branches": {"trunk": {...},
    "5.5": {...}}}` (the current file migrates to "5.5"). history.json
    entries get a `ref`. One badge per branch, plus one overall.

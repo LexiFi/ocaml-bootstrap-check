@@ -17,8 +17,8 @@
     --verified-2: #1fbf6c;
     --mismatch: #c62828;
     --mismatch-2: #ef4b3f;
-    --unverified: #c26a06;
-    --unverified-2: #f0a020;
+    --unverified: #5f6b7d;
+    --unverified-2: #8a96a8;
     --checking: #2f5bd3;
     --checking-2: #5b8cff;
     --unknown: #5b6475;
@@ -111,6 +111,12 @@
   .pill.unverified { background: var(--unverified); }
   .pill.checking { background: var(--checking); }
   .muted { color: var(--muted); }
+  .card-head { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
+  .card-head h2 { margin: 0; font-size: 1.2rem; }
+  .card-note { margin: -4px 0 12px; color: var(--muted); }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--muted); }
+  details .error { margin-top: 8px; }
   .how p { margin: 0 0 10px; }
   .how p:last-child { margin: 0; }
   @media (max-width: 560px) {
@@ -122,23 +128,19 @@
 </head>
 <body>
 <header class="banner" id="banner">
-  <div class="eyebrow" id="eyebrow">OCaml &middot; bootstrap compiler</div>
+  <div class="eyebrow" id="eyebrow">OCaml &middot; bootstrap compilers</div>
   <div class="mark" id="mark" aria-hidden="true">?</div>
   <h1 id="headline">UNKNOWN</h1>
   <p class="lede" id="lede">No result yet.</p>
 </header>
 
 <main>
-  <section id="details">
-    <h2>Details</h2>
-    <dl id="facts"></dl>
-    <pre class="error" id="error" hidden></pre>
-  </section>
+  <div id="branches"></div>
 
   <section id="history-section" hidden>
     <h2>History</h2>
     <table>
-      <thead><tr><th>Result</th><th>Bootstrap commit</th><th class="hide-narrow">Committed</th><th class="hide-narrow">Checked</th><th></th></tr></thead>
+      <thead><tr><th>Result</th><th>Branch</th><th>Bootstrap commit</th><th class="hide-narrow">Committed</th><th class="hide-narrow">Checked</th><th></th></tr></thead>
       <tbody id="history"></tbody>
     </table>
   </section>
@@ -155,8 +157,8 @@
     (stage&nbsp;1), which then bootstraps itself with OCaml's Makefile
     (<code>make coreboot</code>, stage&nbsp;2). The result is compared, byte for
     byte, with the binaries of the last commit that changed
-    <code>boot/ocamlc</code> on the branch. The checked-in binaries are never
-    run.</p>
+    <code>boot/ocamlc</code> on each branch: trunk and the 5.x branches.
+    The checked-in binaries are never run.</p>
     <p>What is trusted: Python, the C compiler (for the runtime,
     <code>ocamlrun</code>), the sources, and the machine doing the check
     (GitHub Actions). <strong>Verified</strong>: rebuilt and identical.
@@ -164,6 +166,13 @@
     verified</strong>: the checker could not get through these sources
     (it supports what OCaml uses up to a point, and new versions may need
     work on it); nothing is known about the binaries.</p>
+    <p>Some releases (5.0.0, 5.2.1, 5.3.0, 5.4.0, 5.4.1) were bootstrapped
+    with an out-of-date <code>stdlib/sys.ml</code>, so their
+    <code>boot/ocamlc</code> carries the version string of an earlier
+    development snapshot. For those, the version string is read from the
+    binary and used for the rebuild; everything else must still be
+    identical. The branch says so (&ldquo;version string from the
+    binary&rdquo;).</p>
   </section>
 </main>
 
@@ -179,20 +188,27 @@
   }
   var status = data("status-data") || {};
   var history = data("history-data") || [];
-  var where = status.ref === "trunk" ? "OCaml's trunk"
-    : status.ref ? "OCaml " + status.ref : "OCaml";
-  document.getElementById("eyebrow").textContent =
-    (status.ref === "trunk" ? "OCaml trunk" : where) + " \u00b7 bootstrap compiler";
+  var all = status.branches || {};
+  function order(a, b) {
+    function key(r) { return r === "trunk" ? [0] : [1].concat(r.split(".").map(function (n) { return -parseInt(n, 10) || 0; })); }
+    var ka = key(a), kb = key(b);
+    for (var i = 0; i < Math.max(ka.length, kb.length); i++) {
+      if ((ka[i] || 0) !== (kb[i] || 0)) return (ka[i] || 0) - (kb[i] || 0);
+    }
+    return 0;
+  }
+  var refs = Object.keys(all).sort(order);
+  function name(ref) { return ref === "trunk" ? "trunk" : "OCaml " + ref; }
+  function names(list) {
+    var n = list.map(name);
+    return n.length <= 1 ? n.join("") : n.slice(0, -1).join(", ") + " and " + n[n.length - 1];
+  }
 
   var STATES = {
-    verified: { mark: "✔", title: "VERIFIED",
-      lede: "The bootstrap compiler of " + where + " was rebuilt from its sources, without using it, and is identical." },
-    mismatch: { mark: "✘", title: "MISMATCH",
-      lede: "The bootstrap compiler of " + where + " was rebuilt from its sources, and is different." },
-    unverified: { mark: "!", title: "NOT VERIFIED",
-      lede: "The checker could not rebuild these sources (it may need updating for this version of OCaml). Nothing is known about the binaries." },
-    checking: { mark: "…", title: "CHECKING",
-      lede: "The bootstrap compiler of " + where + " is being rebuilt from its sources, without using it." }
+    verified: { mark: "✔", title: "VERIFIED" },
+    mismatch: { mark: "✘", title: "MISMATCH" },
+    unverified: { mark: "!", title: "NOT VERIFIED" },
+    checking: { mark: "…", title: "CHECKING" }
   };
 
   function el(tag, attrs, children) {
@@ -229,67 +245,107 @@
     return el("span", { title: date(iso) }, [text(date(iso) + " "), el("span", { "class": "muted", text: "(" + ago(iso) + ")" })]);
   }
 
-  // The banner
-  var state = STATES[status.state] ? status.state : null;
-  var banner = document.getElementById("banner");
+  // The banner: all the branches together
+  var by = { verified: [], mismatch: [], unverified: [], checking: [] };
+  refs.forEach(function (r) { if (by[all[r].state]) by[all[r].state].push(r); });
+  var banner = document.getElementById("banner"), state = null, headline, lede;
+  if (by.mismatch.length) {
+    state = "mismatch"; headline = "MISMATCH";
+    lede = by.mismatch.length > 1
+      ? "The bootstrap compilers of " + names(by.mismatch) + " were rebuilt from their sources, and are different."
+      : "The bootstrap compiler of " + names(by.mismatch) + " was rebuilt from its sources, and is different.";
+  } else if (refs.length && by.verified.length === refs.length) {
+    state = "verified"; headline = "ALL VERIFIED";
+    lede = "The bootstrap compilers of " + names(refs) + " were rebuilt from their sources, without using them, and are identical.";
+  } else if (by.checking.length && by.verified.length + by.checking.length === refs.length) {
+    state = "checking"; headline = "CHECKING";
+    lede = (by.checking.length > 1
+      ? "The bootstrap compilers of " + names(by.checking) + " are being rebuilt from their sources, without using them."
+      : "The bootstrap compiler of " + names(by.checking) + " is being rebuilt from its sources, without using it.")
+      + (by.verified.length ? " " + names(by.verified) + (by.verified.length > 1 ? " are" : " is") + " verified." : "");
+  } else if (refs.length) {
+    state = "unverified"; headline = by.verified.length + " OF " + refs.length + " VERIFIED";
+    lede = (by.verified.length ? "Verified: " + names(by.verified) + ". " : "")
+      + (by.checking.length ? "Being checked: " + names(by.checking) + ". " : "")
+      + "Not verified: " + names(by.unverified) + ".";
+  }
   if (state) {
     banner.classList.add(state);
     document.getElementById("mark").textContent = STATES[state].mark;
-    document.getElementById("headline").textContent = STATES[state].title;
-    document.getElementById("lede").textContent = STATES[state].lede;
-    document.title = "OCaml Bootstrap: " + STATES[state].title.toLowerCase();
+    document.getElementById("headline").textContent = headline;
+    document.getElementById("lede").textContent = lede;
+    document.title = "OCaml Bootstrap: " + headline.toLowerCase();
   }
 
-  // The details
-  var facts = document.getElementById("facts");
-  function fact(name, value) {
-    facts.appendChild(el("dt", { text: name }));
-    facts.appendChild(el("dd", {}, [typeof value === "string" ? text(value) : value]));
+  // A card per branch
+  function pill(state) {
+    return el("span", { "class": "pill " + state, text: (STATES[state] || {}).title || state || "?" });
   }
-  if (status.commit) {
-    fact("Bootstrap commit", el("span", {}, [commitLink(status.commit),
-      text(" " + (status.commit_subject || ""))]));
-    fact("Committed", when(status.commit_date));
-  }
-  ["ocamlc", "ocamllex"].forEach(function (tool) {
-    var b = (status.boot || {})[tool];
-    if (!b) return;
-    var parts = [el("span", { "class": "mono", text: "blob " + short(b.blob) })];
-    if (b.sha256) parts.push(el("span", { "class": "mono muted", text: " · sha256 " + b.sha256.slice(0, 16) + "…" }));
-    if (b.identical === true) parts.push(text(" · identical"));
-    if (b.identical === false) parts.push(el("strong", { text: " · rebuilt: sha256 " + (b.rebuilt_sha256 || "?").slice(0, 16) + "…" }));
-    fact("boot/" + tool, el("span", {}, parts));
+  var container = document.getElementById("branches");
+  refs.forEach(function (ref) {
+    var s = all[ref];
+    var facts = el("dl");
+    function fact(label, value) {
+      facts.appendChild(el("dt", { text: label }));
+      facts.appendChild(el("dd", {}, [typeof value === "string" ? text(value) : value]));
+    }
+    var card = el("section", { id: "branch-" + ref }, [
+      el("div", { "class": "card-head" }, [el("h2", { text: name(ref) }), pill(s.state)])]);
+    if (s.state === "unverified") {
+      card.appendChild(el("p", { "class": "card-note", text: s.failed_step === "workflow"
+        ? "The check did not finish."
+        : "The checker does not handle these sources yet: nothing is known about the binaries." }));
+    }
+    card.appendChild(facts);
+    if (s.commit) {
+      fact("Bootstrap commit", el("span", {}, [commitLink(s.commit), text(" " + (s.commit_subject || ""))]));
+      if (s.commit_date) fact("Committed", when(s.commit_date));
+    }
+    ["ocamlc", "ocamllex"].forEach(function (tool) {
+      var b = (s.boot || {})[tool];
+      if (!b) return;
+      var parts = [el("span", { "class": "mono", text: "blob " + short(b.blob) })];
+      if (b.sha256) parts.push(el("span", { "class": "mono muted", text: " · sha256 " + b.sha256.slice(0, 16) + "…" }));
+      if (b.identical === true) parts.push(text(" · identical"));
+      if (b.identical === false) parts.push(el("strong", { text: " · rebuilt: sha256 " + (b.rebuilt_sha256 || "?").slice(0, 16) + "…" }));
+      fact("boot/" + tool, el("span", {}, parts));
+    });
+    if (s.version_from_binary) {
+      fact("Version string", el("span", {}, [el("span", { "class": "mono", text: s.version_from_binary }),
+        el("span", { "class": "muted", text: " (from the binary, which is older than its sources' VERSION)" })]));
+    }
+    if (s.finished) fact("Checked", when(s.finished));
+    else if (s.started) fact("Check started", when(s.started));
+    if (s.previous) {
+      fact("Previous result", el("span", {}, [pill(s.previous.state), text(" for "), commitLink(s.previous.commit)]));
+    }
+    if (s.branch) {
+      fact("Branch looked at", el("span", {}, [commitLink(s.branch.commit), text(", "), when(s.branch.checked)]));
+    }
+    if (s.steps) {
+      var total = 0, list = [];
+      var minutes = function (x) { return x < 60 ? Math.round(x) + " s" : Math.round(x / 60) + " min"; };
+      for (var k in s.steps) { total += s.steps[k]; list.push(k + " " + minutes(s.steps[k])); }
+      fact("Duration", minutes(total) + " (" + list.join(", ") + ")");
+    }
+    var links = [];
+    if (s.log) links.push(el("a", { href: s.log, text: "log" }));
+    if (s.run_url) links.push(el("a", { href: s.run_url, text: "workflow run" }));
+    if (s.camlpyrun_commit) links.push(el("a", { href: "https://github.com/__REPOSITORY__/commit/" + s.camlpyrun_commit, text: "checker " + s.camlpyrun_commit.slice(0, 7) }));
+    if (links.length) {
+      var span = el("span");
+      links.forEach(function (a, i) { if (i) span.appendChild(text(" · ")); span.appendChild(a); });
+      fact("More", span);
+    }
+    if (s.failed_step) {
+      card.appendChild(el("details", {}, [
+        el("summary", { text: "Failed step: " + s.failed_step }),
+        el("pre", { "class": "error", text: s.error || "" })]));
+    }
+    container.appendChild(card);
   });
-  if (status.finished) fact("Checked", when(status.finished));
-  else if (status.started) fact("Check started", when(status.started));
-  if (status.previous) {
-    fact("Previous result", el("span", {}, [
-      el("span", { "class": "pill " + status.previous.state, text: (STATES[status.previous.state] || {}).title || status.previous.state }),
-      text(" for "), commitLink(status.previous.commit)]));
-  }
-  if (status.branch) {
-    fact("Branch " + status.branch.name + " looked at", el("span", {}, [commitLink(status.branch.commit), text(", "), when(status.branch.checked)]));
-  }
-  if (status.steps) {
-    var total = 0, list = [];
-    function minutes(s) { return s < 60 ? Math.round(s) + " s" : Math.round(s / 60) + " min"; }
-    for (var k in status.steps) { total += status.steps[k]; list.push(k + " " + minutes(status.steps[k])); }
-    fact("Duration", minutes(total) + " (" + list.join(", ") + ")");
-  }
-  var links = [];
-  if (status.log) links.push(el("a", { href: status.log, text: "log" }));
-  if (status.run_url) links.push(el("a", { href: status.run_url, text: "workflow run" }));
-  if (status.camlpyrun_commit) links.push(el("a", { href: "https://github.com/__REPOSITORY__/commit/" + status.camlpyrun_commit, text: "checker " + status.camlpyrun_commit.slice(0, 7) }));
-  if (links.length) {
-    var span = el("span");
-    links.forEach(function (a, i) { if (i) span.appendChild(text(" · ")); span.appendChild(a); });
-    fact("More", span);
-  }
-  if (!facts.children.length) facts.appendChild(el("dd", { "class": "muted", text: "Nothing has been checked yet." }));
-  if (status.failed_step) {
-    var pre = document.getElementById("error");
-    pre.hidden = false;
-    pre.textContent = "Failed step: " + status.failed_step + "\n\n" + (status.error || "");
+  if (!refs.length) {
+    container.appendChild(el("section", {}, [el("p", { "class": "muted", text: "Nothing has been checked yet." })]));
   }
 
   // The history
@@ -299,7 +355,8 @@
     history.forEach(function (h) {
       var log = h.log ? el("a", { href: h.log, text: "log" }) : text("");
       body.appendChild(el("tr", {}, [
-        el("td", {}, [el("span", { "class": "pill " + h.state, text: (STATES[h.state] || {}).title || h.state })]),
+        el("td", {}, [pill(h.state)]),
+        el("td", { text: h.ref || "" }),
         el("td", {}, [commitLink(h.commit), text(" "), el("span", { "class": "muted", text: h.commit_subject || "" })]),
         el("td", { "class": "hide-narrow", text: date(h.commit_date) }),
         el("td", { "class": "hide-narrow", text: date(h.finished) }),

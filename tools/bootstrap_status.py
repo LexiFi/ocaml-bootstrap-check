@@ -1,40 +1,56 @@
 """The status page of OCaml's bootstrap (see .github/workflows/
-bootstrap-status.yml): is boot/ocamlc on a branch of OCaml verified
-(rebuilt from the sources by bootstrap/verify.py)?
+bootstrap-status.yml): is boot/ocamlc on each branch of OCaml (trunk and
+the 5.x branches) verified, i.e. rebuilt from the sources by
+bootstrap/verify.py?
 
     python3 tools/bootstrap_status.py plan --upstream DIR --site DIR
-            [--ref BRANCH] [--commit SHA] [--force]
+            [--branches LIST] [--commit SHA] [--force]
 
-DIR (upstream): a clone of OCaml; DIR (site): the published site
-(possibly empty); BRANCH: the branch of OCaml (default: trunk). Prints,
-as `key=value` lines (for $GITHUB_OUTPUT): `head` (the commit of the
-branch), `commit` (the commit to check: the last one of the branch that
-changed boot/ocamlc, unless --commit), `run` (true if it must be
-checked: not checked yet, or checked by an older camlpyrun that could
-not verify it, or --force).
+DIR (upstream): a clone of OCaml (with its branches, origin/*); DIR
+(site): the published site (possibly empty); LIST: the branches to look
+at, separated by commas (default: trunk and every 5.x branch of the
+clone). Prints, as `key=value` lines (for $GITHUB_OUTPUT):
+`plan`, a JSON list with, for each branch, `ref`, `head` (its commit),
+`commit` (the commit to check: the last one of the branch that changed
+boot/ocamlc, or --commit, with a single branch) and `run` (true if it must
+be checked: not checked yet, or checked by an older camlpyrun that could
+not verify it, or --force); `matrix`, the branches to check (those with
+`run`), as a JSON list.
 
     python3 tools/bootstrap_status.py publish --site DIR --out DIR
-            --upstream DIR --commit SHA [--ref BRANCH] [--head SHA]
-            [--result FILE] [--log FILE] [--checking] [--run-url URL]
-            [--repository R]
+            --upstream DIR --plan FILE [--checking] [--results DIR]
+            [--run-url URL] [--repository R]
 
 Makes the site in --out from the published one (--site): index.html (from
-site/index.html), status.json, history.json, badge.json (for
-shields.io), logs/. With --result (written by verify.py), the result of a
-new check; with --checking, a check of --commit is in progress; otherwise
-only the date of the last look at the branch is updated. --repository: this
-repository on GitHub, OWNER/NAME (default: $GITHUB_REPOSITORY).
+site/index.html), status.json, history.json, badge.json (all branches)
+and badges/BRANCH.json (for shields.io), logs/. FILE: the plan (above).
+With --checking, the branches of the plan to check are being checked.
+Otherwise, the results are in DIR/BRANCH/result.json and verify.log
+(written by verify.py); a branch to check without a result is
+unverified (the check did not finish). For the other branches, only the
+date of the last look is updated. --repository: this repository on
+GitHub, OWNER/NAME (default: $GITHUB_REPOSITORY).
+
+status.json is {"branches": {BRANCH: STATUS}, "updated": DATE}, where
+STATUS is what verify.py writes (state, commit...) with `ref` and
+`branch` (the head of the branch and when it was looked at); history.json
+is a list of results, the most recent first, each with its `ref`.
 """
 
 import datetime
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMPLATE = os.path.join(ROOT, "site", "index.html")
+# The branches looked at when none is given (besides trunk)
+BRANCH = re.compile(r"5\.\d+")
+# The branch of the single-branch status.json, before there were several
+OLD_REF = "5.5"
 
 
 def git(repo, *args):
@@ -59,78 +75,167 @@ def camlpyrun_commit():
     return git(ROOT, "rev-parse", "HEAD")
 
 
-def plan(upstream, site, ref="trunk", commit=None, force=False):
-    head = git(upstream, "rev-parse", "origin/" + ref)
-    if not commit:
-        commit = git(upstream, "log", "-1", "--format=%H", head, "--",
-                     "boot/ocamlc")
+def branch_key(ref):
+    """trunk first, then the most recent version first."""
+    if ref == "trunk":
+        return (0,)
+    return (1,) + tuple(-int(n) if n.isdigit() else 0
+                        for n in ref.split("."))
+
+
+def branches(upstream):
+    """trunk and the 5.x branches of the clone."""
+    refs = git(upstream, "for-each-ref", "--format=%(refname:short)",
+               "refs/remotes/origin").split()
+    names = [r[len("origin/"):] for r in refs if r.startswith("origin/")]
+    return sorted((n for n in names if n == "trunk" or BRANCH.fullmatch(n)),
+                  key=branch_key)
+
+
+def load_status(site):
+    """status.json and history.json of the site (those written for a
+    single branch are read as that of OLD_REF)."""
     status = load(os.path.join(site, "status.json"), {})
-    run = (force or status.get("commit") != commit
-           or status.get("state") in (None, "checking")
-           or (status.get("state") == "unverified"
-               and status.get("camlpyrun_commit") != camlpyrun_commit()))
-    return {"head": head, "commit": commit, "run": "true" if run
-            else "false"}
+    history = load(os.path.join(site, "history.json"), [])
+    if "branches" not in status:
+        ref = status.get("ref") or OLD_REF
+        status = {"branches": {ref: status} if status.get("state") else {}}
+        for h in history:
+            h.setdefault("ref", ref)
+    return status, history
+
+
+def plan(upstream, site, refs=None, commit=None, force=False):
+    refs = refs or branches(upstream)
+    if commit and len(refs) != 1:
+        raise SystemExit("--commit: with a single branch")
+    status, _ = load_status(site)
+    result = []
+    for ref in refs:
+        head = git(upstream, "rev-parse", "origin/" + ref)
+        check = commit or git(upstream, "log", "-1", "--format=%H", head,
+                              "--", "boot/ocamlc")
+        s = status["branches"].get(ref, {})
+        run = (force or s.get("commit") != check
+               or s.get("state") in (None, "checking")
+               or (s.get("state") == "unverified"
+                   and s.get("camlpyrun_commit") != camlpyrun_commit()))
+        result.append({"ref": ref, "head": head, "commit": check,
+                       "run": run})
+    return result
 
 
 BADGE = {"verified": ("verified", "brightgreen"),
          "mismatch": ("MISMATCH", "red"),
-         "unverified": ("not verified", "orange"),
+         "unverified": ("not verified", "lightgrey"),
          "checking": ("checking", "blue")}
 
 
-def publish(site, out, upstream, commit, ref="trunk", head=None,
-            result=None, log=None, checking=False, run_url=None,
-            repository=None):
-    status = load(os.path.join(site, "status.json"), {})
-    history = load(os.path.join(site, "history.json"), [])
+def badge(label, message, color):
+    return {"schemaVersion": 1, "label": label, "message": message,
+            "color": color}
+
+
+def overall_badge(statuses):
+    """One badge for all the branches. A branch being checked counts with
+    its previous result, if any."""
+    states = [s.get("state") if s.get("state") != "checking"
+              else (s.get("previous") or {}).get("state", "checking")
+              for s in statuses]
+    label = "OCaml bootstrap"
+    if not states:
+        return badge(label, "unknown", "lightgrey")
+    if "mismatch" in states:
+        return badge(label, "MISMATCH", "red")
+    verified = states.count("verified")
+    if verified == len(states):
+        return badge(label, "verified", "brightgreen")
+    return badge(label, "%d/%d verified" % (verified, len(states)),
+                 "yellowgreen" if verified else "lightgrey")
+
+
+def checking_status(upstream, commit, previous, run_url):
+    status = {
+        "state": "checking", "commit": commit,
+        "commit_date": git(upstream, "log", "-1", "--format=%cI", commit),
+        "commit_subject": git(upstream, "log", "-1", "--format=%s", commit),
+        "boot": {tool: {"blob": git(upstream, "rev-parse",
+                                    "%s:boot/%s" % (commit, tool))}
+                 for tool in ("ocamlc", "ocamllex")},
+        "camlpyrun_commit": camlpyrun_commit(),
+        "started": now(), "run_url": run_url}
+    if previous.get("state") in ("verified", "mismatch", "unverified"):
+        status["previous"] = {k: previous.get(k) for k in (
+            "state", "commit", "commit_date")}
+    return status
+
+
+HISTORY_KEYS = ("ref", "state", "commit", "commit_date", "commit_subject",
+                "boot", "finished", "log", "run_url", "failed_step",
+                "version_from_binary")
+
+
+def publish(site, out, upstream, plan_file, checking=False, results=None,
+            run_url=None, repository=None):
+    status, history = load_status(site)
+    entries = load(plan_file, None)
+    if entries is None:
+        raise SystemExit("no plan in %s" % plan_file)
     if os.path.exists(out):
         shutil.rmtree(out)
     os.makedirs(os.path.join(out, "logs"))
+    os.makedirs(os.path.join(out, "badges"))
     if os.path.isdir(os.path.join(site, "logs")):
         for name in os.listdir(os.path.join(site, "logs")):
             shutil.copy(os.path.join(site, "logs", name),
                         os.path.join(out, "logs", name))
-    if result is not None:
-        status = load(result, None)
-        if status is None:
-            raise SystemExit("no result in %s" % result)
-        if log is not None and os.path.exists(log):
-            name = "%s.log" % status["commit"][:12]
-            shutil.copy(log, os.path.join(out, "logs", name))
-            status["log"] = "logs/" + name
-        status["run_url"] = run_url
-        history = [h for h in history if h.get("commit") != status["commit"]]
-        history.insert(0, {k: status.get(k) for k in (
-            "state", "commit", "commit_date", "commit_subject", "boot",
-            "finished", "log", "run_url", "failed_step")})
-    elif checking:
-        previous = status
-        status = {
-            "state": "checking", "commit": commit,
-            "commit_date": git(upstream, "log", "-1", "--format=%cI",
-                               commit),
-            "commit_subject": git(upstream, "log", "-1", "--format=%s",
-                                  commit),
-            "boot": {tool: {"blob": git(upstream, "rev-parse",
-                                        "%s:boot/%s" % (commit, tool))}
-                     for tool in ("ocamlc", "ocamllex")},
-            "camlpyrun_commit": camlpyrun_commit(),
-            "started": now(), "run_url": run_url}
-        if previous.get("state") in ("verified", "mismatch", "unverified"):
-            status["previous"] = {k: previous.get(k) for k in (
-                "state", "commit", "commit_date")}
-    status["ref"] = ref
-    if head is not None:
-        status["branch"] = {"name": ref, "commit": head, "checked": now()}
+    for entry in entries:
+        ref, commit = entry["ref"], entry["commit"]
+        s = status["branches"].get(ref, {})
+        if entry["run"] and checking:
+            s = checking_status(upstream, commit, s, run_url)
+        elif entry["run"]:
+            directory = os.path.join(results or "", ref)
+            result = load(os.path.join(directory, "result.json"), None)
+            if result is None:
+                result = {"state": "unverified", "commit": commit,
+                          "failed_step": "workflow",
+                          "error": "the check did not finish (see the "
+                                   "workflow run)"}
+                for k in ("commit_date", "commit_subject", "boot",
+                          "camlpyrun_commit", "started"):
+                    if s.get("commit") == commit and k in s:
+                        result[k] = s[k]
+                result["finished"] = now()
+            log = os.path.join(directory, "verify.log")
+            if os.path.exists(log):
+                name = "%s-%s.log" % (ref, commit[:12])
+                shutil.copy(log, os.path.join(out, "logs", name))
+                result["log"] = "logs/" + name
+            result["run_url"] = run_url
+            s = result
+            s["ref"] = ref
+            history = [h for h in history
+                       if (h.get("ref"), h.get("commit")) != (ref, commit)]
+            history.insert(0, {k: s.get(k) for k in HISTORY_KEYS
+                               if s.get(k) is not None})
+        s["ref"] = ref
+        s["branch"] = {"name": ref, "commit": entry["head"],
+                       "checked": now()}
+        status["branches"][ref] = s
+    status["branches"] = {ref: status["branches"][ref] for ref in
+                          sorted(status["branches"], key=branch_key)}
+    status["updated"] = now()
     with open(os.path.join(out, "status.json"), "w") as f:
         json.dump(status, f, indent=2)
     with open(os.path.join(out, "history.json"), "w") as f:
         json.dump(history, f, indent=2)
-    message, color = BADGE.get(status.get("state"), ("unknown", "lightgrey"))
     with open(os.path.join(out, "badge.json"), "w") as f:
-        json.dump({"schemaVersion": 1, "label": "OCaml bootstrap",
-                   "message": message, "color": color}, f)
+        json.dump(overall_badge(list(status["branches"].values())), f)
+    for ref, s in status["branches"].items():
+        message, color = BADGE.get(s.get("state"), ("unknown", "lightgrey"))
+        with open(os.path.join(out, "badges", ref + ".json"), "w") as f:
+            json.dump(badge("OCaml %s bootstrap" % ref, message, color), f)
     with open(TEMPLATE) as f:
         page = f.read()
 
@@ -162,18 +267,18 @@ def main(argv):
             print(__doc__)
             return 2
     if command == "plan":
-        for key, value in plan(options["upstream"], options["site"],
-                               options.get("ref") or "trunk",
-                               options.get("commit") or None,
-                               "force" in flags).items():
-            print("%s=%s" % (key, value))
+        refs = [r.strip() for r in (options.get("branches") or "").split(",")
+                if r.strip()]
+        entries = plan(options["upstream"], options["site"], refs or None,
+                       options.get("commit") or None, "force" in flags)
+        print("plan=%s" % json.dumps(entries))
+        print("matrix=%s" % json.dumps(
+            [{"ref": e["ref"], "commit": e["commit"]}
+             for e in entries if e["run"]]))
     else:
         publish(options["site"], options["out"], options["upstream"],
-                options["commit"], options.get("ref") or "trunk",
-                options.get("head"),
-                options.get("result"), options.get("log"),
-                "checking" in flags, options.get("run_url"),
-                options.get("repository"))
+                options["plan"], "checking" in flags, options.get("results"),
+                options.get("run_url"), options.get("repository"))
     return 0
 
 
