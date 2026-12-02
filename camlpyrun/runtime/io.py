@@ -26,14 +26,15 @@ def os_error(e, path=None):
 
 
 class Channel:
-    __slots__ = ("fd", "buffer", "pos", "offset", "name", "closed")
+    """An in_channel or out_channel (a custom block in OCaml): a file
+    descriptor and a buffer, as in runtime/io.c."""
+    __slots__ = ("fd", "buffer", "pos", "offset", "closed")
 
     def __init__(self, fd):
         self.fd = fd
         self.buffer = bytearray()   # output: pending bytes; input: unread
         self.pos = 0                # input: position of the next byte
         self.offset = 0             # file offset of the start of the buffer
-        self.name = None
         self.closed = False
 
 
@@ -65,8 +66,7 @@ def caml_ml_open_descriptor_in(fd):
 
 @primitive
 def caml_ml_set_channel_name(ch, name):
-    ch.name = name
-    return 0
+    return 0            # (the runtime only uses it in some error messages)
 
 
 @primitive
@@ -133,6 +133,8 @@ def caml_ml_output_char(ch, c):
 def caml_ml_output_int(ch, n):
     check_open(ch)
     ch.buffer += (n & 0xFFFFFFFF).to_bytes(4, "big")
+    if len(ch.buffer) >= BUFFER_SIZE:
+        flush_channel(ch)
     return 0
 
 

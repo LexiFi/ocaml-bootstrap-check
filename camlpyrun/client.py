@@ -5,8 +5,10 @@
 runs the server's program with the given arguments, in the current
 directory and environment, with this process's standard input, output and
 error; exits with the program's exit status. Kept small: it starts in a
-few tens of milliseconds. (main can also give the program name, its
-Sys.argv.(0).)
+few tens of milliseconds.
+
+From Python, main(argv, argv0) also sets the program name, Sys.argv.(0)
+(see bootstrap/bin/ocamlc).
 """
 
 import json

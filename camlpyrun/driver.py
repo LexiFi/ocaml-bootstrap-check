@@ -39,13 +39,19 @@ from .values import (Module, OCamlError, OCamlException,
 # program was when it failed (see execute)
 TRACE = bool(os.environ.get("CAMLPYRUN_TRACE"))
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_STDLIB = os.path.join(ROOT, "ocaml", "stdlib")
+# The sources of the standard library: ocaml/stdlib in this repository
+DEFAULT_STDLIB = runtime_sys.standard_library_default
 
 
 def read_source(path):
     with open(path, "rb") as f:
         return f.read().decode("latin-1")
+
+
+def register_unit(name, path):
+    """Record the source file of the unit `name`, for the disambiguation of
+    constructors (see disambiguate.visible_origins)."""
+    disambiguate.UNIT_FILES[name] = os.path.splitext(path)[0]
 
 
 def capitalize(name):
@@ -92,7 +98,7 @@ class Stdlib:
             return capitalize(basename)
         return "Stdlib__" + capitalize(basename)
 
-    def pervasives(self, basename):
+    def opens_stdlib(self, basename):
         """Is the unit compiled with Stdlib opened?"""
         return basename not in ("stdlib", "camlinternalFormatBasics")
 
@@ -169,10 +175,10 @@ class Program:
         # have used some).
         values.next_oo_id = 0
 
-    def initial_env(self, pervasives=True):
+    def initial_env(self, opens_stdlib=True):
         """The environment in which units are evaluated."""
         env = predefined_env(self.units)
-        if pervasives:
+        if opens_stdlib:
             env = Env(self.units[MODULE + "Stdlib"].vars, env)    # open
         return env
 
@@ -188,27 +194,27 @@ class Program:
             self.parsed[path] = (items, free_module_names(items))
         return self.parsed[path]
 
-    def load(self, path, text=None, name=None, pervasives=True):
+    def load(self, path, text=None, name=None, opens_stdlib=True):
         """Run the compilation unit of the .ml file `path`; return its
         module."""
         name = name or unit_name(path)
         if TRACE:
             print("[camlpyrun] loading %s (%s)" % (name, path),
                   file=sys.stderr, flush=True)
-        env = self.initial_env(pervasives)
+        env = self.initial_env(opens_stdlib)
         if text is None:
             text = read_source(path)
         if path.endswith(".mli"):
             # A unit with only an interface (e.g. type definitions): its
             # module is computed when first used (it can use units that
             # come later in the link order).
-            disambiguate.UNIT_FILES[name] = os.path.splitext(path)[0]
+            register_unit(name, path)
             module = LazyModule(lambda: interface_module(
                 self.parse(path, text)[0], env))
             self.units[MODULE + name] = module
             return module
         items, mentioned = self.parse(path, text)
-        disambiguate.UNIT_FILES[name] = os.path.splitext(path)[0]
+        register_unit(name, path)
         disambiguate.FILE_UNITS[path] = mentioned
         module = Module(eval_items(items, env, name)[1])
         interface = os.path.splitext(path)[0] + ".mli"
@@ -237,7 +243,7 @@ class Program:
             interface = os.path.splitext(path)[0] + ".mli"
             name = unit_name(path)
             if path.endswith(".ml"):
-                disambiguate.UNIT_FILES[name] = os.path.splitext(path)[0]
+                register_unit(name, path)
             if path.endswith(".ml") and os.path.exists(interface) and \
                     MODULE + name not in self.units:
                 text = read_source(interface)
@@ -259,11 +265,11 @@ class Program:
         def uses(basename):
             mentioned = self.parse(path_of(basename),
                                    stdlib.source(basename))[1]
-            return unit_uses(mentioned, stdlib.pervasives(basename))
+            return unit_uses(mentioned, stdlib.opens_stdlib(basename))
 
-        def unit_uses(mentioned, pervasives=True):
+        def unit_uses(mentioned, opens_stdlib=True):
             names = set(mentioned)
-            if pervasives:
+            if opens_stdlib:
                 names.add("Stdlib")
             return {aliases.get(n, n) for n in names} & set(index)
 
@@ -279,7 +285,7 @@ class Program:
         for basename, name in zip(stdlib.basenames, stdlib.unit_names):
             if name in needed:
                 self.load(path_of(basename), stdlib.source(basename), name,
-                          stdlib.pervasives(basename))
+                          stdlib.opens_stdlib(basename))
 
 
 def program_name(paths):

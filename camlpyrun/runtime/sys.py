@@ -199,18 +199,19 @@ def caml_sys_io_buffer_size(_):
 
 # -- The program's arguments --------------------------------------------------
 
-# The program's argv (set by the driver, see set_argv): as in the runtime,
-# a single array, which Sys.argv is.
-argv = [ocaml_string("camlpyrun")]
-argv_array = make_array(list(argv))
+# The program's arguments (set by the driver, see set_argv): as in the
+# runtime, a single array, which Sys.argv is; and its name.
+argv_array = make_array([ocaml_string("camlpyrun")])
+executable_name = argv_array.fields[0]
 
 
 def set_argv(args):
     """Set the program's arguments (args[0] is its name). The array of
     Sys.argv is updated in place, so that this works after the program's
     initialisation (see server.py)."""
-    argv[:] = [ocaml_string(a) for a in args]
-    argv_array.fields[:] = argv
+    global executable_name
+    argv_array.fields[:] = [ocaml_string(a) for a in args]
+    executable_name = argv_array.fields[0]
 
 
 @primitive
@@ -220,7 +221,7 @@ def caml_sys_argv(_):
 
 @primitive
 def caml_sys_executable_name(_):
-    return argv[0]
+    return executable_name
 
 
 @primitive
