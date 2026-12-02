@@ -180,7 +180,8 @@
     (stage&nbsp;1), which then bootstraps itself with OCaml's Makefile
     (<code>make coreboot</code>, stage&nbsp;2). The result is compared, byte for
     byte, with the binaries of the last commit that changed
-    <code>boot/ocamlc</code> on each branch: trunk and the 5.x branches.
+    <code>boot/ocamlc</code> on each branch: trunk and the 5.x branches
+    (from 5.1).
     The checked-in binaries are never run.</p>
     <p>What is trusted: Python, the C compiler (for the runtime,
     <code>ocamlrun</code>), the sources, and the machine doing the check
@@ -189,7 +190,7 @@
     verified</strong>: the checker could not get through these sources
     (it supports what OCaml uses up to a point, and new versions may need
     work on it); nothing is known about the binaries.</p>
-    <p>Some releases (5.0.0, 5.2.1, 5.3.0, 5.4.0, 5.4.1) were bootstrapped
+    <p>Some releases (5.2.1, 5.3.0, 5.4.0, 5.4.1) were bootstrapped
     with an out-of-date <code>stdlib/sys.ml</code>, so their
     <code>boot/ocamlc</code> carries the version string of an earlier
     development snapshot. For those, the version string is read from the

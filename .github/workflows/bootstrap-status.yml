@@ -1,5 +1,5 @@
 # The status page of OCaml's bootstrap, on GitHub Pages (branch gh-pages):
-# is boot/ocamlc on each branch of OCaml (trunk and the 5.x branches)
+# is boot/ocamlc on each branch of OCaml (trunk and the 5.x branches from 5.1)
 # verified, i.e. rebuilt from its sources by camlpyrun
 # (bootstrap/verify.py)? See tools/bootstrap_status.py.
 #
@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       branches:
-        description: "Branches of OCaml to look at, separated by commas (default: trunk and every 5.x)"
+        description: "Branches of OCaml to look at, separated by commas (default: trunk and every 5.x from 5.1)"
         required: false
         default: ""
       commit:

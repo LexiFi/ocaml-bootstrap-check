@@ -1,6 +1,6 @@
 """The status page of OCaml's bootstrap (see .github/workflows/
 bootstrap-status.yml): is boot/ocamlc on each branch of OCaml (trunk and
-the 5.x branches) verified, i.e. rebuilt from the sources by
+the 5.x branches from 5.1) verified, i.e. rebuilt from the sources by
 bootstrap/verify.py?
 
     python3 tools/bootstrap_status.py plan --upstream DIR --site DIR
@@ -9,7 +9,7 @@ bootstrap/verify.py?
 DIR (upstream): a clone of OCaml (with its branches, origin/*); DIR
 (site): the published site (possibly empty); LIST: the branches to look
 at, separated by commas (default: trunk and every 5.x branch of the
-clone). Prints, as `key=value` lines (for $GITHUB_OUTPUT):
+clone, from 5.1). Prints, as `key=value` lines (for $GITHUB_OUTPUT):
 `plan`, a JSON list with, for each branch, `ref`, `head` (its commit),
 `commit` (the commit to check: the last one of the branch that changed
 boot/ocamlc, or --commit, with a single branch) and `run` (true if it must
@@ -47,8 +47,9 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMPLATE = os.path.join(ROOT, "site", "index.html")
-# The branches looked at when none is given (besides trunk)
-BRANCH = re.compile(r"5\.\d+")
+# The branches looked at (besides trunk): 5.x from 5.1 (5.0 is not
+# supported, see PLAN.md)
+BRANCH = re.compile(r"5\.([1-9]\d*)")
 # The branch of the single-branch status.json, before there were several
 OLD_REF = "5.5"
 
@@ -88,8 +89,11 @@ def branches(upstream):
     refs = git(upstream, "for-each-ref", "--format=%(refname:short)",
                "refs/remotes/origin").split()
     names = [r[len("origin/"):] for r in refs if r.startswith("origin/")]
-    return sorted((n for n in names if n == "trunk" or BRANCH.fullmatch(n)),
-                  key=branch_key)
+    return sorted((n for n in names if supported(n)), key=branch_key)
+
+
+def supported(ref):
+    return ref == "trunk" or BRANCH.fullmatch(ref) is not None
 
 
 def load_status(site):
@@ -102,6 +106,10 @@ def load_status(site):
         status = {"branches": {ref: status} if status.get("state") else {}}
         for h in history:
             h.setdefault("ref", ref)
+    # (branches no longer looked at)
+    status["branches"] = {ref: s for ref, s in status["branches"].items()
+                          if supported(ref)}
+    history = [h for h in history if supported(h.get("ref"))]
     return status, history
 
 

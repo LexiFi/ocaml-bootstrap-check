@@ -370,7 +370,7 @@ boot/ocamlc), parsed and then run through `bootstrap/verify.py`:
 
 | Branch | Boot commit           | Survey (2026-12-01)               | Now (2026-12-02) |
 |--------|-----------------------|-----------------------------------|------------------|
-| 5.0    | e86f9e5 release 5.0.0 | prepare: config.ml from config.mlp | **verified** (version from the binary) |
+| 5.0    | e86f9e5 release 5.0.0 | prepare: config.ml from config.mlp | dropped (see below) |
 | 5.1    | bdda743 release 5.1.1 | stage 1, first stdlib file        | **verified** |
 | 5.2    | 85d9a7e release 5.2.1 | stage 1: disambiguation (`Keep`)  | **verified** (version from the binary) |
 | 5.3    | 1ccb919 release 5.3.0 | mismatch                          | **verified** (version from the binary) |
@@ -463,10 +463,17 @@ boot/ocamlc and boot/ocamllex of 5.4.1 are byte-identical to upstream's.
    fewer hints are needed (e.g. the 5.2 `Keep`: a `val` declaration over
    two lines).
 5. **Branch by branch:** trunk and 5.6 (the ones that change), then 5.2,
-   5.1, 5.0 (`config.mlp`: `make -C utils config_main.ml` only uses sed).
-   Each fix runs `verify_all.py` before it is committed. Done: all eight
-   branches verify (5.0 also needed its main unit, `BYTESTART`, and two
-   hints).
+   5.1. Each fix runs `verify_all.py` before it is committed. Done:
+   trunk and 5.1 to 5.6 verify.
+
+**5.0 is not supported** (decided 2026-12-02). It verified locally (with
+the version string of its binary, 5.0.0+dev12-2022-12-6), but needed
+code of its own: utils/config.ml from config.mlp, its main unit from
+`BYTESTART`, two hints, and, on GitHub's runners (GCC 15, C23 by
+default), its C runtime compiled as C17 (its primitives are declared
+`value (*)()`). That code was removed: 5.0 is end-of-life, and the
+oldest branch is the one most exposed to toolchain changes. The
+branches looked at are trunk and 5.x from 5.1.
 Steps 6 to 8 are done (2026-12-02); step 2 (several trees from one
 checkout) is not, the branches were checked in separate checkouts.
 

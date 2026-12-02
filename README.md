@@ -34,7 +34,7 @@ sources usually change after it, until the next bootstrap).
 
 The workflow `.github/workflows/bootstrap-status.yml` checks, every hour,
 whether the last commit that changed `boot/ocamlc` on each branch of OCaml
-(trunk and the 5.x branches, one job per branch to check) is verified,
+(trunk and the 5.x branches from 5.1, one job per branch to check) is verified,
 and publishes the results on GitHub Pages (branch `gh-pages`).
 `badge.json` is the badge of all the branches together,
 `badges/BRANCH.json` that of one branch. To set it up on a fork:

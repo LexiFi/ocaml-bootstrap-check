@@ -80,11 +80,9 @@ def sources():
              + make_variable("ocamlc_SOURCES"))
     if not units:
         # OCaml < 5.2: compilerlibs/Makefile.compilerlibs lists the
-        # compiled files (.cmo), and ocamlc_MODULES (BYTESTART in 5.0) the
-        # main one
+        # compiled files (.cmo), and ocamlc_MODULES the main one
         units = [f[:-len(".cmo")] + ".ml" for f in
-                 make_variable("COMMON") + make_variable("BYTECOMP")
-                 + make_variable("BYTESTART")] + \
+                 make_variable("COMMON") + make_variable("BYTECOMP")] + \
             [f + ".ml" for f in make_variable("ocamlc_MODULES")]
     if not units:
         raise SystemExit("ocamlc.py: no list of ocamlc's sources in %s"
@@ -103,15 +101,8 @@ def prepare():
     the rules of the Makefile, but with the bootstrapped ocamllex instead
     of boot/ocamllex and ocamllex programs run in the interpreter."""
     # utils/config.ml: config_main.ml, from configure's output
-    if os.path.exists(path("utils/config.generated.ml")):
-        write("utils/config.ml", read("utils/config.generated.ml")
-              + read("utils/config.common.ml"))
-    else:
-        # OCaml < 5.1: made from utils/config.mlp by the Makefile's rule
-        # (sed and cat)
-        subprocess.run(["make", "-s", "--no-print-directory", "-C", "utils",
-                        "config_main.ml"], cwd=OCAML, check=True)
-        write("utils/config.ml", read("utils/config_main.ml"))
+    write("utils/config.ml",
+          read("utils/config.generated.ml") + read("utils/config.common.ml"))
     # utils/domainstate.ml{,i}: preprocessed by cpp, by the Makefile's own
     # rule (only the C preprocessor; its options vary between versions)
     subprocess.run(["make", "-s", "--no-print-directory",
