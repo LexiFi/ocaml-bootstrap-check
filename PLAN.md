@@ -36,25 +36,20 @@ step 19), whose influence is checked away by a fixpoint.
 ## Layout
 
 ```
-camlpyrun/
-  __main__.py   CLI
-  lexer.py      tokens
-  syntax.py     AST node classes
-  parser.py     recursive descent + precedence climbing
-  values.py     Block, closures, exceptions, int63 helpers
-  eval.py       environments, constructors (disambiguation), modules
-  compiler.py   expressions and patterns compiled to Python closures
-  prims.py      the table of primitives: name -> Python function
-  translprim.py the primitives the compiler translates ("%addint"...)
-  runtime/      the primitives of the C runtime: one module per file of
-                ocaml/runtime/*.c (io.py for io.c...), one function per
-                primitive, named as in C (caml_ml_output...)
-  driver.py     load files in order, set Sys.argv, run
-  server.py,    the fork server (initialise a program once, run it
-  client.py     many times)
-tests/
+camlpyrun/      the interpreter (see camlpyrun/__init__.py for a reading
+                order: values, lexer, syntax, parser, env, disambiguate,
+                modules, compiler, prims/translprim/runtime, deps, driver,
+                __main__, server/client)
+bootstrap/      the bootstrap: ocamllex, stage 1, stage 2, verify.py
+tests/          program tests (NNN_name.ml and .expected) and unit tests
+tools/          development tools (benchmark, comparison with the real
+                lexer, the oracle for hints, the status page)
+site/           the status page
 run_tests.py
 ```
+
+(Until 2026-12-02, eval.py held environments, disambiguation and modules,
+now env.py, disambiguate.py and modules.py.)
 
 ## Steps
 

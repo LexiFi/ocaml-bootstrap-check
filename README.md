@@ -5,13 +5,20 @@ bootstrap the OCaml compiler without trusting an existing OCaml binary.
 
 It runs the compiler's own sources to build the standard library and the
 compiler (stage 1), which then bootstraps itself with OCaml's Makefile
-(stage 2). For OCaml 5.5, the result, `boot/ocamlc` and `boot/ocamllex`,
-is byte-identical to the bootstrap binaries checked into OCaml's
-repository: they are reproduced from the sources, without ever running
-them. What is trusted: Python (CPython 3.11 or later), the C compiler
+(stage 2). For OCaml's trunk and its branches 5.1 to 5.6, the result,
+`boot/ocamlc` and `boot/ocamllex`, is byte-identical to the bootstrap
+binaries checked into OCaml's repository: they are reproduced from the
+sources, without ever running them. What is trusted: Python (CPython 3.11 or later), the C compiler
 (for the runtime, `ocamlrun`), and the sources.
 
 See [PLAN.md](PLAN.md) for the design and the history of the project.
+
+## Reading the code
+
+The interpreter is in `camlpyrun/`. Its package docstring,
+[`camlpyrun/__init__.py`](camlpyrun/__init__.py), gives a reading order:
+each module starts with a docstring that says what it does and how it
+fits with the others. Run a program with `python3 -m camlpyrun FILE.ml`.
 
 ## Verifying OCaml's bootstrap binaries
 
