@@ -1,7 +1,7 @@
 """runtime/domain.c. There is only one domain."""
 
-from ..prims import OCamlError, primitive
-from ..values import EMPTY_ARRAY
+from ..prims import primitive
+from ..values import EMPTY_ARRAY, OCamlError
 
 # The domain-local state (Domain.DLS): see also %dls_get in translprim.py
 dls_state = [EMPTY_ARRAY]

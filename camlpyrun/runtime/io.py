@@ -7,16 +7,14 @@ descriptor when the buffer is full or flushed, input is read by chunks.
 import os
 
 from ..prims import alias, primitive
-from ..values import (Block, Int64, OCamlException, PREDEFINED_SLOTS,
-                      ocaml_string, predefined_exception)
+from ..values import Block, Int64, ocaml_string, predefined_exception
 
 BUFFER_SIZE = 65536         # IO_BUFFER_SIZE of the runtime
 
 
 def sys_error(message):
     """The exception Sys_error message (to raise)."""
-    return OCamlException(Block(0, [PREDEFINED_SLOTS["Sys_error"],
-                                    ocaml_string(message)]))
+    return predefined_exception("Sys_error", ocaml_string(message))
 
 
 def os_error(e, path=None):

@@ -13,8 +13,8 @@ This module has the table and what the primitives share.
 """
 
 
-from .values import (Block, OCamlError, OCamlException, PREDEFINED_SLOTS,
-                     Prim, exception_slot, ocaml_string)
+from .values import (OCamlError, OCamlException, Prim, exception_slot,
+                     ocaml_string, predefined_exception)
 
 PRIMITIVES = {}
 
@@ -70,7 +70,14 @@ UNDEFINED_SLOT = exception_slot("CamlinternalLazy.Undefined")
 
 
 def bool_value(b):
+    """The OCaml bool of a Python truth value."""
     return 1 if b else 0
+
+
+def check_index(seq, i):
+    """Bounds checking, for a string, bytes or the fields of a block."""
+    if not 0 <= i < len(seq):
+        raise invalid_argument("index out of bounds")
 
 
 # For debugging (CAMLPYRUN_TRACE=1): for each exception value raised, the
@@ -87,14 +94,12 @@ def raise_exception(exn):
 
 def invalid_argument(message):
     """The exception Invalid_argument message (to raise)."""
-    return OCamlException(Block(0, [PREDEFINED_SLOTS["Invalid_argument"],
-                                    ocaml_string(message)]))
+    return predefined_exception("Invalid_argument", ocaml_string(message))
 
 
 def failure(message):
     """The exception Failure message (to raise)."""
-    return OCamlException(Block(0, [PREDEFINED_SLOTS["Failure"],
-                                    ocaml_string(message)]))
+    return predefined_exception("Failure", ocaml_string(message))
 
 
 # The primitives, which register themselves here.

@@ -1,8 +1,8 @@
 """runtime/bigarray.c: just enough of bigarrays (Random keeps its state in
 one). Only the C layout (row-major, indices from 0)."""
 
-from ..prims import OCamlError, invalid_argument, primitive
-from ..values import Int32, Int64, Nativeint, wrap
+from ..prims import invalid_argument, primitive
+from ..values import Int32, Int64, Nativeint, OCamlError, wrap
 
 # Constructors of Bigarray.kind, in order.
 (FLOAT32, FLOAT64, INT8_SIGNED, INT8_UNSIGNED, INT16_SIGNED, INT16_UNSIGNED,

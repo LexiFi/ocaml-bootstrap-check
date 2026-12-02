@@ -250,7 +250,8 @@ PREDEFINED_SLOTS = {
 
 def predefined_exception(name, *args):
     """An OCamlException for a predefined exception: e.g.
-    predefined_exception("Failure", b"message")."""
+    predefined_exception("Failure", ocaml_string("message")) (see
+    prims.failure)."""
     slot = PREDEFINED_SLOTS[name]
     return OCamlException(Block(0, [slot] + list(args)) if args else slot)
 

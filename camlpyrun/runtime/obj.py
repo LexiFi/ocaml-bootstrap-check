@@ -1,9 +1,9 @@
 """runtime/obj.c: Obj, and lazy values (CamlinternalLazy)."""
 
-from ..prims import OCamlError, primitive
+from ..prims import primitive
 from ..values import (DOUBLE_ARRAY_TAG, EMPTY_ARRAY, FORCING_TAG, FORWARD_TAG,
                       LAZY_TAG, Block, BoxedInt, Closure, Functor, Module,
-                      Prim)
+                      OCamlError, Prim)
 
 INT_TAG = 1000
 CLOSURE_TAG = 247

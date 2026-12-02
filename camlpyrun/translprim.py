@@ -10,15 +10,14 @@ functions of the C runtime (runtime/).
 import math
 
 from . import prims
-from .prims import alias, invalid_argument, raise_exception
-from .runtime import bigarray, domain, ints as runtime_ints, str as runtime_str, \
-    sys as runtime_sys
+from .prims import alias, bool_value, check_index, raise_exception
+from .runtime import bigarray, domain
+from .runtime import ints as runtime_ints, str as runtime_str
+from .runtime import sys as runtime_sys
 from .runtime.array import caml_array_get, caml_array_set
-from .values import (FORCING_TAG, FORWARD_TAG, LAZY_TAG, Block,
-                     Int32, Int64, Nativeint, OCamlException, Prim,
-                     UNORDERED, compare, predefined_exception, wrap)
-
-bool_value = prims.bool_value
+from .values import (FORCING_TAG, FORWARD_TAG, LAZY_TAG, Block, Int32, Int64,
+                     Nativeint, OCamlError, OCamlException, Prim, UNORDERED,
+                     compare, predefined_exception, wrap)
 
 
 # -- Integers -----------------------------------------------------------------
@@ -100,11 +99,6 @@ def incr(block, delta):
     return 0
 
 
-def check_index(seq, i):
-    if not 0 <= i < len(seq):
-        raise invalid_argument("index out of bounds")
-
-
 def string_get(s, i):
     check_index(s, i)
     return s[i]
@@ -133,7 +127,7 @@ def obj_size(v):
         return len(v) // 8 + 1          # words, with the padding
     if type(v) is float:
         return 1
-    raise prims.OCamlError("Obj.size: unsupported value")
+    raise OCamlError("Obj.size: unsupported value")
 
 
 def obj_set_field(b, i, v):
@@ -239,18 +233,15 @@ def atomic_fetch_add_loc(loc, n):
 
 # -- The table ----------------------------------------------------------------
 
-get16, set16 = runtime_str.binary_access(2, None)
-get32, set32 = runtime_str.binary_access(4, Int32)
-get64, set64 = runtime_str.binary_access(8, Int64)
-
-
 def constant(value):
     """A primitive giving a constant of the platform (a 64-bit Unix,
     bytecode)."""
     return lambda _: value
 
 
-PRIMITIVES = {
+# name -> (arity, function): registered as primitives (prims.PRIMITIVES)
+# at the end of this module
+TRANSLATED = {
     # Integers
     "%addint": (2, lambda a, b: wrap(a + b)),
     "%subint": (2, lambda a, b: wrap(a - b)),
@@ -323,15 +314,24 @@ PRIMITIVES = {
     "%bytes_to_string": (1, lambda b: b),           # no copy, as in OCaml
     "%bytes_of_string": (1, lambda s: s),
     # Binary access to strings and bytes (little-endian, as on x86)
-    "%caml_string_get16": (2, get16), "%caml_string_get16u": (2, get16),
-    "%caml_string_get32": (2, get32), "%caml_string_get32u": (2, get32),
-    "%caml_string_get64": (2, get64), "%caml_string_get64u": (2, get64),
-    "%caml_bytes_get16": (2, get16), "%caml_bytes_get16u": (2, get16),
-    "%caml_bytes_get32": (2, get32), "%caml_bytes_get32u": (2, get32),
-    "%caml_bytes_get64": (2, get64), "%caml_bytes_get64u": (2, get64),
-    "%caml_bytes_set16": (3, set16), "%caml_bytes_set16u": (3, set16),
-    "%caml_bytes_set32": (3, set32), "%caml_bytes_set32u": (3, set32),
-    "%caml_bytes_set64": (3, set64), "%caml_bytes_set64u": (3, set64),
+    "%caml_string_get16": (2, runtime_str.caml_string_get16),
+    "%caml_string_get16u": (2, runtime_str.caml_string_get16),
+    "%caml_string_get32": (2, runtime_str.caml_string_get32),
+    "%caml_string_get32u": (2, runtime_str.caml_string_get32),
+    "%caml_string_get64": (2, runtime_str.caml_string_get64),
+    "%caml_string_get64u": (2, runtime_str.caml_string_get64),
+    "%caml_bytes_get16": (2, runtime_str.caml_string_get16),
+    "%caml_bytes_get16u": (2, runtime_str.caml_string_get16),
+    "%caml_bytes_get32": (2, runtime_str.caml_string_get32),
+    "%caml_bytes_get32u": (2, runtime_str.caml_string_get32),
+    "%caml_bytes_get64": (2, runtime_str.caml_string_get64),
+    "%caml_bytes_get64u": (2, runtime_str.caml_string_get64),
+    "%caml_bytes_set16": (3, runtime_str.caml_bytes_set16),
+    "%caml_bytes_set16u": (3, runtime_str.caml_bytes_set16),
+    "%caml_bytes_set32": (3, runtime_str.caml_bytes_set32),
+    "%caml_bytes_set32u": (3, runtime_str.caml_bytes_set32),
+    "%caml_bytes_set64": (3, runtime_str.caml_bytes_set64),
+    "%caml_bytes_set64u": (3, runtime_str.caml_bytes_set64),
     "%bswap16": (1, lambda n: ((n & 0xFF) << 8) | ((n >> 8) & 0xFF)),
     "%bswap_int32": (1, lambda n: Int32(int.from_bytes(
         (n.value & 0xFFFFFFFF).to_bytes(4, "little"), "big"))),
@@ -431,21 +431,21 @@ def boxed_int_primitives(prefix, cls):
 BOXED_INT_TYPES = [("int32", Int32), ("int64", Int64),
                    ("nativeint", Nativeint)]
 for _name, _cls in BOXED_INT_TYPES:
-    PRIMITIVES.update(boxed_int_primitives("%" + _name + "_", _cls))
+    TRANSLATED.update(boxed_int_primitives("%" + _name + "_", _cls))
     for _other, _other_cls in BOXED_INT_TYPES:
         if _other != _name:
             # e.g. %int64_of_int32, %int64_to_int32
-            PRIMITIVES["%%%s_of_%s" % (_name, _other)] = (
+            TRANSLATED["%%%s_of_%s" % (_name, _other)] = (
                 1, lambda a, cls=_cls: cls(a.value))
-            PRIMITIVES["%%%s_to_%s" % (_name, _other)] = (
+            TRANSLATED["%%%s_to_%s" % (_name, _other)] = (
                 1, lambda a, cls=_other_cls: cls(a.value))
 
 # Conversions with floats: %int64_of_float... (OCaml >= 5.6; before, the
 # C primitives caml_int64_of_float...)
 for _name, _ in BOXED_INT_TYPES:
     for _conversion in ("of_float", "to_float"):
-        PRIMITIVES["%%%s_%s" % (_name, _conversion)] = (1, getattr(
+        TRANSLATED["%%%s_%s" % (_name, _conversion)] = (1, getattr(
             runtime_ints, "caml_%s_%s" % (_name, _conversion)))
 
-for _name, (_arity, _fn) in PRIMITIVES.items():
+for _name, (_arity, _fn) in TRANSLATED.items():
     alias(_name, _fn, _arity)

@@ -1,24 +1,19 @@
 """runtime/array.c: arrays (Blocks of tag 0) and float arrays (tag 254;
 the empty array is EMPTY_ARRAY)."""
 
-from ..prims import alias, invalid_argument, primitive
+from ..prims import alias, check_index, invalid_argument, primitive
 from ..values import DOUBLE_ARRAY_TAG, EMPTY_ARRAY, Block, make_array
-
-
-def check_index(a, i):
-    if not 0 <= i < len(a.fields):
-        raise invalid_argument("index out of bounds")
 
 
 @primitive
 def caml_array_get(a, i):
-    check_index(a, i)
+    check_index(a.fields, i)
     return a.fields[i]
 
 
 @primitive
 def caml_array_set(a, i, v):
-    check_index(a, i)
+    check_index(a.fields, i)
     a.fields[i] = v
     return 0
 
