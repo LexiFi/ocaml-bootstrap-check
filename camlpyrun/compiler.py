@@ -343,13 +343,19 @@ class FunCode:
     without default value (`simple`), to slots 1, 2...; else with
     `binders`: (code of the default value or None, matcher, pattern, code
     of the environment for the matcher, post) for each (see bind_pattern
-    for post)."""
-    __slots__ = ("params", "labelled", "body", "size", "simple", "binders",
-                 "padding")
+    for post).
+
+    `plain_arity`: its number of parameters if none is labelled, else -1.
+    The common case, a closure not partially applied, without labels,
+    given exactly its arguments, is then `plain_arity == len(values)`
+    (see the fast paths of call, apply and compile_apply)."""
+    __slots__ = ("params", "labelled", "plain_arity", "body", "size",
+                 "simple", "binders", "padding")
 
     def __init__(self, params, body, sc):
         self.params = params
         self.labelled = any(p.label for p in params)
+        self.plain_arity = -1 if self.labelled else len(params)
         sc = sc.new_frame()
         frame = sc.frame
         self.simple = all(type(p.pat) is S.PVar and p.default is None
@@ -513,8 +519,8 @@ def call(f, values, labels, assignment, exprs, tail):
     frame = None
     while type(f) is Closure:
         fc = f.code
-        if labels is None and f.filled is None and not fc.labelled and \
-                len(values) == len(fc.params):
+        if labels is None and f.filled is None and \
+                fc.plain_arity == len(values):
             # Fast path: exactly its arguments, no labels
             frame, body = bind_params(fc, f.frame, values), fc.body
             values = []
@@ -541,8 +547,8 @@ def apply(f, values, labels=None):
     while True:
         if type(f) is Closure:
             fc = f.code
-            if labels is None and f.filled is None and not fc.labelled and \
-                    len(values) == len(fc.params):
+            if labels is None and f.filled is None and \
+                    fc.plain_arity == len(values):
                 return run(fc.body, bind_params(fc, f.frame, values))
             frame, body, values, labels = saturate(f, values, labels)
             if frame is None:
@@ -622,8 +628,7 @@ def compile_apply(expr, sc, tail):
             return g.fn(*values)
         if type(g) is Closure:
             fc = g.code
-            if g.filled is None and not fc.labelled and \
-                    len(values) == len(fc.params):
+            if g.filled is None and fc.plain_arity == len(values):
                 frame = bind_params(fc, g.frame, values)
                 return TailCall(fc.body, frame) if tail \
                     else run(fc.body, frame)
@@ -665,6 +670,8 @@ def compile_apply(expr, sc, tail):
             return general(values, g)
         return code
 
+    # One or two arguments, the most common cases: `general`, written out
+    # (this is the hottest code of the interpreter)
     if len(codes) == 1:
         a0, = codes
 
@@ -675,8 +682,7 @@ def compile_apply(expr, sc, tail):
             g = func_code(f)
             if type(g) is Closure:
                 fc = g.code
-                if g.filled is None and not fc.labelled and \
-                        len(fc.params) == 1:
+                if g.filled is None and fc.plain_arity == 1:
                     if fc.simple:
                         frame = [g.frame, value, *fc.padding]
                     else:
@@ -703,8 +709,7 @@ def compile_apply(expr, sc, tail):
                     return g.fn(values[0], second)
             elif type(g) is Closure:
                 fc = g.code
-                if g.filled is None and not fc.labelled and \
-                        len(fc.params) == 2:
+                if g.filled is None and fc.plain_arity == 2:
                     if fc.simple:
                         frame = [g.frame, values[0], second, *fc.padding]
                     else:
