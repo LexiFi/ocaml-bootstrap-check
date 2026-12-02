@@ -24,7 +24,7 @@ def caml_sys_exit(code):
     raise ProgramExit(code)
 
 
-# -- Files ---------------------------------------------------------------------------
+# -- Files --------------------------------------------------------------------
 
 # Constructors of Stdlib.open_flag, in order.
 OPEN_FLAGS = [os.O_RDONLY, os.O_WRONLY, os.O_APPEND, os.O_CREAT, os.O_TRUNC,
@@ -139,7 +139,7 @@ def caml_sys_isatty(ch):
     return 1 if os.isatty(ch.fd) else 0
 
 
-# -- The environment and the system -------------------------------------------------
+# -- The environment and the system -------------------------------------------
 
 @primitive
 def caml_sys_getenv(name):
@@ -197,7 +197,7 @@ def caml_sys_io_buffer_size(_):
     return BUFFER_SIZE
 
 
-# -- The program's arguments ---------------------------------------------------------
+# -- The program's arguments --------------------------------------------------
 
 # The program's argv (set by the driver, see set_argv): as in the runtime,
 # a single array, which Sys.argv is.
@@ -228,7 +228,7 @@ def caml_sys_proc_self_exe(_):
     return 0                                            # None
 
 
-# -- The standard library -----------------------------------------------------------
+# -- The standard library -----------------------------------------------------
 
 # The standard library directory that ocamlc defaults to (normally set when
 # linking the runtime). We use an absolute path: the stdlib sources, where

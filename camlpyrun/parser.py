@@ -144,7 +144,7 @@ class Parser:
         self.file = file
         self.pos = 0
 
-    # -- token helpers ---------------------------------------------------
+    # -- token helpers --------------------------------------------------------
 
     def relocate(self, node, opening):
         """Give `node` (in parentheses, or begin ... end) the location of
@@ -229,7 +229,7 @@ class Parser:
         self.expect("RPAREN")
         return operator_name(tok)
 
-    # -- structures ------------------------------------------------------
+    # -- structures -----------------------------------------------------------
 
     def parse_structure(self, end="EOF"):
         """Structure items, up to the token `end` (not consumed): a whole
@@ -325,7 +325,7 @@ class Parser:
             return S.SLet(rec, bindings)
         return S.SEval(self.parse_seq_expr())
 
-    # -- expressions -------------------------------------------------------
+    # -- expressions ----------------------------------------------------------
 
     def parse_seq_expr(self):
         """`e1; e2; ...` (a trailing `;` is allowed)."""
@@ -589,7 +589,8 @@ class Parser:
                     if self.accept("COLON"):
                         self.parse_core_type()
                     self.expect("RPAREN")
-                return S.LetOpen(S.MPath(tuple(names)), self.relocate(body, lparen))
+                return S.LetOpen(S.MPath(tuple(names)),
+                                 self.relocate(body, lparen))
             elif k1 in ("LBRACKET", "LBRACE", "LBRACKETBAR"):
                 self.advance()
                 return S.LetOpen(S.MPath(tuple(names)),
@@ -715,7 +716,7 @@ class Parser:
         self.pos -= 1
         self.error()
 
-    # -- module expressions --------------------------------------------------
+    # -- module expressions ---------------------------------------------------
 
     def parse_module_binding_body(self, sep):
         """After `module M` (or `let module M`): `(X : S) ... [: mtype] =
@@ -806,7 +807,7 @@ class Parser:
         path, possibly `with type ...` constraints."""
         return self.parse_module_type()
 
-    # -- module types and signatures -----------------------------------------
+    # -- module types and signatures ------------------------------------------
 
     def parse_ident(self):
         tok = self.advance()
@@ -1233,7 +1234,8 @@ class Parser:
                     self.parse_core_type()
                 default = self.parse_expr() if self.accept("EQUAL") else None
                 self.expect("RPAREN")
-                return S.Param(label, True, self.relocate(pat, lparen), default)
+                return S.Param(label, True, self.relocate(pat, lparen),
+                               default)
             return S.Param(label, optional, self.parse_simple_pattern())
         if self.kind() == "LPAREN":
             # ~(x : t), ?(x : t = e)
@@ -1251,7 +1253,7 @@ class Parser:
         return S.Param(name_tok.value, optional,
                        S.PVar(name_tok.value, location(name_tok)))
 
-    # -- patterns --------------------------------------------------------
+    # -- patterns -------------------------------------------------------------
 
     def parse_pattern(self):
         """A full pattern: `as` and below."""
@@ -1476,7 +1478,7 @@ class Parser:
         self.expect("RBRACE")
         return S.PRecord(fields, loc)
 
-    # -- type expressions (parsed and dropped) ----------------------------
+    # -- type expressions (parsed and dropped) --------------------------------
 
     # The functions parsing types return the parameters of the type, as
     # given by its arrows (for `external`): a list of (label, optional).
@@ -1618,7 +1620,7 @@ class Parser:
             elif tok.kind == "EOF":
                 self.error("unterminated object type")
 
-    # -- type declarations ---------------------------------------------------
+    # -- type declarations ----------------------------------------------------
 
     def parse_type_declarations(self):
         """After `type`: `[nonrec] decl and ... and decl`."""
@@ -1891,7 +1893,8 @@ def type_name(tokens):
         return None
     names = [tokens[-1].value]
     i = len(tokens) - 2
-    while i >= 1 and tokens[i].kind == "DOT" and tokens[i - 1].kind == "UIDENT":
+    while i >= 1 and tokens[i].kind == "DOT" and \
+            tokens[i - 1].kind == "UIDENT":
         names.insert(0, tokens[i - 1].value)
         i -= 2
     return tuple(names)

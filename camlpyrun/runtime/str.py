@@ -26,7 +26,7 @@ def caml_fill_bytes(s, ofs, length, c):
     return 0
 
 
-# -- Comparisons ------------------------------------------------------------
+# -- Comparisons --------------------------------------------------------------
 
 @primitive
 def caml_string_equal(a, b):
@@ -72,7 +72,7 @@ alias("caml_bytes_greaterthan", caml_string_greaterthan)
 alias("caml_bytes_greaterequal", caml_string_greaterequal)
 
 
-# -- Binary access (little-endian, as on x86) --------------------------------
+# -- Binary access (little-endian, as on x86) ---------------------------------
 
 def binary_access(size, box):
     """The functions reading and writing integers of `size` bytes in a

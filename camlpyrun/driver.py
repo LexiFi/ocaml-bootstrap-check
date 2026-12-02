@@ -312,7 +312,7 @@ def run_files(paths, stdlib, args=(), argv0=None):
     return program
 
 
-# -- Running a program: its exit status, errors ---------------------------------
+# -- Running a program: its exit status, errors -------------------------------
 
 def execute(action):
     """Run action(), which runs OCaml code; return the exit status of the

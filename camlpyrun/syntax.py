@@ -19,7 +19,7 @@ compiler, the location of an expression or pattern in parentheses (or begin
 from dataclasses import dataclass, field
 
 
-# -- Expressions ---------------------------------------------------------
+# -- Expressions --------------------------------------------------------------
 
 @dataclass(slots=True)
 class Const:
@@ -269,7 +269,7 @@ class Sequence:
     second: object
 
 
-# -- Patterns -------------------------------------------------------------
+# -- Patterns -----------------------------------------------------------------
 
 @dataclass(slots=True)
 class PAny:
@@ -412,7 +412,7 @@ class POr:
     loc: object = None
 
 
-# -- Type declarations ------------------------------------------------------
+# -- Type declarations --------------------------------------------------------
 #
 # Type expressions are parsed and dropped. Of type declarations, only what
 # matters at run time is kept: the constructors and record fields.
@@ -453,7 +453,7 @@ class TypeDecl:
     file: object = None             # the file declaring it
 
 
-# -- Module expressions --------------------------------------------------------
+# -- Module expressions -------------------------------------------------------
 
 @dataclass(slots=True)
 class MStruct:
@@ -496,7 +496,7 @@ class MUnpack:
     expr: object
 
 
-# -- Module types -----------------------------------------------------------
+# -- Module types -------------------------------------------------------------
 #
 # Of module types, only what matters at run time is kept: which components
 # a module of that type has (a signature hides the other ones, which
@@ -543,7 +543,7 @@ class MTAlias:
     names: tuple
 
 
-# -- Signature items ------------------------------------------------------------
+# -- Signature items ----------------------------------------------------------
 
 @dataclass(slots=True)
 class SigValue:
@@ -591,7 +591,7 @@ class SigOpen:
     names: tuple
 
 
-# -- Structure items --------------------------------------------------------
+# -- Structure items ----------------------------------------------------------
 
 @dataclass(slots=True)
 class SType:

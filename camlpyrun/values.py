@@ -111,7 +111,7 @@ def hash_variant(name):
 
 # -- Strings and floats -------------------------------------------------------
 
-# -- Boxed integers ---------------------------------------------------------
+# -- Boxed integers -----------------------------------------------------------
 
 class BoxedInt:
     """An int32, int64 or nativeint (a custom block in OCaml). Immutable."""
@@ -160,7 +160,7 @@ def boxed_int_of_literal(lit, cls):
     return None if n is None else cls(n)
 
 
-# -- Blocks ------------------------------------------------------------------
+# -- Blocks -------------------------------------------------------------------
 
 class Block:
     """A heap block: a tag (0..245) and a list of fields.
@@ -201,7 +201,7 @@ def make_array(values):
     return Block(0, values)
 
 
-# -- Exceptions ----------------------------------------------------------------
+# -- Exceptions ---------------------------------------------------------------
 
 class OCamlException(Exception):
     """An OCaml exception being raised; `value` is the exception value."""
@@ -288,7 +288,7 @@ def format_exception(exn):
     return "%s(%s)" % (name, ", ".join(shown))
 
 
-# -- Functions -------------------------------------------------------------
+# -- Functions ----------------------------------------------------------------
 
 # -- Modules ------------------------------------------------------------------
 
@@ -392,7 +392,7 @@ class Prim:
         self.args = args
 
 
-# -- Comparison -----------------------------------------------------------
+# -- Comparison ---------------------------------------------------------------
 
 UNORDERED = object()
 

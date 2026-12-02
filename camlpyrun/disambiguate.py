@@ -59,7 +59,7 @@ from .env import (ALL_CONSTRUCTORS, ALL_FIELDS, CONSTRUCTOR, EXCEPTION, FIELD,
 from .values import OCamlError
 
 
-# -- Constructors ---------------------------------------------------------------
+# -- Constructors -------------------------------------------------------------
 
 
 def constructor(env, name, hint=None, arity=None, where=None):
@@ -213,7 +213,7 @@ def visible_origins(where):
 
 
 
-# -- Constructors of the nodes of the syntax tree (cached) -----------------------
+# -- Constructors of the nodes of the syntax tree (cached) --------------------
 
 
 class ResolvedConstructor:
@@ -301,7 +301,7 @@ def argument_type(c, i):
 
 
 
-# -- Record fields ---------------------------------------------------------------
+# -- Record fields ------------------------------------------------------------
 
 
 def field(env, name, size=None):
@@ -353,7 +353,7 @@ def record_type(env, names, exact, size=None):
         ", ".join(names), "" if size is None else " and %d fields" % size))
 
 
-# -- Hints and the oracle ------------------------------------------------------
+# -- Hints and the oracle -----------------------------------------------------
 
 # Hints for type-directed disambiguation, where nothing else can tell which
 # constructor a name refers to (see load_hints): (constructor name, line,

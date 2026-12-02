@@ -157,7 +157,7 @@ def caml_nativeint_to_float(n):
     return float(n.value)
 
 
-# -- Bit counts (OCaml >= 5.6: Int.leading_zeros...) ---------------------------
+# -- Bit counts (OCaml >= 5.6: Int.leading_zeros...) --------------------------
 # On the 64-bit representation, as in C: clz of the tagged value (2n+1),
 # ctz of n with the top bit set (63 for 0), popcount of the 63 bits of n.
 

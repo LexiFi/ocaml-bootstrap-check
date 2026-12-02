@@ -47,8 +47,9 @@ from . import prims
 from . import syntax as S
 from .disambiguate import (annotation_hint, argument_type, constructor, field,
                            node_constructor, record_type)
-from .env import (ALL_FIELDS, MODULE, TYPE, Env, declare_extension_constructors,
-                  located_error, lookup_component, record_size)
+from .env import (ALL_FIELDS, MODULE, TYPE, Env,
+                  declare_extension_constructors, located_error,
+                  lookup_component, record_size)
 from .modules import eval_module_expr
 from .translprim import lazy_force
 from .values import (DOUBLE_ARRAY_TAG, FORCING_TAG, FORWARD_TAG, LAZY_TAG,
@@ -94,7 +95,7 @@ def run(code, frame):
     return result
 
 
-# -- Scopes (when compiling) ----------------------------------------------------
+# -- Scopes (when compiling) --------------------------------------------------
 
 
 class FrameScope:
@@ -274,7 +275,7 @@ def creates_closures(node):
     return contains(node, CLOSURES, CLOSURES_MEMO)
 
 
-# -- Entry points ---------------------------------------------------------
+# -- Entry points -------------------------------------------------------------
 
 COMPILED = {}       # id of a node -> (it, compiled code, frame size)
 
@@ -332,7 +333,7 @@ def compile(expr, sc, tail=False):
     return compiler(expr, sc, tail)
 
 
-# -- Functions --------------------------------------------------------------
+# -- Functions ----------------------------------------------------------------
 
 
 class FunCode:
@@ -390,7 +391,7 @@ def bind_params(fc, parent, values):
     return f
 
 
-# -- Labelled and optional arguments ----------------------------------------
+# -- Labelled and optional arguments ------------------------------------------
 #
 # Labelled and optional arguments are matched with parameters at run time,
 # following what the type checker does at compile time (collect_apply_args
@@ -579,7 +580,7 @@ def function(params, body, env):
     return Closure(fc, toplevel_frame(env, sc.frame.size))
 
 
-# -- Applications -------------------------------------------------------
+# -- Applications -------------------------------------------------------------
 
 # For debugging (CAMLPYRUN_TRACE=1): the last function applications
 # evaluated (their function, a Var); see also
@@ -755,7 +756,7 @@ def labelled_args(func_code, is_var, codes, labels, f):
     return func_code(f), values, None
 
 
-# -- Variables and constants ------------------------------------------------
+# -- Variables and constants --------------------------------------------------
 
 LOCATION_VALUES = {}
 
@@ -1048,7 +1049,8 @@ def record_builder(rexpr, sc):
         if record.unboxed:
             # a single field_code: the record is its value
             name, field_code, typed = fields[0]
-            return field_code(f, record.field_type(name)) if typed else field_code(f)
+            return field_code(f, record.field_type(name)) if typed \
+                else field_code(f)
         order = orders.get(record)
         if order is None:
             order = orders[record] = sorted(
@@ -1365,7 +1367,7 @@ def compile_lazy(expr, sc, tail):
     return lambda f: Block(LAZY_TAG, [Closure(fc, f)])
 
 
-# -- Let, match, try ------------------------------------------------------------
+# -- Let, match, try ----------------------------------------------------------
 
 
 def compile_bindings(rec, bindings, sc, loc=None):
@@ -1596,7 +1598,7 @@ COMPILERS = {
 }
 
 
-# -- Format strings -------------------------------------------------------------
+# -- Format strings -----------------------------------------------------------
 #
 # When the expected type of a string literal is a format type, the type
 # checker turns it into a format value `Format (fmt, "...")`

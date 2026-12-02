@@ -9,7 +9,7 @@ from ..values import Block, compare, ocaml_string
 from .ints import pad
 
 
-# -- Mathematical functions ------------------------------------------------------
+# -- Mathematical functions ---------------------------------------------------
 
 def c_math(f):
     """A C math function: out-of-domain arguments give nan, overflows inf,
@@ -129,7 +129,7 @@ def caml_float_compare(a, b):
     return compare(a, b, True)
 
 
-# -- Floats and strings ------------------------------------------------------------
+# -- Floats and strings -------------------------------------------------------
 
 RE_FLOAT_FORMAT = re.compile(r"%([-+ #0]*)(\d*)(?:\.(\d*))?([eEfFgGaA])$")
 

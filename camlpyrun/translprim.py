@@ -21,7 +21,7 @@ from .values import (FORCING_TAG, FORWARD_TAG, LAZY_TAG, Block,
 bool_value = prims.bool_value
 
 
-# -- Integers -------------------------------------------------------------------
+# -- Integers -----------------------------------------------------------------
 
 def div_int(a, b):
     """Division rounding toward zero, as in C."""
@@ -52,7 +52,7 @@ def div_by_zero_float(a, b):
     return -math.inf if negative else math.inf
 
 
-# -- Comparisons ----------------------------------------------------------------
+# -- Comparisons --------------------------------------------------------------
 
 def equal(a, b):
     return bool_value(compare(a, b, False) == 0)
@@ -88,7 +88,7 @@ def physical_equal(a, b):
     return bool_value(a is b)
 
 
-# -- Blocks, strings, arrays ------------------------------------------------------
+# -- Blocks, strings, arrays --------------------------------------------------
 
 def set_field0(block, value):
     block.fields[0] = value
@@ -141,7 +141,7 @@ def obj_set_field(b, i, v):
     return 0
 
 
-# -- Lazy values ------------------------------------------------------------------
+# -- Lazy values --------------------------------------------------------------
 
 def todo(_):
     """Fun.todo () (%todo, OCaml >= 5.6): raises Todo (file, line) of the
@@ -184,7 +184,7 @@ def lazy_force(v):
     return result
 
 
-# -- Atomics (one domain: plain operations) ------------------------------------------
+# -- Atomics (one domain: plain operations) -----------------------------------
 
 def atomic_exchange(r, v):
     old, r.fields[0] = r.fields[0], v
@@ -237,7 +237,7 @@ def atomic_fetch_add_loc(loc, n):
     return old
 
 
-# -- The table ------------------------------------------------------------------------
+# -- The table ----------------------------------------------------------------
 
 get16, set16 = runtime_str.binary_access(2, None)
 get32, set32 = runtime_str.binary_access(4, Int32)
@@ -393,7 +393,7 @@ PRIMITIVES = {
 }
 
 
-# -- int32, int64, nativeint: %int32_add, %int64_of_int32... -------------------------
+# -- int32, int64, nativeint: %int32_add, %int64_of_int32... ------------------
 
 def boxed_int_primitives(prefix, cls):
     """The %int32_*, %int64_* or %nativeint_* primitives."""

@@ -22,7 +22,7 @@ def shorts(table, signed=True):
     return entry[1]
 
 
-# -- Lexers ---------------------------------------------------------------------
+# -- Lexers -------------------------------------------------------------------
 
 # Fields of Lexing.lexbuf
 (REFILL_BUFF, LEX_BUFFER, LEX_BUFFER_LEN, LEX_ABS_POS, LEX_START_POS,

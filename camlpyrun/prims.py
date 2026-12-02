@@ -53,7 +53,7 @@ def lookup_primitive(name, arity):
     return Prim(name, arity, fn)
 
 
-# -- Shared by the primitives -----------------------------------------------
+# -- Shared by the primitives -------------------------------------------------
 
 # Applying an OCaml function value to a list of arguments: set by
 # compiler.py (to avoid a circular import); used by primitives that call

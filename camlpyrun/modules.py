@@ -17,7 +17,7 @@ from .env import (CONSTRUCTOR, EXCEPTION, FIELD, MODTYPE, MODULE, TYPE, Env,
 from .values import Functor, FunctorSig, LocPrim, Module, Signature, OCamlError
 
 
-# -- Structures -------------------------------------------------------------
+# -- Structures ---------------------------------------------------------------
 
 
 def eval_items(items, env, path):
@@ -151,7 +151,7 @@ def eval_rec_modules(bindings, env, path):
     return env
 
 
-# -- Module types ----------------------------------------------------------------
+# -- Module types -------------------------------------------------------------
 
 
 def eval_module_type(mtype, env):

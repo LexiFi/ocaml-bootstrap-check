@@ -102,7 +102,7 @@ def check_open(ch):
         raise sys_error("Bad file descriptor")
 
 
-# -- Output ----------------------------------------------------------------------
+# -- Output -------------------------------------------------------------------
 
 @primitive
 def caml_ml_output(ch, s, ofs, length):
@@ -203,7 +203,7 @@ def caml_channel_descriptor(ch):
     return ch.fd
 
 
-# -- Input ---------------------------------------------------------------------------
+# -- Input --------------------------------------------------------------------
 
 def refill(ch):
     """Read more input into the buffer; returns False at end of file."""

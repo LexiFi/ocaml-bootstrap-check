@@ -221,7 +221,7 @@ class Lexer:
         # out of range are not errors (see char_for_code)
         self.in_comment = False
 
-    # -- helpers --------------------------------------------------------
+    # -- helpers --------------------------------------------------------------
 
     def error(self, message, pos=None):
         if pos is None:
@@ -237,7 +237,7 @@ class Lexer:
         return Token(kind, value, self.file, line, start - bol,
                      self.pos - bol)
 
-    # -- main entry point ------------------------------------------------
+    # -- main entry point -----------------------------------------------------
 
     def next_token(self):
         """Return the next token, skipping blanks and comments."""
@@ -343,7 +343,7 @@ class Lexer:
 
         return self.lex_symbol(make, start)
 
-    # -- numbers ---------------------------------------------------------
+    # -- numbers --------------------------------------------------------------
 
     def lex_number(self, make, start):
         text = self.text
@@ -362,7 +362,7 @@ class Lexer:
             lit = lit[:-1]
         return make(kind, (lit, modifier), end)
 
-    # -- symbols ---------------------------------------------------------
+    # -- symbols --------------------------------------------------------------
 
     def lex_symbol(self, make, start):
         text = self.text
@@ -404,7 +404,7 @@ class Lexer:
             value = m.group()
         return make(kind, value, m.end())
 
-    # -- line directives -------------------------------------------------
+    # -- line directives ------------------------------------------------------
 
     def try_directive(self):
         """At a '#' at the beginning of a line: handle a line directive
@@ -420,7 +420,7 @@ class Lexer:
         self.line = int(m.group(1)) - 1
         return True
 
-    # -- characters and strings -------------------------------------------
+    # -- characters and strings -----------------------------------------------
 
     def char_value(self, m):
         nl, plain, backslash, dec, octal, hexa = m.groups()
@@ -479,7 +479,8 @@ class Lexer:
                     buf.append(chr(int(hexa, 16)))
                 else:
                     cp = int(uchar, 16)
-                    if len(uchar) > 6 or cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+                    if len(uchar) > 6 or cp > 0x10FFFF or \
+                            0xD800 <= cp <= 0xDFFF:
                         self.error("illegal \\u{%s} escape" % uchar, pos)
                     buf.append(utf8_encode(cp))
             elif c == "\n" or c == "\r":
@@ -516,7 +517,7 @@ class Lexer:
         return RE_NEWLINE.sub(lambda m: normalize_newline(m.group()),
                               contents)
 
-    # -- comments --------------------------------------------------------
+    # -- comments -------------------------------------------------------------
 
     def skip_comment(self):
         """Skip a (possibly nested) comment starting at self.pos."""
