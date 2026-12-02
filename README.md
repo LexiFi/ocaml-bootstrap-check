@@ -45,6 +45,10 @@ and publishes the results on GitHub Pages (branch `gh-pages`).
    folder `/`.
 
 The page is `site/index.html`, filled in by `tools/bootstrap_status.py`.
+The checks only publish data (`status.json`, `history.json`, badges,
+logs), which the page loads; the page is deployed by
+`.github/workflows/bootstrap-site.yml` when a push changes it (a minute,
+without waiting for a check).
 
 ## Tests
 

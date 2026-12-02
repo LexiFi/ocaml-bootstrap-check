@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- loads status.json -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -202,19 +203,30 @@
   </details>
 </main>
 
-<script id="status-data" type="application/json">__STATUS__</script>
-<script id="history-data" type="application/json">__HISTORY__</script>
 <script>
+// The data (status.json, history.json) is loaded by the page: the checks
+// only publish data, and the page changes only when it is deployed (see
+// tools/bootstrap_status.py).
 (function () {
+  "use strict";
+  function load(file, fallback) {
+    return fetch(file, { cache: "no-cache" })
+      .then(function (r) { return r.ok ? r.json() : fallback; })
+      .catch(function () { return fallback; });
+  }
+  Promise.all([load("status.json", null), load("history.json", [])]).then(function (d) {
+    if (d[0] === null) {
+      document.getElementById("lede").textContent = "Could not load status.json.";
+      return;
+    }
+    show(d[0], d[1] || []);
+  });
+})();
+
+function show(status, history) {
   "use strict";
   var REPO = "https://github.com/ocaml/ocaml";
   var SITE = location.href.replace(/[?#].*$/, "").replace(/index\.html$/, "");
-  function data(id) {
-    try { return JSON.parse(document.getElementById(id).textContent); }
-    catch (e) { return null; }
-  }
-  var status = data("status-data") || {};
-  var history = data("history-data") || [];
   var all = status.branches || {};
   function order(a, b) {
     function key(r) { return r === "trunk" ? [0] : [1].concat(r.split(".").map(function (n) { return -parseInt(n, 10) || 0; })); }
@@ -441,7 +453,7 @@
       ]));
     });
   }
-})();
+}
 </script>
 </body>
 </html>

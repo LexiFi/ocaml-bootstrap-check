@@ -7,8 +7,10 @@
 # when it appears). For each one whose last commit that changed
 # boot/ocamlc is not the one checked already (or whose check could not be
 # made by an older version of camlpyrun), a job checks it (an hour or
-# two), in parallel. Then a single job publishes all the results. The site
-# is a single commit on gh-pages, force-pushed (its history.json keeps the
+# two), in parallel. Then a single job publishes all the results: the
+# data only (status.json, history.json, badges, logs), which the page
+# loads; the page itself is deployed by bootstrap-site.yml. The site is a
+# single commit on gh-pages, force-pushed (its history.json keeps the
 # results).
 #
 # Setup (once): Settings > Pages > Build and deployment: "Deploy from a

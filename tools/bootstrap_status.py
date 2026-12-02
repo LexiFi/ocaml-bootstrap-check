@@ -21,15 +21,23 @@ not verify it, or --force); `matrix`, the branches to check (those with
             --upstream DIR --plan FILE [--checking] [--results DIR]
             [--run-url URL] [--repository R]
 
-Makes the site in --out from the published one (--site): index.html (from
-site/index.html), status.json, history.json, badge.json (all branches)
-and badges/BRANCH.json (for shields.io), logs/. FILE: the plan (above).
+Makes the site in --out from the published one (--site): status.json,
+history.json, badge.json (all branches) and badges/BRANCH.json (for
+shields.io), logs/. The page, index.html, is that of --site (it loads
+status.json and history.json): only `render` changes it. FILE: the plan (above).
 With --checking, the branches of the plan to check are being checked.
 Otherwise, the results are in DIR/BRANCH/result.json and verify.log
 (written by verify.py); a branch to check without a result is
 unverified (the check did not finish). For the other branches, only the
 date of the last look is updated. --repository: this repository on
 GitHub, OWNER/NAME (default: $GITHUB_REPOSITORY).
+
+    python3 tools/bootstrap_status.py render --site DIR --out DIR
+            [--repository R]
+
+Makes the site in --out from the published one with this version of
+site/index.html (the page) and of this script (the badges), without
+changing the data (see .github/workflows/bootstrap-site.yml).
 
 status.json is {"branches": {BRANCH: STATUS}, "updated": DATE}, where
 STATUS is what verify.py writes (state, commit...) with `ref` and
@@ -189,14 +197,7 @@ def publish(site, out, upstream, plan_file, checking=False, results=None,
     entries = load(plan_file, None)
     if entries is None:
         raise SystemExit("no plan in %s" % plan_file)
-    if os.path.exists(out):
-        shutil.rmtree(out)
-    os.makedirs(os.path.join(out, "logs"))
-    os.makedirs(os.path.join(out, "badges"))
-    if os.path.isdir(os.path.join(site, "logs")):
-        for name in os.listdir(os.path.join(site, "logs")):
-            shutil.copy(os.path.join(site, "logs", name),
-                        os.path.join(out, "logs", name))
+    start(site, out)
     for entry in entries:
         ref, commit = entry["ref"], entry["commit"]
         s = status["branches"].get(ref, {})
@@ -234,6 +235,39 @@ def publish(site, out, upstream, plan_file, checking=False, results=None,
     status["branches"] = {ref: status["branches"][ref] for ref in
                           sorted(status["branches"], key=branch_key)}
     status["updated"] = now()
+    write(out, status, history)
+    keep_page(site, out, repository)
+
+
+def render(site, out, repository=None):
+    """The site in --out: that of --site, with the page and the badges
+    made again (by this version of the template and of this script), the
+    data unchanged."""
+    status, history = load_status(site)
+    start(site, out)
+    write(out, status, history)
+    write_page(out, repository)
+
+
+def start(site, out):
+    """A new site in `out`, with the logs of `site`."""
+    if os.path.exists(out):
+        shutil.rmtree(out)
+    os.makedirs(os.path.join(out, "logs"))
+    os.makedirs(os.path.join(out, "badges"))
+    if os.path.isdir(os.path.join(site, "logs")):
+        for name in os.listdir(os.path.join(site, "logs")):
+            shutil.copy(os.path.join(site, "logs", name),
+                        os.path.join(out, "logs", name))
+
+
+# In the page (site/index.html), which loads its data (status.json,
+# history.json): a page without it embedded its data
+LOADS_DATA = "<!-- loads status.json -->"
+
+
+def write(out, status, history):
+    """The data: status.json, history.json, the badges."""
     with open(os.path.join(out, "status.json"), "w") as f:
         json.dump(status, f, indent=2)
     with open(os.path.join(out, "history.json"), "w") as f:
@@ -244,23 +278,37 @@ def publish(site, out, upstream, plan_file, checking=False, results=None,
         message, color = BADGE.get(s.get("state"), ("unknown", "lightgrey"))
         with open(os.path.join(out, "badges", ref + ".json"), "w") as f:
             json.dump(badge("OCaml %s bootstrap" % ref, message, color), f)
-    with open(TEMPLATE) as f:
-        page = f.read()
-
-    def embed(value):
-        return json.dumps(value).replace("</", "<\\/")
-    page = page.replace("__STATUS__", embed(status))
-    page = page.replace("__HISTORY__", embed(history))
-    page = page.replace("__REPOSITORY__", repository or os.environ.get(
-        "GITHUB_REPOSITORY", "nojb/ocaml-bootstrap-check"))
-    with open(os.path.join(out, "index.html"), "w") as f:
-        f.write(page)
     # (GitHub Pages: no Jekyll processing)
     open(os.path.join(out, ".nojekyll"), "w").close()
 
 
+def write_page(out, repository=None):
+    """index.html, from site/index.html."""
+    with open(TEMPLATE) as f:
+        page = f.read()
+    page = page.replace("__REPOSITORY__", repository or os.environ.get(
+        "GITHUB_REPOSITORY", "nojb/ocaml-bootstrap-check"))
+    with open(os.path.join(out, "index.html"), "w") as f:
+        f.write(page)
+
+
+def keep_page(site, out, repository=None):
+    """index.html of `site` (deployed by `render`), unless there is none
+    or it is an older one, which embedded its data."""
+    try:
+        with open(os.path.join(site, "index.html")) as f:
+            page = f.read()
+    except OSError:
+        page = ""
+    if LOADS_DATA in page:
+        with open(os.path.join(out, "index.html"), "w") as f:
+            f.write(page)
+    else:
+        write_page(out, repository)
+
+
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("plan", "publish"):
+    if len(argv) < 2 or argv[1] not in ("plan", "publish", "render"):
         print(__doc__)
         return 2
     command, args = argv[1], argv[2:]
@@ -283,6 +331,8 @@ def main(argv):
         print("matrix=%s" % json.dumps(
             [{"ref": e["ref"], "commit": e["commit"]}
              for e in entries if e["run"]]))
+    elif command == "render":
+        render(options["site"], options["out"], options.get("repository"))
     else:
         publish(options["site"], options["out"], options["upstream"],
                 options["plan"], "checking" in flags, options.get("results"),
