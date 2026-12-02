@@ -48,9 +48,9 @@ class Construct:
     where: object = None
     # the path of its type, if given by an annotation (see parser.annotate)
     annot: object = field(default=None, compare=False, repr=False)
-    # constructors it was resolved to (see Env.constructor in eval.py)
+    # constructors it was resolved to (see disambiguate.py)
     cache: object = field(default=None, compare=False, repr=False)
-    # its value, if it is a constant (see eval.is_static), or False
+    # its value, if it is a constant (see compiler.is_static), or False
     shared: object = field(default=None, compare=False, repr=False)
     # the unit of the function it is an argument of (`M.f C`), if any
     applied_in: object = field(default=None, compare=False, repr=False)
@@ -60,7 +60,7 @@ class Construct:
 class Tuple:
     """`e1, ..., en`, n >= 2."""
     items: list
-    # its value, if it is a constant (see eval.is_static), or False
+    # its value, if it is a constant (see compiler.is_static), or False
     shared: object = field(default=None, compare=False, repr=False)
 
 
@@ -69,7 +69,7 @@ class Variant:
     """A polymorphic variant, possibly applied: `` `A ``, `` `B e ``."""
     tag: str
     arg: object         # expression or None
-    # its value, if it is a constant (see eval.is_static), or False
+    # its value, if it is a constant (see compiler.is_static), or False
     shared: object = field(default=None, compare=False, repr=False)
 
 
@@ -78,7 +78,7 @@ class Record:
     """`{ f1 = e1; ...; fn = en }` or `{ base with f1 = e1; ... }`."""
     fields: list        # of (field name, expression)
     base: object        # expression or None
-    # its value, if it is a constant (see eval.is_static), or False
+    # its value, if it is a constant (see compiler.is_static), or False
     shared: object = field(default=None, compare=False, repr=False)
 
 
@@ -318,7 +318,7 @@ class PConstruct:
     `p1 :: p2`. For a constructor with several arguments, `arg` is a
     PTuple. `siblings`: the names of the constructors at the top of the
     other cases of the match, if it is at the top of a case (they help
-    finding the constructor's type, see Env.constructor in eval.py)."""
+    finding the constructor's type, see disambiguate.py)."""
     name: str
     arg: object         # pattern or None
     loc: object = None
@@ -328,7 +328,7 @@ class PConstruct:
     # where the constructor is (`loc` is extended to the parentheses
     # around the pattern, if any)
     where: object = field(default=None, compare=False, repr=False)
-    # constructors it was resolved to (see Env.constructor in eval.py)
+    # constructors it was resolved to (see disambiguate.py)
     cache: object = field(default=None, compare=False, repr=False)
 
     def __post_init__(self):

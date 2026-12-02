@@ -16,7 +16,7 @@ that creates closures has a frame per iteration, so that each closure sees
 the variables of its own iteration.
 
 What is not a local variable (the components of structures, constructors,
-types, modules) is looked up in an environment (eval.Env), which is also
+types, modules) is looked up in an environment (env.Env), which is also
 in a slot: the frame of an expression at the level of a structure holds
 the environment of the structure, and `let open`, `let module` and `let
 exception` put an extended environment in a new slot. In `let open M in
@@ -39,24 +39,40 @@ and ...` left to right; the components of a tuple that is matched (without
 exception cases) left to right.
 """
 
+import collections
+import os
 from dataclasses import fields as dataclass_fields
 
 from . import prims
 from . import syntax as S
-from . import eval as E
+from .disambiguate import (annotation_hint, argument_type, constructor, field,
+                           node_constructor, record_type)
+from .env import (ALL_FIELDS, MODULE, TYPE, Env, declare_extension_constructors,
+                  located_error, lookup_component, record_size)
+from .modules import eval_module_expr
 from .translprim import lazy_force
-from .eval import (MODULE, TYPE, Env, ALL_FIELDS, ELIMINATED,
-                   annotation_hint, argument_type, assign,
-                   declare_extension_constructors, eval_module_expr,
-                   exception_value, is_static, location_value,
-                   located_error, match_failure, node_constructor,
-                   record_size, some, static_record, string_to_format)
 from .values import (DOUBLE_ARRAY_TAG, FORCING_TAG, FORWARD_TAG, LAZY_TAG,
-                     MISSING, OBJECT_TAG, Block, Closure, LocPrim,
-                     OCamlError, OCamlException, Prim, fresh_oo_id,
-                     hash_variant, location_exception, make_array)
+                     MISSING, OBJECT_TAG, PREDEFINED_SLOTS, Block, Closure,
+                     LocPrim, OCamlError, OCamlException, Prim, fresh_oo_id,
+                     hash_variant, location_exception, make_array,
+                     ocaml_string)
 
-CAUGHT = (OCamlException, RecursionError)   # see eval.exception_value
+
+# The Python exceptions that are OCaml exceptions (see exception_value)
+CAUGHT = (OCamlException, RecursionError)
+
+
+def exception_value(e):
+    """The OCaml exception value for a Python exception caught while
+    evaluating OCaml code: an OCamlException, or a RecursionError, which
+    is OCaml's Stack_overflow."""
+    if type(e) is RecursionError:
+        return PREDEFINED_SLOTS["Stack_overflow"]
+    return e.value
+
+
+def match_failure(loc):
+    return location_exception("Match_failure", loc)
 
 
 class TailCall:
@@ -79,6 +95,7 @@ def run(code, frame):
 
 
 # -- Scopes (when compiling) ----------------------------------------------------
+
 
 class FrameScope:
     """The frame of a function (or of a structure-level expression, or of
@@ -317,6 +334,7 @@ def compile(expr, sc, tail=False):
 
 # -- Functions --------------------------------------------------------------
 
+
 class FunCode:
     """A function, compiled: its parameters (syntax.Param), whether some
     are labelled, the code of its body (in tail position), the size of its
@@ -372,13 +390,85 @@ def bind_params(fc, parent, values):
     return f
 
 
+# -- Labelled and optional arguments ----------------------------------------
+#
+# Labelled and optional arguments are matched with parameters at run time,
+# following what the type checker does at compile time (collect_apply_args
+# in typing/typecore.ml), with the parameters of the closure being applied
+# standing for the type of the function:
+#
+#   - each parameter, in order, takes the first argument with its label
+#     (the first unlabelled argument for an unlabelled parameter); `~l:e`
+#     given for an optional parameter `?l` is passed as `Some e`;
+#   - an optional parameter without an argument is "eliminated" (gets None)
+#     if an unlabelled argument remains to be matched at that point;
+#   - other parameters without an argument stay missing: the result is a
+#     partial application;
+#   - arguments not matched by any parameter are for the result of the
+#     function;
+#   - as an exception, if all arguments are unlabelled and there are at
+#     least as many of them as (non-optional) parameters, at least one of
+#     which is labelled, labels are ignored: arguments are matched in order,
+#     and optional parameters are eliminated.
+
+ELIMINATED = object()       # an optional parameter that gets None
+
+SOME_CONSTANTS = {}         # id of an expression -> (it, Some its value)
+
+
+def some(e, v):
+    """`Some v`, for an argument `~l:e` (of value v) given for an optional
+    parameter `?l`: the type checker wraps it in `Some`, which is a
+    constant if e is (see is_static), the same value each time."""
+    if e is None or not is_static(e, v):
+        return Block(0, [v])
+    entry = SOME_CONSTANTS.get(id(e))
+    if entry is None or entry[0] is not e:
+        entry = SOME_CONSTANTS[id(e)] = (e, Block(0, [v]))
+    return entry[1]
+
+
+def assign(params, filled, labels):
+    """Match arguments (given by their labels) with the parameters of a
+    closure (those still missing, if `filled` is not None). Returns a dict
+    mapping parameter indices to argument indices (or ELIMINATED), and the
+    list of the indices of the arguments left over, in order."""
+    missing = [i for i in range(len(params))
+               if filled is None or filled[i] is MISSING]
+    remaining = list(range(len(labels)))
+    assignment = {}
+    ignore_labels = (
+        all(label == "" for label in labels)
+        and any(params[i].label and not params[i].optional for i in missing)
+        and len(labels) >= sum(not params[i].optional for i in missing))
+    for i in missing:
+        if not remaining:
+            break
+        p = params[i]
+        if ignore_labels:
+            if p.optional:
+                assignment[i] = ELIMINATED
+            else:
+                assignment[i] = remaining.pop(0)
+            continue
+        for j in remaining:
+            if labels[j][1:] == p.label:       # (~l or ?l)
+                assignment[i] = j
+                remaining.remove(j)
+                break
+        else:
+            if p.optional and any(labels[j] == "" for j in remaining):
+                assignment[i] = ELIMINATED
+    return assignment, remaining
+
+
 def saturate(f, values, labels, assignment=None, exprs=None):
     """Give arguments to the closure `f`. If all its parameters then have an
     argument, returns the frame and the code of the body to evaluate, and
     the arguments left over for the result (values, labels); otherwise
     returns (None, partially applied closure, [], None). `assignment` is
     the result of `assign` for these arguments if already known; `exprs`,
-    the expressions of the arguments, if known (see eval.some)."""
+    the expressions of the arguments, if known (see some)."""
     fc = f.code
     params = fc.params
     n = len(params)
@@ -483,13 +573,25 @@ def compile_fun(expr, sc, tail):
 
 def function(params, body, env):
     """A closure, at the level of a structure whose environment is `env`
-    (for eval.make_external)."""
+    (for modules.make_external)."""
     sc = toplevel_scope()
     fc = FunCode(params, body, sc)
     return Closure(fc, toplevel_frame(env, sc.frame.size))
 
 
 # -- Applications -------------------------------------------------------
+
+# For debugging (CAMLPYRUN_TRACE=1): the last function applications
+# evaluated (their function, a Var); see also
+# __main__.print_ocaml_backtrace.
+RECENT_CALLS = (collections.deque(maxlen=40)
+                if os.environ.get("CAMLPYRUN_TRACE") else None)
+
+
+LAZY_OPERATOR_NAMES = {"&&", "||", "&", "or"}
+# The names of operators that may need special evaluation in an application
+SPECIAL_NAMES = LAZY_OPERATOR_NAMES | {"|>", "@@"}
+
 
 LAZY_OPERATORS = ("%sequand", "%sequor")
 
@@ -499,7 +601,7 @@ def compile_apply(expr, sc, tail):
     func_code = compile(func, sc)
     codes = [compile(a, sc) for a in args]
     is_var = type(func) is S.Var
-    trace = E.RECENT_CALLS is not None and is_var
+    trace = RECENT_CALLS is not None and is_var
     # (The functions below have a parameter expr=expr, not used: for
     # debugging, __main__.print_ocaml_backtrace finds the OCaml
     # applications being evaluated in the frames of the Python stack.)
@@ -507,7 +609,7 @@ def compile_apply(expr, sc, tail):
     if labels is not None:
         def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append(func)
+                RECENT_CALLS.append(func)
             g, values, assignment = labelled_args(func_code, is_var, codes,
                                                   labels, f)
             return call(g, values, labels, assignment, args, tail)
@@ -526,7 +628,7 @@ def compile_apply(expr, sc, tail):
                     else run(fc.body, frame)
         return call(g, values, None, None, None, tail)
 
-    if is_var and len(args) == 2 and func.name in E.SPECIAL_NAMES:
+    if is_var and len(args) == 2 and func.name in SPECIAL_NAMES:
         # e1 && e2 and e1 || e2 (if && and || are the primitives): the
         # second operand is in tail position, and only evaluated if needed.
         # x |> f and f @@ x: ocamlc compiles them as f x, x first.
@@ -538,7 +640,7 @@ def compile_apply(expr, sc, tail):
 
         def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append(func)
+                RECENT_CALLS.append(func)
             g = func_code(f)
             if type(g) is Prim and not g.args:
                 if g.name in LAZY_OPERATORS:
@@ -567,7 +669,7 @@ def compile_apply(expr, sc, tail):
 
         def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append(func)
+                RECENT_CALLS.append(func)
             value = a0(f)
             g = func_code(f)
             if type(g) is Closure:
@@ -590,7 +692,7 @@ def compile_apply(expr, sc, tail):
 
         def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append(func)
+                RECENT_CALLS.append(func)
             second = a1(f)
             values = [a0(f), second]
             g = func_code(f)
@@ -615,7 +717,7 @@ def compile_apply(expr, sc, tail):
 
     def code(f, expr=expr):
         if trace:
-            E.RECENT_CALLS.append(func)
+            RECENT_CALLS.append(func)
         values = [None] * len(codes)
         for i, c in reversed_codes:
             values[i] = c(f)
@@ -655,6 +757,36 @@ def labelled_args(func_code, is_var, codes, labels, f):
 
 # -- Variables and constants ------------------------------------------------
 
+LOCATION_VALUES = {}
+
+
+def location_value(kind, loc):
+    """The value of __LOC__ and the like at location `loc` (as computed
+    by Translprim.lambda_of_loc): a constant (see is_static), the same
+    value each time."""
+    key = (kind, loc)
+    if key not in LOCATION_VALUES:
+        LOCATION_VALUES[key] = compute_location_value(kind, loc)
+    return LOCATION_VALUES[key]
+
+
+def compute_location_value(kind, loc):
+    file, line, start, end = loc
+    if kind == "FILE":
+        return ocaml_string(file)
+    if kind == "LINE":
+        return line
+    if kind == "LOC":
+        return ocaml_string('File "%s", line %d, characters %d-%d'
+                            % (file, line, start, end))
+    if kind == "POS":
+        return Block(0, [ocaml_string(file), line, start, end])
+    if kind == "MODULE":
+        name = os.path.basename(file).split(".")[0]
+        return ocaml_string(name[:1].upper() + name[1:])
+    raise OCamlError("unsupported primitive %%loc_%s" % kind)
+
+
 def compile_var(expr, sc, tail):
     name, loc = expr.name, expr.loc
     # For what is looked up in the environment: the last environment and
@@ -669,7 +801,7 @@ def compile_var(expr, sc, tail):
             e = env(f)
             if e is last[0]:
                 return last[1]
-            v = E.lookup_component(e.module_path(path), "", name)
+            v = lookup_component(e.module_path(path), "", name)
             if type(v) is LocPrim:
                 v = location_value(v.kind, loc)
             last[0], last[1] = e, v
@@ -714,6 +846,34 @@ def compile_const(expr, sc, tail):
 
 
 # -- Constructors, tuples, records --------------------------------------------
+
+
+def is_static(e, v):
+    """Is the expression e, whose value is v, a constant? As ocamlc
+    compiles them (Translcore), constructors (but extension constructors),
+    tuples, polymorphic variants and immutable records whose arguments are
+    constants are constants: the same block each time they are evaluated
+    (this matters for Marshal, which shares physically equal values). The
+    nodes of such expressions keep their value (`shared`)."""
+    t = type(e)
+    if t is S.Const:
+        return True
+    if t is S.Construct or t is S.Variant:
+        return (e.arg is None and type(v) is int) or e.shared is v
+    if t is S.Tuple or t is S.Record:
+        return e.shared is v
+    return False
+
+
+def static_record(e, record, value):
+    """Is the record expression e (without base), whose value is `value`,
+    of type `record`, a constant (see is_static)?"""
+    if e.base is not None or any(record.mutable) or record.unboxed or \
+            record.offset:
+        return False
+    return all(is_static(f, value.fields[record.index(name)])
+               for name, f in e.fields)
+
 
 def compile_construct(expr, sc, tail):
     """The code of a constructor (applied or not). It takes the type of
@@ -886,14 +1046,14 @@ def record_builder(rexpr, sc):
         if base_code is not None and base is None:
             base = base_code(f)
         if record.unboxed:
-            # a single field: the record is its value
-            name, field, typed = fields[0]
-            return field(f, record.field_type(name)) if typed else field(f)
+            # a single field_code: the record is its value
+            name, field_code, typed = fields[0]
+            return field_code(f, record.field_type(name)) if typed else field_code(f)
         order = orders.get(record)
         if order is None:
             order = orders[record] = sorted(
-                ((record.index(name), name, field, typed)
-                 for name, field, typed in fields),
+                ((record.index(name), name, field_code, typed)
+                 for name, field_code, typed in fields),
                 key=lambda x: x[0], reverse=True)
         if base_code is None:
             if len(fields) != len(record.names):
@@ -901,9 +1061,9 @@ def record_builder(rexpr, sc):
             values = [None] * (record.offset + len(record.names))
         else:
             values = list(base.fields)
-        for i, name, field, typed in order:
-            values[i] = field(f, record.field_type(name)) if typed \
-                else field(f)
+        for i, name, field_code, typed in order:
+            values[i] = field_code(f, record.field_type(name)) if typed \
+                else field_code(f)
         if record.float and tag == 0:
             tag = DOUBLE_ARRAY_TAG
         block = Block(tag, values)
@@ -924,7 +1084,7 @@ def compile_record(expr, sc, tail, build=None):
             if shared:
                 return shared
             e = env(f)
-            record = e.record_type(names, True)
+            record = record_type(e, names, True)
             value = build(f, e, record, 0)
             if shared is None:
                 expr.shared = value if static_record(expr, record, value) \
@@ -943,8 +1103,8 @@ def compile_record(expr, sc, tail, build=None):
                 n in b.rtype.names for n in shorts):
             record = b.rtype
         else:
-            record = e.record_type(
-                names, False, len(b.fields) if type(b) is Block else None)
+            record = record_type(
+                e, names, False, len(b.fields) if type(b) is Block else None)
         return build(f, e, record, 0, b)
     return code
 
@@ -986,7 +1146,7 @@ def compile_field(expr, sc, tail):
         if annotated[0] is not e:
             position = None
             try:
-                t = e.lookup_in(E.TYPE, ".".join(annot))
+                t = e.lookup_in(TYPE, ".".join(annot))
             except OCamlError:
                 t = None
             if t is not None:
@@ -1008,18 +1168,18 @@ def compile_field(expr, sc, tail):
                 position = annotated_position(env(f))
                 if position is not None and position < len(r.fields):
                     return r.fields[position]
-        field = env(f).field(name, len(r.fields) if type(r) is Block
-                             else None)
-        if field.record.unboxed:
+        fld = field(env(f), name, len(r.fields) if type(r) is Block
+                    else None)
+        if fld.record.unboxed:
             return r
-        if field.index >= len(r.fields):
+        if fld.index >= len(r.fields):
             candidates = ALL_FIELDS.get(short, [])
             raise located_error(OCamlError(
                 "field %s: no record type with this field has %d fields "
                 "(candidates: %s)" % (name, len(r.fields), ", ".join(
                     "{%s}" % "; ".join(x.record.names)
                     for x in candidates))), where)
-        return r.fields[field.index]
+        return r.fields[fld.index]
     return code
 
 
@@ -1036,7 +1196,7 @@ def compile_set_field(expr, sc, tail):
         if r.rtype is not None and short in r.rtype.positions:
             r.fields[r.rtype.positions[short]] = v
         else:
-            r.fields[env(f).field(name, len(r.fields)).index] = v
+            r.fields[field(env(f), name, len(r.fields)).index] = v
         return 0
     return code
 
@@ -1066,16 +1226,17 @@ def compile_object(expr, sc, tail):
 
 def compile_extension_constructor(expr, sc, tail):
     name, env = expr.name, env_getter(sc)
-    return lambda f: env(f).constructor(name).slot
+    return lambda f: constructor(env(f), name).slot
 
 
 def compile_atomic_loc(expr, sc, tail):
     record_code, name, env = compile(expr.expr, sc), expr.field, \
         env_getter(sc)
-    return lambda f: Block(0, [record_code(f), env(f).field(name).index])
+    return lambda f: Block(0, [record_code(f), field(env(f), name).index])
 
 
 # -- Control ------------------------------------------------------------------
+
 
 def compile_if(expr, sc, tail):
     cond = compile(expr.cond, sc)
@@ -1205,6 +1366,7 @@ def compile_lazy(expr, sc, tail):
 
 
 # -- Let, match, try ------------------------------------------------------------
+
 
 def compile_bindings(rec, bindings, sc, loc=None):
     """The bindings of a `let`: returns the code that binds the variables
@@ -1374,6 +1536,7 @@ def compile_try(expr, sc, tail):
 
 # -- Modules in expressions ---------------------------------------------------
 
+
 def compile_let_module(expr, sc, tail):
     mexpr, key = expr.mexpr, MODULE + expr.name
     menv, env = module_env(sc, mexpr), env_getter(sc)
@@ -1433,6 +1596,34 @@ COMPILERS = {
 }
 
 
+# -- Format strings -------------------------------------------------------------
+#
+# When the expected type of a string literal is a format type, the type
+# checker turns it into a format value `Format (fmt, "...")`
+# (CamlinternalFormatBasics), where `fmt` is computed by
+# CamlinternalFormat.fmt_ebb_of_string. Without types, we do this when a
+# string is matched against the constructor Format, which is how the
+# functions using formats (Printf.fprintf, (^^), string_of_format...) take
+# them apart.
+
+FORMATS = {}        # id of a string -> (the string, its format value)
+
+
+def string_to_format(s, format_constructor):
+    entry = FORMATS.get(id(s))
+    if entry is not None and entry[0] is s:
+        return entry[1]
+    if prims.fmt_ebb_of_string is None:
+        raise OCamlError("format string without CamlinternalFormat")
+    # fmt_ebb_of_string ~legacy_behavior:false s (-strict-formats is the
+    # default), which returns Fmt_EBB fmt
+    ebb = apply(prims.fmt_ebb_of_string, [Block(0, [0]), s],
+                ["?legacy_behavior", ""])
+    value = Block(format_constructor.tag, [ebb.fields[0], s])
+    FORMATS[id(s)] = (s, value)
+    return value
+
+
 # -- Patterns -----------------------------------------------------------------
 #
 # A pattern is compiled to a matcher: a function of the value, the frame
@@ -1441,7 +1632,8 @@ COMPILERS = {
 # optionally, the TypeInfo of the type of the value, if known (from the
 # declaration of a constructor argument or record field: for a constructor
 # pattern without siblings, the constructors of that type are its
-# siblings, see Env.constructor). It returns whether the value matched.
+# siblings, see disambiguate.py). It returns whether the value matched.
+
 
 def bind_pattern(pat, sc):
     """Compile a pattern that binds variables in the current frame:
@@ -1624,7 +1816,7 @@ def pattern_record(pat, ps):
                 and all(n in t.record.names for n in shorts) \
                 and (t.record.unboxed or record_size(t.record) == size):
             return match_record(fields, value, f, env, t.record)
-        record = env.record_type(names, exact=False, size=size)
+        record = record_type(env, names, exact=False, size=size)
         return match_record(fields, value, f, env, record)
     return match
 

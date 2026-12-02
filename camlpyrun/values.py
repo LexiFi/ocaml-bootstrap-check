@@ -166,7 +166,7 @@ class Block:
     """A heap block: a tag (0..245) and a list of fields.
 
     `rtype`: for a block built by a record expression, its record type
-    (eval.RecordType). Not part of the OCaml value (Marshal, compare and
+    (env.RecordType). Not part of the OCaml value (Marshal, compare and
     hash ignore it): it only helps find which field a field name refers to
     (the type checker uses the type of the record for that)."""
     __slots__ = ("tag", "fields", "rtype")
@@ -294,7 +294,7 @@ def format_exception(exn):
 
 class Module:
     """A module (structure) value: its components, in a dict with the same
-    keys as environment frames (see eval.py): "x" for a value, "module M",
+    keys as environment frames (see env.py): "x" for a value, "module M",
     "constructor C", "field f"..."""
     __slots__ = ("vars",)
 

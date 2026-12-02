@@ -1,5 +1,5 @@
 # Hints for type-directed disambiguation in the sources of ocamlc (see
-# camlpyrun/eval.py, load_hints): where the type checker picks a constructor
+# camlpyrun/disambiguate.py, load_hints): where the type checker picks a constructor
 # by its expected type, and nothing the interpreter can see tells which.
 # Each line: FILE:LINE:COLUMN NAME UNIT.TYPE (the constructor NAME of the
 # type TYPE declared in the compilation unit UNIT). Found with the real

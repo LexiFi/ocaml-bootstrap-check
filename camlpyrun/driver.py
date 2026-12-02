@@ -21,10 +21,9 @@ import re
 import sys
 
 from .deps import free_module_names
-from .eval import (MODULE, Env, LazyModule, coerce, eval_items,
-                   eval_signature, interface_module,
-                   predefined_env)
-from . import eval as evaluator
+from . import disambiguate
+from .env import MODULE, Env, LazyModule, predefined_env
+from .modules import coerce, eval_items, eval_signature, interface_module
 from . import prims
 from .runtime import sys as runtime_sys
 from .parser import parse_implementation, parse_interface
@@ -197,14 +196,14 @@ class Program:
             # A unit with only an interface (e.g. type definitions): its
             # module is computed when first used (it can use units that
             # come later in the link order).
-            evaluator.UNIT_FILES[name] = os.path.splitext(path)[0]
+            disambiguate.UNIT_FILES[name] = os.path.splitext(path)[0]
             module = LazyModule(lambda: interface_module(
                 self.parse(path, text)[0], env))
             self.units[MODULE + name] = module
             return module
         items, mentioned = self.parse(path, text)
-        evaluator.UNIT_FILES[name] = os.path.splitext(path)[0]
-        evaluator.FILE_UNITS[path] = mentioned
+        disambiguate.UNIT_FILES[name] = os.path.splitext(path)[0]
+        disambiguate.FILE_UNITS[path] = mentioned
         module = Module(eval_items(items, env, name)[1])
         interface = os.path.splitext(path)[0] + ".mli"
         if os.path.exists(interface):
@@ -232,7 +231,7 @@ class Program:
             interface = os.path.splitext(path)[0] + ".mli"
             name = unit_name(path)
             if path.endswith(".ml"):
-                evaluator.UNIT_FILES[name] = os.path.splitext(path)[0]
+                disambiguate.UNIT_FILES[name] = os.path.splitext(path)[0]
             if path.endswith(".ml") and os.path.exists(interface) and \
                     MODULE + name not in self.units:
                 text = read_source(interface)

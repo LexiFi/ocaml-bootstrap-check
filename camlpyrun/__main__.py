@@ -7,7 +7,7 @@ Runs the program made of the given .ml files, in link order (see
 driver.py), with the standard library from the OCaml sources in DIR
 (default: ocaml/stdlib in this repository). The ARGs are the program's
 command-line arguments (Sys.argv; --argv0: the program name). --hints: see
-eval.load_hints.
+disambiguate.load_hints.
 
     python3 -m camlpyrun --serve SOCKET [OPTIONS] FILE.ml...
 
@@ -27,7 +27,7 @@ from . import prims
 from .runtime import callback, sys as runtime_sys
 from .driver import Stdlib, run_files
 from .compiler import apply
-from .eval import load_hints, set_oracle
+from .disambiguate import load_hints, set_oracle
 from .lexer import LexError
 from .parser import ParseError
 from .values import OCamlError, OCamlException, format_exception
@@ -53,7 +53,7 @@ def main(argv):
         else:
             args = []
     if os.environ.get("CAMLPYRUN_ORACLE"):
-        # (development: see eval.ORACLE)
+        # (development: see disambiguate.ORACLE)
         set_oracle(os.environ["CAMLPYRUN_ORACLE"],
                    os.environ.get("CAMLPYRUN_ORACLE_LOG", "oracle.log"))
     program_args = []
@@ -142,7 +142,7 @@ def print_ocaml_backtrace(tb):
 
 
 def print_recent_calls(calls=None):
-    from .eval import RECENT_CALLS
+    from .compiler import RECENT_CALLS
     print("Last function applications (most recent last):", file=sys.stderr)
     for f in calls if calls is not None else (RECENT_CALLS or ()):
         name = ".".join((f.path or ()) + (f.name,))

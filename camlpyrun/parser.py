@@ -457,7 +457,7 @@ class Parser:
             if all(label == "" for label in labels):
                 labels = None
             if type(head) is S.Var and head.path:
-                # `M.f C`: C may be of a type of M (see Env.constructor)
+                # `M.f C`: C may be of a type of M (see disambiguate.py)
                 for a in args:
                     if type(a) is S.Construct:
                         a.applied_in = head.path[0]

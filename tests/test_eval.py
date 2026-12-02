@@ -230,7 +230,7 @@ class TestUnits(unittest.TestCase):
             program.link_stdlib([])
             shapes = program.load(os.path.join(tmp, "shapes.ml"))
             # (exceptions are also in their own namespace, see
-            # eval.EXCEPTION)
+            # env.EXCEPTION)
             self.assertEqual(sorted(shapes.vars),
                              ["constructor Bad", "exception Bad", "v"])
             main = program.load(os.path.join(tmp, "main.ml"))

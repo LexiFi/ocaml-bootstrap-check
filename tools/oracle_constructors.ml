@@ -12,7 +12,7 @@
    not disambiguated by type. With that output in FILE,
    CAMLPYRUN_ORACLE=FILE makes camlpyrun check each of its resolutions
    against it and write the hints that would fix the differences to
-   CAMLPYRUN_ORACLE_LOG (see camlpyrun/eval.py, ORACLE).
+   CAMLPYRUN_ORACLE_LOG (see camlpyrun/disambiguate.py, ORACLE).
 
    ocamlfind-less build: ocamlc -I +compiler-libs ocamlcommon.cma
      tools/oracle_constructors.ml *)

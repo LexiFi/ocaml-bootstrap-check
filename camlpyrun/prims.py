@@ -79,9 +79,9 @@ RAISE_CONTEXT = {}
 
 
 def raise_exception(exn):
-    from . import eval as evaluator
-    if evaluator.RECENT_CALLS is not None and id(exn) not in RAISE_CONTEXT:
-        RAISE_CONTEXT[id(exn)] = (exn, list(evaluator.RECENT_CALLS))
+    from .compiler import RECENT_CALLS
+    if RECENT_CALLS is not None and id(exn) not in RAISE_CONTEXT:
+        RAISE_CONTEXT[id(exn)] = (exn, list(RECENT_CALLS))
     raise OCamlException(exn)
 
 
