@@ -6,7 +6,7 @@ patterns are compiled to Python closures (compiler.py).
 import collections
 import os
 
-from . import prelude, prims
+from . import prims
 from . import syntax as S
 from .values import (MISSING, PREDEFINED_EXCEPTIONS, PREDEFINED_SLOTS, Block,
                      Functor, FunctorSig, LocPrim, Module, Signature,
@@ -657,30 +657,6 @@ def predefined_env(units):
     return Env(vars, Env(units, None))
 
 
-def initial_env(units=None):
-    """The initial environment: predefined constructors and the (temporary)
-    prelude. `units`, if given, is the dict of the compilation units loaded
-    so far (see driver.py): they are looked up after everything else."""
-    vars = {}
-    for name, value in prelude.prelude().items():
-        if name[0].isupper():
-            # e.g. "Array.get": component `get` of module Array
-            module, name = name.split(".")
-            vars.setdefault(MODULE + module, Module({})).vars[name] = value
-        else:
-            vars[name] = value
-    for c in PREDEFINED_CONSTRUCTORS:
-        vars[CONSTRUCTOR + c.name] = c
-    vars[CONSTRUCTOR + "Exit"] = Constructor("Exit", 0, 0,
-                                             slot=prelude.EXIT_SLOT)
-    vars[MODULE + "Lazy"].vars[CONSTRUCTOR + "Undefined"] = Constructor(
-        "Undefined", 0, 0, slot=prims.UNDEFINED_SLOT)
-    # type 'a ref = { mutable contents : 'a }
-    ref = RecordType([S.FieldDecl("contents", True)])
-    vars[FIELD + "contents"] = Field(ref, 0)
-    return Env(vars, None if units is None else Env(units, None))
-
-
 def match_failure(loc):
     return location_exception("Match_failure", loc)
 
@@ -972,13 +948,6 @@ def string_to_format(s, constructor):
 
 
 # -- Structures -------------------------------------------------------------
-
-def eval_structure(items, env, path=None):
-    """Evaluate the items of a structure in turn; return the final
-    environment. `path` is the path of the structure (e.g. "Foo" for the
-    compilation unit foo.ml), used to name exceptions."""
-    return eval_items(items, env, path)[0]
-
 
 def eval_items(items, env, path):
     """Evaluate the items of a structure in turn; return the final

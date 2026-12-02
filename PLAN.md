@@ -49,7 +49,6 @@ camlpyrun/
   runtime/      the primitives of the C runtime: one module per file of
                 ocaml/runtime/*.c (io.py for io.c...), one function per
                 primitive, named as in C (caml_ml_output...)
-  prelude.py    temporary mini-prelude (unit tests)
   driver.py     load files in order, set Sys.argv, run
   server.py,    the fork server (initialise a program once, run it
   client.py     many times)
@@ -214,7 +213,8 @@ run_tests.py
 - [x] Step 13: the real standard library (`driver.Stdlib`): only the units
   a program uses are linked, as by ocamlc; the build's preprocessing is
   reproduced; all 66 units load (1.1 s). Program tests now run with it
-  (`--prelude` keeps the Python prelude, used by unit tests).
+  (`--prelude` kept the Python prelude, for the unit tests, until it
+  was removed on 2026-12-02).
 - [x] Step 14: format strings are converted when matched against the
   constructor `Format` (calling CamlinternalFormat.fmt_ebb_of_string, as
   the type checker does). Printf, Format, Scanf work.

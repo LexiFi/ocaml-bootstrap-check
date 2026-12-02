@@ -7,7 +7,7 @@ import re
 import struct
 
 from ..prims import failure, primitive
-from ..values import Int32, Int64, Nativeint, ocaml_string, parse_intnat, wrap
+from ..values import Int32, Int64, Nativeint, ocaml_string, parse_intnat
 
 RE_INT_FORMAT = re.compile(r"%([-+ #0]*)(\d*)(?:\.(\d*))?[lnL]?([diuxXo])$")
 

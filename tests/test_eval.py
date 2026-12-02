@@ -6,16 +6,32 @@ import sys
 import tempfile
 import unittest
 
-from camlpyrun.eval import eval_structure, initial_env
-from camlpyrun.parser import parse_implementation
+from camlpyrun.driver import Program, Stdlib
 from camlpyrun.values import (Block, OCamlException, format_exception,
                               hash_variant)
 
+STDLIB = Stdlib()
 
-def run(source, path=None):
-    """Evaluate `source`; return the final environment."""
-    return eval_structure(parse_implementation(source),
-                          initial_env(), path)
+
+class Unit:
+    """A compilation unit, run (see run)."""
+
+    def __init__(self, module):
+        self.module = module
+
+    def lookup(self, name):
+        return self.module.vars[name]
+
+    def constructor(self, name):
+        return self.module.vars["constructor " + name]
+
+
+def run(source, name="Foo"):
+    """Run `source` as the compilation unit `name` (in the file _none_, as
+    in the toplevel), with the standard library; return it."""
+    program = Program(STDLIB)
+    program.link_stdlib([("_none_", source)])
+    return Unit(program.load("_none_", source, name))
 
 
 class TestTailCalls(unittest.TestCase):
@@ -64,7 +80,7 @@ class TestTailCalls(unittest.TestCase):
 
 class TestRepresentation(unittest.TestCase):
     """Values must be laid out exactly as in OCaml (for Marshal, Obj and
-    Hashtbl.hash later on)."""
+    Hashtbl.hash)."""
 
     def value(self, source):
         return run("let v = " + source).lookup("v")
@@ -203,7 +219,6 @@ class TestRecursiveValues(unittest.TestCase):
 class TestUnits(unittest.TestCase):
 
     def test_exception_names_and_interfaces(self):
-        from camlpyrun.driver import Program
         with tempfile.TemporaryDirectory() as tmp:
             def write(name, text):
                 with open(os.path.join(tmp, name), "w") as f:
@@ -211,7 +226,8 @@ class TestUnits(unittest.TestCase):
             write("shapes.ml", "exception Bad\nlet hidden = 1\nlet v = 2")
             write("shapes.mli", "exception Bad\nval v : int")
             write("main.ml", "let e = Shapes.Bad")
-            program = Program()
+            program = Program(STDLIB)
+            program.link_stdlib([])
             shapes = program.load(os.path.join(tmp, "shapes.ml"))
             # (exceptions are also in their own namespace, see
             # eval.EXCEPTION)

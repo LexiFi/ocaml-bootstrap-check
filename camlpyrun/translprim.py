@@ -152,10 +152,12 @@ def todo(_):
 
 def lazy_force(v):
     """%lazy_force: as compiled by ocamlc, a forward block gives its value,
-    and a lazy block is forced by CamlinternalLazy.force_lazy_block. Without
-    the standard library, we do what it does: a forced value becomes a
-    Forward block; if forcing raises an exception, forcing again raises it
-    again; forcing a value during its own forcing raises Undefined."""
+    and a lazy block is forced by CamlinternalLazy.force_lazy_block. If
+    CamlinternalLazy is not loaded (a program that uses `lazy` without
+    naming Lazy: ocamlc links it, but deps.py only sees module names), we
+    do what it does: a forced value becomes a Forward block; if forcing
+    raises an exception, forcing again raises it again; forcing a value
+    during its own forcing raises Undefined."""
     if type(v) is not Block:
         return v
     if v.tag == FORWARD_TAG:

@@ -12,7 +12,6 @@ PRIMITIVES maps a primitive name, as used in `external` declarations, to
 This module has the table and what the primitives share.
 """
 
-import sys
 
 from .values import (Block, OCamlError, OCamlException, PREDEFINED_SLOTS,
                      Prim, exception_slot, ocaml_string)
@@ -35,11 +34,6 @@ def alias(name, fn, arity=None):
     return fn
 
 
-def make_prim(name):
-    arity, fn = PRIMITIVES[name]
-    return Prim(name, arity, fn)
-
-
 def lookup_primitive(name, arity):
     """The primitive `name` of an `external` declaration whose type has
     `arity` arrows. A primitive that is not implemented only raises an
@@ -60,9 +54,6 @@ def lookup_primitive(name, arity):
 
 
 # -- Shared by the primitives -----------------------------------------------
-
-# Standard output. Flushed by the driver at exit.
-stdout = sys.stdout.buffer
 
 # Applying an OCaml function value to a list of arguments: set by
 # compiler.py (to avoid a circular import); used by primitives that call

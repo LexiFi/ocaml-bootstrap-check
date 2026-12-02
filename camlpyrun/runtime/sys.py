@@ -4,7 +4,6 @@ as everywhere.)"""
 
 import os
 import stat
-import sys
 import time
 
 from ..prims import primitive
@@ -163,7 +162,6 @@ def caml_sys_unsafe_getenv(name):
 
 @primitive
 def caml_sys_system_command(command):
-    sys.stdout.flush()
     status = os.system(bytes(command))
     return os.waitstatus_to_exitcode(status) if status != -1 else 255
 

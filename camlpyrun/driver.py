@@ -14,9 +14,6 @@ OCaml distribution (see Stdlib below). As ocamlc does, only the units of
 the standard library the program uses are linked (see deps.py), in their
 link order, before the program; std_exit.ml is linked last (it runs the
 at_exit functions, which flush the output channels).
-
-Without a standard library (stdlib_dir None), programs run with the small
-Python prelude of prelude.py instead (used by unit tests).
 """
 
 import os
@@ -25,14 +22,14 @@ import sys
 
 from .deps import free_module_names
 from .eval import (MODULE, Env, LazyModule, coerce, eval_items,
-                   eval_signature, initial_env, interface_module,
+                   eval_signature, interface_module,
                    predefined_env)
 from . import eval as evaluator
 from . import prims
 from .runtime import sys as runtime_sys
 from .parser import parse_implementation, parse_interface
 from . import values
-from .values import Module, ocaml_string
+from .values import Module
 
 # CAMLPYRUN_TRACE=1: print the units as they are loaded
 TRACE = bool(os.environ.get("CAMLPYRUN_TRACE"))
@@ -158,19 +155,17 @@ def expand_module_aliases(text):
 class Program:
     """The compilation units loaded so far."""
 
-    def __init__(self, stdlib=None):
+    def __init__(self, stdlib):
         self.units = {}         # MODULE + name -> Module
         self.stdlib = stdlib
         self.parsed = {}        # path -> (items, module names mentioned)
-        if stdlib is not None:
-            # As in a new process: the ids of exceptions (and objects) are
-            # allocated from 0 (the Python prelude may have used some).
-            values.next_oo_id = 0
+        # As in a new process: the ids of exceptions (and objects) are
+        # allocated from 0 (an earlier Program, e.g. in the tests, may
+        # have used some).
+        values.next_oo_id = 0
 
     def initial_env(self, pervasives=True):
         """The environment in which units are evaluated."""
-        if self.stdlib is None:
-            return initial_env(self.units)
         env = predefined_env(self.units)
         if pervasives:
             env = Env(self.units[MODULE + "Stdlib"].vars, env)    # open
@@ -301,17 +296,12 @@ def prepare(paths, stdlib):
     return program, sources
 
 
-def run_files(paths, stdlib=None, args=(), argv0=None):
+def run_files(paths, stdlib, args=(), argv0=None):
     """Run the program made of the given .ml files, in that order, with the
     given command-line arguments (and program name `argv0`, by default
     that of the last file without extension)."""
     runtime_sys.set_argv([argv0 or program_name(paths)] + list(args))
-    if stdlib is not None:
-        program, sources = prepare(paths, stdlib)
-        for path, text in sources:
-            program.load(path, text)
-    else:
-        program = Program(None)
-        for path in paths:
-            program.load(path)
+    program, sources = prepare(paths, stdlib)
+    for path, text in sources:
+        program.load(path, text)
     return program

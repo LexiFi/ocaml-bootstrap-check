@@ -111,14 +111,6 @@ def hash_variant(name):
 
 # -- Strings and floats -------------------------------------------------------
 
-def format_float_g12(x):
-    """string_of_float: "%.12g", plus a "." if it looks like an int."""
-    s = "%.12g" % x
-    if all(c in "-0123456789" for c in s):
-        s += "."
-    return s
-
-
 # -- Boxed integers ---------------------------------------------------------
 
 class BoxedInt:

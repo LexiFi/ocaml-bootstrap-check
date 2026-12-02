@@ -1,13 +1,12 @@
 """Command-line entry point:
 
-    python3 -m camlpyrun [--stdlib DIR | --prelude] [--hints FILE] [--argv0 NAME]
+    python3 -m camlpyrun [--stdlib DIR] [--hints FILE] [--argv0 NAME]
                          FILE.ml... [-- ARG...]
 
 Runs the program made of the given .ml files, in link order (see
 driver.py), with the standard library from the OCaml sources in DIR
-(default: ocaml/stdlib in this repository), or with the small Python prelude
-of prelude.py instead (--prelude). The ARGs are the program's command-line
-arguments (Sys.argv; --argv0: the program name). --hints: see
+(default: ocaml/stdlib in this repository). The ARGs are the program's
+command-line arguments (Sys.argv; --argv0: the program name). --hints: see
 eval.load_hints.
 
     python3 -m camlpyrun --serve SOCKET [OPTIONS] FILE.ml...
@@ -40,12 +39,10 @@ RECURSION_LIMIT = 1_000_000
 
 def main(argv):
     args = argv[1:]
-    stdlib_dir, prelude, serve_socket, argv0 = None, False, None, None
+    stdlib_dir, serve_socket, argv0 = None, None, None
     while args and args[0].startswith("--"):
         option = args.pop(0)
-        if option == "--prelude":
-            prelude = True
-        elif option == "--serve" and args:
+        if option == "--serve" and args:
             serve_socket = args.pop(0)
         elif option == "--stdlib" and args:
             stdlib_dir = args.pop(0)
@@ -64,11 +61,10 @@ def main(argv):
         i = args.index("--")
         args, program_args = args[:i], args[i + 1:]
     if not args:
-        print("usage: python3 -m camlpyrun [--stdlib DIR | --prelude] "
+        print("usage: python3 -m camlpyrun [--stdlib DIR] "
               "FILE.ml... [-- ARG...]", file=sys.stderr)
         return 2
-    stdlib = None if prelude else (
-        Stdlib(stdlib_dir) if stdlib_dir else Stdlib())
+    stdlib = Stdlib(stdlib_dir) if stdlib_dir else Stdlib()
     if serve_socket is not None:
         from .server import serve
         return with_big_stack(lambda: serve(serve_socket, args, stdlib))
@@ -108,25 +104,20 @@ def execute(action):
         print("Error: %s" % e, file=sys.stderr)
         status = 2
     except OCamlError as e:
-        prims.stdout.flush()
         print("Fatal error: %s" % e, file=sys.stderr)
         if os.environ.get("CAMLPYRUN_TRACE"):
             print_ocaml_backtrace(e.__traceback__)
         status = 2
     except RecursionError:
-        prims.stdout.flush()
         print("Fatal error: exception Stack_overflow", file=sys.stderr)
         status = 2
     except Exception:
         # A bug in the interpreter
-        prims.stdout.flush()
         print("Internal error:", file=sys.stderr)
         traceback.print_exc()
         if os.environ.get("CAMLPYRUN_TRACE"):
             print_ocaml_backtrace(sys.exc_info()[2])
         status = 3
-    prims.stdout.flush()
-    sys.stdout.flush()
     sys.stderr.flush()
     return status
 
@@ -163,7 +154,6 @@ def uncaught_exception(exn):
     """As the runtime (caml_fatal_uncaught_exception): use the handler
     registered by Printexc if there is one; otherwise run the at_exit
     functions, then print the exception. Returns the exit status."""
-    prims.stdout.flush()
     if os.environ.get("CAMLPYRUN_TRACE"):
         context = prims.RAISE_CONTEXT.get(id(exn))
         if context is not None:
