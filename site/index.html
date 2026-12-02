@@ -123,6 +123,9 @@
   }
 
   /* How this works: collapsed */
+  details.history { background: var(--card); border: 1px solid var(--line); margin-bottom: 18px; }
+  details.history[hidden] { display: none; }
+  details.history summary { padding: 12px 16px; color: var(--text); font-weight: 700; }
   details.how { background: var(--card); border: 1px solid var(--line); border-radius: 0; padding: 12px 16px; }
   details.how summary { color: var(--text); font-weight: 700; }
   details.how p { margin: 10px 0 0; }
@@ -154,13 +157,13 @@
     </table>
   </section>
 
-  <section id="history-section" hidden>
-    <h2>History</h2>
+  <details class="history" id="history-section" hidden>
+    <summary id="history-title">History</summary>
     <table>
       <thead><tr><th>Result</th><th>Branch</th><th>Bootstrap commit</th><th class="hide-narrow">Committed</th><th class="hide-narrow">Checked</th><th></th></tr></thead>
       <tbody id="history"></tbody>
     </table>
-  </section>
+  </details>
 
   <details class="how" id="how">
     <summary>How this works</summary>
@@ -406,6 +409,8 @@ function show(status, history) {
   // The history
   if (history.length) {
     document.getElementById("history-section").hidden = false;
+    document.getElementById("history-title").textContent =
+      "History (" + history.length + (history.length > 1 ? " results)" : " result)");
     var hbody = document.getElementById("history");
     history.forEach(function (h) {
       hbody.appendChild(el("tr", {}, [
