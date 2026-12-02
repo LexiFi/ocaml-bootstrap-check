@@ -1,21 +1,32 @@
 """Runtime values.
 
 Values are represented the way OCaml represents them in memory, so that
-later on Marshal and Hashtbl.hash can behave exactly like the real thing:
+Marshal, Obj, compare and Hashtbl.hash behave exactly like the real thing
+(the compiler marshals its output, and iterates over hash tables):
 
   OCaml                      Python
   int, char, bool, unit      int (63-bit range; false = 0, true = 1, () = 0)
-  constant constructors      int
+  constant constructors      int (numbered in order, from 0)
   float                      float
   string, bytes              bytearray (both: Bytes.unsafe_to_string shares)
-  tuples, non-constant       Block(tag, fields)
-    constructors
+  tuples, records, arrays,   Block(tag, fields): tag 0, but for constructors
+    non-constant               (numbered in order, from 0, apart from the
+    constructors               constant ones)
+  float arrays, records      Block(DOUBLE_ARRAY_TAG, [floats])
+    of floats only
+  empty arrays               EMPTY_ARRAY (a single block, as in OCaml)
+  polymorphic variants       hash_variant(name), or Block(0, [hash, arg])
+  lazy values                Block(LAZY_TAG, [closure]), then
+                               Block(FORWARD_TAG, [value]) or the value
   int32, int64, nativeint    Int32, Int64, Nativeint (custom blocks in OCaml)
   exceptions                 see below
-  functions                  Closure or Prim
+  functions                  Closure, Prim (see below)
+  modules (first-class)      Module, Functor (see below)
+  channels, bigarrays        runtime/io.Channel, runtime/bigarray.Bigarray
 
 For instance the list [1; 2] is Block(0, [1, Block(0, [2, 0])]) and
-`Some (1, 2)` is Block(0, [Block(0, [1, 2])]).
+`Some (1, 2)` is Block(0, [Block(0, [1, 2])]). A block built by a record
+expression also knows its record type (Block.rtype), outside of the value.
 
 Exceptions (and constructors of extensible types in general) are identified
 by a "slot": a block with tag OBJECT_TAG holding the name of the exception
@@ -28,7 +39,9 @@ import math
 
 
 class OCamlError(Exception):
-    """A runtime error that is not (yet) an OCaml exception."""
+    """An error that stops the program, without being an OCaml exception:
+    something the interpreter does not support, or that cannot happen in
+    a well-typed program (e.g. a constructor that does not exist)."""
 
 
 # -- Integers -----------------------------------------------------------------
@@ -81,22 +94,6 @@ def parse_intnat(s, nbits=63):
     return wrap(sign * res, nbits)
 
 
-def int_of_literal(lit):
-    """The value of an integer literal, as the compiler computes it
-    (Misc.Int_literal_converter.int): `max_int + 1` is accepted."""
-    if lit.startswith("-"):
-        return parse_intnat(lit)
-    n = parse_intnat("-" + lit)
-    return None if n is None else wrap(-n)
-
-
-def float_of_literal(lit):
-    s = lit.replace("_", "")
-    if s[:2].lower() == "0x" or s[:3].lower() == "-0x":
-        return float.fromhex(s)
-    return float(s)
-
-
 def hash_variant(name):
     """The value of the polymorphic variant tag `name`, as computed by
     caml_hash_variant (runtime/hash.c)."""
@@ -109,7 +106,6 @@ def hash_variant(name):
     return h - (1 << 31) if h >= (1 << 30) else h
 
 
-# -- Strings and floats -------------------------------------------------------
 
 # -- Boxed integers -----------------------------------------------------------
 
@@ -146,20 +142,6 @@ class Nativeint(BoxedInt):
     BITS = 64               # we behave like a 64-bit platform
 
 
-BOXED_INT_MODIFIERS = {"l": Int32, "L": Int64, "n": Nativeint}
-
-
-def boxed_int_of_literal(lit, cls):
-    """The value of an int32/int64/nativeint literal (Misc.
-    Int_literal_converter: -min_int is accepted), or None."""
-    if lit.startswith("-"):
-        n = parse_intnat(lit, cls.BITS)
-    else:
-        n = parse_intnat("-" + lit, cls.BITS)
-        n = None if n is None else -n
-    return None if n is None else cls(n)
-
-
 # -- Blocks -------------------------------------------------------------------
 
 class Block:
@@ -180,12 +162,21 @@ class Block:
         return "Block(%d, %r)" % (self.tag, self.fields)
 
 
-# Tags of special blocks (runtime/caml/mlvalues.h).
+# Tags of special blocks (runtime/caml/mlvalues.h). Blocks of the values
+# that are not Blocks here have them for Obj.tag (runtime/obj.py) and
+# Hashtbl.hash (runtime/hash.py).
 FORCING_TAG = 244       # a lazy value being forced
+CONT_TAG = 245          # a continuation (effects)
 LAZY_TAG = 246          # a lazy value not forced yet: [closure]
+CLOSURE_TAG = 247       # a function (Closure, Prim)
 OBJECT_TAG = 248        # objects and exception slots
 FORWARD_TAG = 250       # a forced lazy value: [value]
-DOUBLE_ARRAY_TAG = 254  # float arrays
+ABSTRACT_TAG = 251
+STRING_TAG = 252        # strings and bytes (bytearray)
+DOUBLE_TAG = 253        # a float
+DOUBLE_ARRAY_TAG = 254  # float arrays (and records of floats)
+CUSTOM_TAG = 255        # int32, int64, nativeint, channels, bigarrays...
+INT_TAG = 1000          # not a tag: what Obj.tag says of an int
 
 # The empty array (an "atom": all empty arrays are physically equal).
 EMPTY_ARRAY = Block(0, [])
@@ -289,8 +280,6 @@ def format_exception(exn):
     return "%s(%s)" % (name, ", ".join(shown))
 
 
-# -- Functions ----------------------------------------------------------------
-
 # -- Modules ------------------------------------------------------------------
 
 class Module:
@@ -348,15 +337,7 @@ class Functor:
         self.result_sigs = result_sigs
 
 
-class LocPrim:
-    """The value of an `external` with a %loc_ primitive and no
-    parameter (__FILE__, __LINE__, __LOC__, __MODULE__, __POS__): it stands
-    for the location of each of its uses. `kind` is e.g. "LOC"."""
-    __slots__ = ("kind",)
-
-    def __init__(self, kind):
-        self.kind = kind
-
+# -- Functions ----------------------------------------------------------------
 
 # Marks a parameter of a partially applied closure that has no argument yet.
 MISSING = object()
@@ -391,6 +372,16 @@ class Prim:
         self.arity = arity
         self.fn = fn
         self.args = args
+
+
+class LocPrim:
+    """The value of an `external` with a %loc_ primitive and no
+    parameter (__FILE__, __LINE__, __LOC__, __MODULE__, __POS__): it stands
+    for the location of each of its uses. `kind` is e.g. "LOC"."""
+    __slots__ = ("kind",)
+
+    def __init__(self, kind):
+        self.kind = kind
 
 
 # -- Comparison ---------------------------------------------------------------

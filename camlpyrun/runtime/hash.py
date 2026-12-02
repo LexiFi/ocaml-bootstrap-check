@@ -6,14 +6,12 @@ import math
 import struct
 
 from ..prims import primitive
-from ..values import (DOUBLE_ARRAY_TAG, FORWARD_TAG, OBJECT_TAG, Block, Int32,
-                     Int64, Nativeint)
+from ..values import (ABSTRACT_TAG, CONT_TAG, DOUBLE_ARRAY_TAG, FORWARD_TAG,
+                     OBJECT_TAG, Block, Int32, Int64, Nativeint)
 
 M32 = 0xFFFFFFFF
 HASH_QUEUE_SIZE = 256
 MAX_FORWARD_DEREFERENCE = 1000
-ABSTRACT_TAG = 251
-CONT_TAG = 245
 
 
 def rotl32(x, n):

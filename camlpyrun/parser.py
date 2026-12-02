@@ -50,8 +50,8 @@ The entry points are parse_implementation and parse_interface.
 
 from . import syntax as S
 from .lexer import tokenize
-from .values import (BOXED_INT_MODIFIERS, BoxedInt, boxed_int_of_literal,
-                     float_of_literal, int_of_literal, ocaml_string, wrap)
+from .values import (BoxedInt, Int32, Int64, Nativeint, ocaml_string,
+                     parse_intnat, wrap)
 
 
 class ParseError(Exception):
@@ -1926,6 +1926,38 @@ def unary_operator(kind, arg):
     name = {"MINUS": "~-", "MINUSDOT": "~-.", "PLUS": "~+",
             "PLUSDOT": "~+."}[kind]
     return S.Apply(S.Var(name), [arg])
+
+
+# -- Literals -----------------------------------------------------------------
+
+def int_of_literal(lit):
+    """The value of an integer literal, as the compiler computes it
+    (Misc.Int_literal_converter.int): `max_int + 1` is accepted."""
+    if lit.startswith("-"):
+        return parse_intnat(lit)
+    n = parse_intnat("-" + lit)
+    return None if n is None else wrap(-n)
+
+
+def float_of_literal(lit):
+    s = lit.replace("_", "")
+    if s[:2].lower() == "0x" or s[:3].lower() == "-0x":
+        return float.fromhex(s)
+    return float(s)
+
+
+BOXED_INT_MODIFIERS = {"l": Int32, "L": Int64, "n": Nativeint}
+
+
+def boxed_int_of_literal(lit, cls):
+    """The value of an int32/int64/nativeint literal (Misc.
+    Int_literal_converter: -min_int is accepted), or None."""
+    if lit.startswith("-"):
+        n = parse_intnat(lit, cls.BITS)
+    else:
+        n = parse_intnat("-" + lit, cls.BITS)
+        n = None if n is None else -n
+    return None if n is None else cls(n)
 
 
 # -- Hints for disambiguation -------------------------------------------------
