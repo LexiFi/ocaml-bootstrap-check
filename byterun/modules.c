@@ -59,12 +59,7 @@ static value make_external(const char *prim, int n,
 {
   if (n == 0) {
     if (strncmp(prim, "%loc_", 5) == 0) return loc_prim(prim + 5);
-    /* e.g. `external argv : string array = "%sys_argv"`: ocamlc compiles
-       each use as a call with argument (), which here always gives the
-       same value. */
-    value unit = Val_unit;
-    value p = lookup_primitive(prim, 1);
-    return call_prim((struct prim *) closure_function(p), &unit);
+    return prim_at_use(lookup_primitive(prim, 1));
   }
   value p = lookup_primitive(prim, n);
   int labelled = 0;

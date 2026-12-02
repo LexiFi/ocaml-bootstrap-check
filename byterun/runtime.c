@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "runtime.h"
 
@@ -13,6 +14,7 @@
 #include <caml/backtrace.h>
 #include <caml/codefrag.h>
 #include <caml/custom.h>
+#include <caml/domain.h>
 #include <caml/domain_state.h>
 #include <caml/fiber.h>
 #include <caml/gc_ctrl.h>
@@ -107,6 +109,23 @@ void runtime_init(char **argv)
 
   atomic_store(&caml_minor_gc_begin_hook, gc_forbidden);
   atomic_store(&caml_major_slice_begin_hook, gc_forbidden);
+}
+
+/* (runtime/sys.c, a primitive without a header) */
+CAMLextern value caml_sys_modify_argv(value new_argv);
+
+void set_argv(char **argv)
+{
+  caml_init_exe_name(NULL, argv[0]);
+  caml_sys_modify_argv(caml_alloc_array(caml_copy_string,
+                                        (char const **) argv));
+}
+
+int runtime_fork(void)
+{
+  pid_t pid = fork();
+  if (pid == 0) caml_atfork_hook();
+  return pid;
 }
 
 size_t arena_used(void)

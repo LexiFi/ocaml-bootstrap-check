@@ -465,22 +465,44 @@ static int uncaught_exception(value exn)
   return 2;
 }
 
-int run_files(int n, char **paths, const char *stdlib_dir)
+struct program *prepare(int n, char **paths, const char *stdlib_dir)
 {
   init_stdlib(stdlib_dir);
   units = new_table();
-  struct source *sources[n + 1];
-  for (int i = 0; i < n; i++) sources[i] = read_source(paths[i]);
-  sources[n] = read_source(concat(stdlib_dir, "/std_exit.ml"));
-  sources[n]->path = "std_exit.ml";
+  struct program *p = xmalloc(sizeof *p);
+  p->n = n;
+  p->paths = paths;
+  p->sources = xmalloc((n + 1) * sizeof(struct source *));
+  for (int i = 0; i < n; i++) p->sources[i] = read_source(paths[i]);
+  p->sources[n] = read_source(concat(stdlib_dir, "/std_exit.ml"));
+  p->sources[n]->path = "std_exit.ml";
+  p->linked = 0;
+  p->loaded = 0;
+  return p;
+}
+
+int execute(struct program *p, int upto)
+{
   struct handler h;
   if (TRY(h)) {
-    link_stdlib(n + 1, sources);
-    declare_interfaces(n, paths);
-    for (int i = 0; i <= n; i++) load(sources[i], NULL, 1);
+    if (!p->linked) {
+      link_stdlib(p->n + 1, p->sources);
+      declare_interfaces(p->n, p->paths);
+      p->linked = 1;
+    }
+    while (p->loaded < upto) {
+      load(p->sources[p->loaded], NULL, 1);
+      p->loaded++;
+    }
     end_try(&h);
     return 0;
   }
   end_try(&h);
   return uncaught_exception(h.exn);
+}
+
+int run_files(int n, char **paths, const char *stdlib_dir)
+{
+  struct program *p = prepare(n, paths, stdlib_dir);
+  return execute(p, n + 1);
 }

@@ -30,4 +30,20 @@ struct strings *free_module_names(struct list *items);
    runtime_init.) */
 int run_files(int n, char **paths, const char *stdlib_dir);
 
+/* The same in two steps (for server.c). A program made of the given .ml
+   files, read, nothing run yet: */
+struct source;
+struct program {
+  int n;                        /* the files given */
+  char **paths;
+  struct source **sources;      /* theirs, then std_exit.ml */
+  int linked;                   /* the standard library is loaded */
+  int loaded;                   /* the number of sources loaded */
+};
+struct program *prepare(int n, char **paths, const char *stdlib_dir);
+/* Run the standard library the program uses (the first time: this parses
+   all the sources), then its sources up to (excluding) number `upto` (n + 1: all, std_exit.ml
+   included). Returns the exit status, as run_files. */
+int execute(struct program *p, int upto);
+
 #endif

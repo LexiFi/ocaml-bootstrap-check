@@ -7,7 +7,7 @@ CFLAGS = -O2 -g -Wall -std=gnu11 -fno-strict-aliasing -fwrapv -pthread \
   -I$(OCAML)/runtime
 LIBS = $(OCAML)/runtime/prims.o $(OCAML)/runtime/libcamlrun.a -lm -lpthread
 
-EVALUATOR = main.o driver.o deps.o modules.o compile.o translprim.o \
+EVALUATOR = main.o server.o driver.o deps.o modules.o compile.o translprim.o \
   disambiguate.o env.o values.o runtime.o parser.o ast.o lexer.o util.o
 
 all: byterun step1 lexdump astdump

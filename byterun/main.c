@@ -2,12 +2,16 @@
 
      byterun [--stdlib DIR] [--hints FILE] [--argv0 NAME]
              FILE.ml... [-- ARG...]
+     byterun --serve SOCKET [--stdlib DIR] [--hints FILE] [--argv0 NAME]
+             FILE.ml...
+     byterun --client SOCKET [--argv0 NAME] [ARG...]
 
    Runs the program made of the given .ml files, in link order (see
    driver.h), with the standard library from the OCaml sources in DIR
    (default: ocaml/stdlib next to byterun/). The ARGs are the program's
    command-line arguments (Sys.argv; --argv0: the program name, by default
-   the last file without .ml). --hints: see disambiguate.h, load_hints. */
+   the last file without .ml). --hints: see disambiguate.h, load_hints.
+   --serve and --client: see server.h. */
 
 #include <limits.h>
 #include <pthread.h>
@@ -19,6 +23,7 @@
 #include "driver.h"
 #include "compile.h"
 #include "disambiguate.h"
+#include "server.h"
 
 #include <caml/sys.h>
 
@@ -32,6 +37,7 @@ static struct {
   char **files;
   char **argv;                  /* Sys.argv: the name, the arguments */
   const char *stdlib;
+  const char *serve;            /* --serve: the socket */
   int status;
 } program;
 
@@ -41,7 +47,14 @@ static void *interpreter(void *unused)
   runtime_init(program.argv);
   set_stack_limit(STACK_SIZE);
   caml_standard_library_default = (char *) program.stdlib;
-  program.status = run_files(program.n_files, program.files, program.stdlib);
+  if (program.serve != NULL)
+    program.status = serve(program.serve,
+                           prepare(program.n_files, program.files,
+                                   program.stdlib),
+                           program.argv[0]);
+  else
+    program.status = run_files(program.n_files, program.files,
+                               program.stdlib);
   return NULL;
 }
 
@@ -59,12 +72,17 @@ static const char *default_stdlib(void)
 static int usage(void)
 {
   fprintf(stderr, "usage: byterun [--stdlib DIR] [--hints FILE] "
-          "[--argv0 NAME] FILE.ml... [-- ARG...]\n");
+          "[--argv0 NAME] FILE.ml... [-- ARG...]\n"
+          "       byterun --serve SOCKET [--stdlib DIR] [--hints FILE] "
+          "[--argv0 NAME] FILE.ml...\n"
+          "       byterun --client SOCKET [--argv0 NAME] [ARG...]\n");
   return 2;
 }
 
 int main(int argc, char **argv)
 {
+  if (argc >= 2 && strcmp(argv[1], "--client") == 0)
+    return client(argc - 2, argv + 2);
   const char *argv0 = NULL;
   program.stdlib = default_stdlib();
   int i = 1;
@@ -74,12 +92,14 @@ int main(int argc, char **argv)
     if (strcmp(argv[i], "--stdlib") == 0) program.stdlib = argv[i + 1];
     else if (strcmp(argv[i], "--hints") == 0) load_hints(argv[i + 1]);
     else if (strcmp(argv[i], "--argv0") == 0) argv0 = argv[i + 1];
+    else if (strcmp(argv[i], "--serve") == 0) program.serve = argv[i + 1];
     else return usage();
   }
   program.files = argv + i;
   while (i < argc && strcmp(argv[i], "--") != 0) i++;
   program.n_files = argv + i - program.files;
   if (program.n_files == 0) return usage();
+  if (program.serve != NULL && i < argc) return usage();
   int n_args = i < argc ? argc - i - 1 : 0;
   program.argv = xmalloc((n_args + 2) * sizeof(char *));
   program.argv[0] = (char *) (argv0 != NULL ? argv0

@@ -165,4 +165,12 @@ struct module *value_module(value v);
 value loc_prim(const char *kind);
 const char *loc_prim_kind(value v);
 
+/* The value of another external without parameters (e.g. `external argv
+   : string array = "%sys_argv"`): ocamlc compiles each use as a call of
+   the primitive with (), and so does byterun, the primitive `prim` (a
+   function value) standing for it. (Sys.argv is not the same in each
+   child of server.c.) The primitive of `v`, or 0 if v is not one. */
+value prim_at_use(value prim);
+value prim_at_use_function(value v);
+
 #endif

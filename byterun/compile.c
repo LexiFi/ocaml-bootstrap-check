@@ -1127,6 +1127,16 @@ static value located(value v, struct loc loc)
   return kind == NULL ? v : location_value(kind, loc);
 }
 
+/* The value v of a variable at a use: for an external without
+   parameters, the value of its primitive now. */
+static value used(value v)
+{
+  value prim = prim_at_use_function(v);
+  if (prim == 0) return v;
+  value unit = Val_unit;
+  return call_prim((struct prim *) closure_function(prim), &unit);
+}
+
 /* For what is looked up in an environment: the last environment and
    value (environments do not change once made, and code usually runs in
    the same environment, e.g. that of the structure where a function is
@@ -1154,7 +1164,7 @@ static value run_var_path(struct code *code, value *f)
     c->last = located((value) lookup_component(m, "", c->name), c->loc);
     c->last_env = e;
   }
-  return c->last;
+  return used(c->last);
 }
 
 /* a component of a structure, or a primitive */
@@ -1169,7 +1179,7 @@ static value run_var_global(struct code *code, value *f)
     c->last = located((value) v, c->loc);
     c->last_env = e;
   }
-  return c->last;
+  return used(c->last);
 }
 
 static value run_var_local(struct code *code, value *f)
@@ -1183,7 +1193,7 @@ static value run_var_hidden(struct code *code, value *f)
   struct code_var *c = (struct code_var *) code;
   void *v;
   if (hidden(f, c->n_hiding, c->hiding, c->name, &v))
-    return located((value) v, c->loc);
+    return used(located((value) v, c->loc));
   return get(f, c->local);
 }
 

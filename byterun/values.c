@@ -231,7 +231,7 @@ const value MISSING = (value) &missing_block[1];
 
 /* Abstract blocks: [magic; C pointer], the magic number telling them
    apart. */
-static const int module_magic, loc_prim_magic;
+static const int module_magic, loc_prim_magic, prim_at_use_magic;
 
 static value abstract_pair(const void *magic, const void *p)
 {
@@ -275,4 +275,14 @@ value loc_prim(const char *kind)
 const char *loc_prim_kind(value v)
 {
   return has_magic(v, &loc_prim_magic) ? (const char *) Field(v, 1) : NULL;
+}
+
+value prim_at_use(value prim)
+{
+  return abstract_pair(&prim_at_use_magic, (void *) prim);
+}
+
+value prim_at_use_function(value v)
+{
+  return has_magic(v, &prim_at_use_magic) ? Field(v, 1) : 0;
 }

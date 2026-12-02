@@ -24,6 +24,14 @@
    its name, then its arguments. */
 void runtime_init(char **argv);
 
+/* Change the program's command line (Sys.argv, NULL-terminated; argv[0],
+   the program name, is also Sys.executable_name): for server.c. */
+void set_argv(char **argv);
+
+/* fork(), for a process running OCaml code (the runtime's state after a
+   fork: as Unix.fork, the child takes the domain lock afresh). */
+int runtime_fork(void);
+
 /* The predefined exception number `index`, as in runtime/caml/fail.h
    (FAILURE_EXN...): its slot. */
 value predefined_exception(int index);

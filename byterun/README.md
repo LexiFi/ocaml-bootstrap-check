@@ -1,14 +1,15 @@
 # byterun: a sketch of camlpyrun in C
 
-Status: steps 1 to 5 work, but the fork server. `make`, then
+Status: steps 1 to 5 work. `make`, then
 
     ./byterun [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]
 
 runs a program (`python3 run_tests.py`: the 45 program tests pass). With
 byterun's ocamlc as `boot/ocamlc` (the sources and hints of
 `bootstrap/ocamlc.py`), stage 1 (`coldstart`, `ocamlc`, `ocamllex`) builds
-in 136 s on 16 cores, and its 1,035 compiled files are identical to the
-reference build's (camlpyrun: about half an hour).
+in 136 s on 16 cores, 94 s through the fork server (`server.h`), and its
+1,035 compiled files are identical to the reference build's (camlpyrun:
+about half an hour).
 
 The aim is the same as camlpyrun's: run the OCaml compiler from its
 sources, without an OCaml binary, to bootstrap it. Written in C and linked
@@ -170,7 +171,7 @@ The same structure as camlpyrun, module by module:
 | `translprim.c`     | `translprim.py`    | the `%` primitives                   |
 | `driver.c`, `main.c` | `driver.py`, `__main__.py` | loading the units of a program, the command line |
 | `deps.c`           | `deps.py`          | the units a source uses              |
-| `server.c` (to do) | `server.py`, `client.py` | the fork server                |
+| `server.c`         | `server.py`, `client.py` | the fork server, and its client |
 
 **Compiled code.** Each expression is compiled once into a node with a C
 function pointer, specialised where it pays: a variable at depth 0 or 1, an
@@ -254,10 +255,10 @@ them.
    faster than camlpyrun.
 4. **Disambiguation,** with the same hint files. Done.
 5. **The compiler:** `ocamlc` on the standard library, compared with the
-   real one; then the fork server, and stage 1. Done but the fork server:
-   stage 1 is identical to the reference build (above). Starting ocamlc
-   (`ocamlc -version`) takes 0.67 s, which the server would save on each
-   file.
+   real one; then the fork server, and stage 1. Done: stage 1 is identical
+   to the reference build (above). Starting ocamlc (`ocamlc -version`)
+   takes 0.67 s, which the server saves on each file. The client is
+   byterun itself (`--client`), so the build needs no Python.
 6. **The bootstrap:** `verify.py --interpreter byterun`. To remove Python
    from the trust base entirely, the bootstrap scripts (`bootstrap/*.py`,
    orchestration only) would also need to become shell scripts or make
