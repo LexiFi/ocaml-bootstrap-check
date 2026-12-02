@@ -41,6 +41,7 @@ CONFIGURE = ["--disable-native-compiler", "--disable-ocamldoc",
              "--disable-debugger", "--without-zstd"]
 sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
 
+import bootversion  # noqa: E402
 import ocamlc  # noqa: E402
 
 
@@ -73,8 +74,25 @@ def setup(boot=False):
                 f.write('#!/bin/sh\nexec %s %s --argv0 "$0" "$@"\n' % (
                     sys.executable, os.path.join(BIN, tool)))
             os.chmod(path, 0o755)
-    return run(["./configure", "-q"] + CONFIGURE, cwd=STAGE1,
-               stdout=subprocess.DEVNULL)
+    status = run(["./configure", "-q"] + CONFIGURE, cwd=STAGE1,
+                 stdout=subprocess.DEVNULL)
+    if status == 0 and not boot:
+        # The version inside the boot compiler, if it is not that of the
+        # sources (see bootversion.py)
+        version = bootversion.version_of(os.path.join(OCAML, "boot",
+                                                      "ocamlc"))
+        if version is not None and version != source_version():
+            print("boot/ocamlc has the version %s, the sources %s: "
+                  "stdlib/sys.ml with %s" % (version, source_version(),
+                                             version), flush=True)
+            bootversion.set_sys_ml(os.path.join(STAGE1, "stdlib", "sys.ml"),
+                                   version)
+    return status
+
+
+def source_version():
+    with open(os.path.join(OCAML, "VERSION")) as f:
+        return f.readline().strip()
 
 
 def reference(jobs):

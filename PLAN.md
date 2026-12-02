@@ -371,11 +371,11 @@ boot/ocamlc), parsed and then run through `bootstrap/verify.py`:
 
 | Branch | Boot commit           | Survey (2026-12-01)               | Now (2026-12-02) |
 |--------|-----------------------|-----------------------------------|------------------|
-| 5.0    | e86f9e5 release 5.0.0 | prepare: config.ml from config.mlp | same (step 5) |
+| 5.0    | e86f9e5 release 5.0.0 | prepare: config.ml from config.mlp | in progress (config.mlp, BYTESTART) |
 | 5.1    | bdda743 release 5.1.1 | stage 1, first stdlib file        | **verified** |
-| 5.2    | 85d9a7e release 5.2.1 | stage 1: disambiguation (`Keep`)  | mismatch: stale version string (step 3) |
-| 5.3    | 1ccb919 release 5.3.0 | mismatch                          | mismatch: stale version string (step 3) |
-| 5.4    | 152d7ca release 5.4.1 | mismatch                          | identical with the binary's version string (step 3) |
+| 5.2    | 85d9a7e release 5.2.1 | stage 1: disambiguation (`Keep`)  | **verified** (version from the binary) |
+| 5.3    | 1ccb919 release 5.3.0 | mismatch                          | **verified** (version from the binary) |
+| 5.4    | 152d7ca release 5.4.1 | mismatch                          | **verified** (version from the binary) |
 | 5.5    | c7b6787 release 5.5.2 | verified                          | **verified** |
 | 5.6    | 41051b6 BOOTSTRAP     | does not parse                    | **verified** |
 | trunk  | 757bfa3 BOOTSTRAP     | does not parse                    | **verified** |
@@ -454,8 +454,9 @@ boot/ocamlc and boot/ocamllex of 5.4.1 are byte-identical to upstream's.
    branches in parallel, each in its own tree. This is the regression
    test before pushing interpreter changes (about 40 min for all, on 16
    cores).
-3. **The version string of the binary** (above), in verify.py/stage1.py.
-   Then 5.4 and 5.3 should verify.
+3. **The version string of the binary** (above), in verify.py/stage1.py
+   (bootstrap/bootversion.py). Done: 5.2 (`5.2.1+dev2-2024-11-07`), 5.3
+   (`5.3.0+dev10-2024-12-18`) and 5.4 (`5.4.1+dev0-2025-10-09`) verify.
 4. **Per-version hints:** `--hints` takes the file for the version;
    `tools/check_hints.py` finds the hints of a version with that version's
    compiler as an oracle (an opam switch, for development only, never in

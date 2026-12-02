@@ -39,6 +39,9 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
+
+import bootversion  # noqa: E402
 OCAML = os.path.join(ROOT, "ocaml")
 BUILD = os.path.join(ROOT, "bootstrap", "_build")
 STAGE2 = os.path.join(BUILD, "stage2")
@@ -130,6 +133,12 @@ def verify(jobs, log):
             break
     else:
         raise AssertionError("stage2 did not run")
+    # The version inside boot/ocamlc, if not that of the sources (stage1.py
+    # then builds with it; see bootstrap/bootversion.py)
+    version = bootversion.version_of(os.path.join(OCAML, "boot", "ocamlc"))
+    if version is not None and version != git("show", "HEAD:VERSION").split(
+            "\n")[0].strip():
+        result["version_from_binary"] = version
     if "failed_step" not in result:
         identical = True
         for tool in TOOLS:
