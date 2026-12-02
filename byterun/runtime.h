@@ -20,7 +20,8 @@
 #include <caml/memory.h>
 #include <caml/prims.h>
 
-/* Start the runtime. `argv` is the program's (Sys.argv). */
+/* Start the runtime. `argv` is the program's (Sys.argv), NULL-terminated:
+   its name, then its arguments. */
 void runtime_init(char **argv);
 
 /* The predefined exception number `index`, as in runtime/caml/fail.h

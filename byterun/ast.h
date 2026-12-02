@@ -59,6 +59,17 @@ struct strings {
   const char **items;
 };
 
+/* Filled when the program runs (not printed by astdump; `cache` and
+   `shared` in syntax.py): the value of a constant expression (see
+   compile.c, is_static), and what a constructor was resolved to (see
+   disambiguate.c, node_constructor). For a Const, `shared` is its OCaml
+   value, made once (in camlpyrun, the parser makes it). */
+enum shared_state { SHARED_UNKNOWN, SHARED_NOT, SHARED_VALUE };
+struct shared {
+  enum shared_state state;
+  unsigned long value;          /* an OCaml value */
+};
+
 /* A location (file, line, column), and for identifiers (Var) the column
    after them; file is NULL for None. */
 struct loc {
@@ -120,7 +131,10 @@ struct node {
   enum node_kind kind;
   union {
     /* -- expressions -- */
-    struct { struct constant value; } const_;
+    struct {
+      struct constant value;
+      struct shared shared;     /* its OCaml value, once made */
+    } const_;
     struct { const char *name; struct strings *path; struct loc loc; } var;
     struct {
       const char *name;
@@ -128,13 +142,20 @@ struct node {
       struct loc where;
       struct strings *annot;
       const char *applied_in;
+      void *cache;
+      struct shared shared;
     } construct;
-    struct { struct list items; } tuple;
-    struct { const char *tag; struct node *arg; } variant;
+    struct { struct list items; struct shared shared; } tuple;
+    struct {
+      const char *tag;
+      struct node *arg;
+      struct shared shared;
+    } variant;
     struct {
       int n_fields;
       struct named_node *fields;
       struct node *base;
+      struct shared shared;
     } record;
     struct { struct node *expr; const char *name; struct loc where; } field;
     struct {
@@ -209,6 +230,7 @@ struct node {
       struct strings siblings;
       struct strings *annot;
       struct loc where;
+      void *cache;
     } pconstruct;
     struct {
       const char *tag;
@@ -318,6 +340,11 @@ struct node {
 struct node *new_node(enum node_kind kind);
 
 void list_push(struct list *l, struct node *n);
+
+/* The nodes in the fields of a node (all its children), in the order of
+   the fields; for the walks of compile.c and deps.c. */
+struct pointers;
+void node_children(struct node *n, struct pointers *out);
 void strings_push(struct strings *s, const char *item);
 
 #endif

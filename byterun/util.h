@@ -24,4 +24,25 @@ struct pointers {
 
 void push(struct pointers *a, void *item);
 
+/* A table with string keys, which remembers the order in which keys were
+   added (as a Python dict). Values are pointers (or OCaml values, cast). */
+struct table;
+struct table *new_table(void);
+/* 1 and the value in *result if `key` is in the table, else 0. */
+int table_get(struct table *t, const char *key, void **result);
+int table_has(struct table *t, const char *key);
+void table_set(struct table *t, const char *key, void *v);
+/* All the entries of `from` into `t` (Python's update). */
+void table_update(struct table *t, struct table *from);
+/* The entries, in order: for (i = 0; i < table_length(t); i++) ... */
+int table_length(struct table *t);
+const char *table_key(struct table *t, int i);
+void *table_value(struct table *t, int i);
+
+/* A map with pointer keys (a Python dict keyed by id(object)). */
+struct ptrmap;
+struct ptrmap *new_ptrmap(void);
+int ptrmap_get(struct ptrmap *m, const void *key, void **result);
+void ptrmap_set(struct ptrmap *m, const void *key, void *v);
+
 #endif

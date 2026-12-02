@@ -1,9 +1,14 @@
 # byterun: a sketch of camlpyrun in C
 
-Status: a design sketch, being built. Step 1 (the runtime as a library,
-memory never freed) is done: `make`, then
-`./step1 --alloc 2048 ../ocaml_ref/*/*.cmi`. So is step 2 (the front
-end).
+Status: steps 1 to 5 work, but the fork server. `make`, then
+
+    ./byterun [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]
+
+runs a program (`python3 run_tests.py`: the 45 program tests pass). With
+byterun's ocamlc as `boot/ocamlc` (the sources and hints of
+`bootstrap/ocamlc.py`), stage 1 (`coldstart`, `ocamlc`, `ocamllex`) builds
+in 136 s on 16 cores, and its 1,035 compiled files are identical to the
+reference build's (camlpyrun: about half an hour).
 
 The aim is the same as camlpyrun's: run the OCaml compiler from its
 sources, without an OCaml binary, to bootstrap it. Written in C and linked
@@ -57,14 +62,19 @@ functions (`caml_alloc_small`, `caml_alloc`...), and never collected:
   `runtime/memory.c`): more than 1.6 GB of large blocks;
 - custom blocks with memory outside the heap (channels...) could request
   one too: their limit (`OCAMLRUNPARAM` `n`) is set as large;
-- the `Gc` primitives (`Gc.full_major`...) become no-ops.
+- the `Gc` primitives (`Gc.full_major`...) become no-ops;
+- `Array.make` of more than 256 elements whose initial value is in the
+  minor heap empties the minor heap first (`runtime/array.c`): byterun
+  replaces it (`caml_make_vect`, `caml_array_make`,
+  `caml_uniform_array_make`) by a version that does not.
 
 So no value ever moves and none is freed: there are no GC roots to
 register. Values are plain C pointers, held in C variables, which removes
 the hardest and most error-prone part of an interpreter in C. Should the
 runtime start a collection anyway, the hooks `caml_minor_gc_begin_hook` and
-`caml_major_slice_begin_hook` stop the process with a message: a wrong
-assumption is a loud failure, never a dangling pointer.
+`caml_major_slice_begin_hook` stop the process with a message and a C
+backtrace: a wrong assumption is a loud failure, never a dangling
+pointer.
 
 Step 1 (`step1.c`) checks this: it reads the 1,023 values of all the
 `.cmi` files of the compiler and the standard library with `input_value`
@@ -93,7 +103,9 @@ functions work on our values:
 - closures: `Closure_tag` blocks, so that `compare` and Marshal reject
   them as OCaml does. Their first field points to our compiled function,
   not to bytecode, and the closure info field marks where the captured
-  values start.
+  values start. Compiled functions are allocated in an area the runtime
+  knows as code (`caml_register_code_fragment`), so that Marshal says
+  "functional value" as OCaml does.
 
 ## Reusing OCaml's runtime
 
@@ -157,7 +169,8 @@ The same structure as camlpyrun, module by module:
 | `compile.c`        | `compiler.py`      | the syntax tree compiled to C closures |
 | `translprim.c`     | `translprim.py`    | the `%` primitives                   |
 | `driver.c`, `main.c` | `driver.py`, `__main__.py` | loading the units of a program, the command line |
-| `server.c`         | `server.py`, `client.py` | the fork server                |
+| `deps.c`           | `deps.py`          | the units a source uses              |
+| `server.c` (to do) | `server.py`, `client.py` | the fork server                |
 
 **Compiled code.** Each expression is compiled once into a node with a C
 function pointer, specialised where it pays: a variable at depth 0 or 1, an
@@ -177,10 +190,10 @@ static value eval_local(node *n, value *frame) {
 **Frames.** As in camlpyrun, each call of a function has a frame: slot 0
 is the frame of the closure's definition (its parent), the others the
 variables bound in the function, each binding with its own slot known at
-compile time. A frame lives on a stack unless the function creates
-closures (camlpyrun's `creates_closures`), which then capture it: only
-those frames are allocated in the arena. This is what keeps memory close
-to compiled code's.
+compile time. Frames are allocated with `calloc`, and freed when the call
+returns unless the function creates closures or lazy values (camlpyrun's
+`creates_closures`), which then capture it. This is what keeps memory
+close to compiled code's.
 
 **Tail calls** go through a trampoline, as in camlpyrun: an application in
 tail position returns a "tail call" (code and frame) to the loop that runs
@@ -196,8 +209,9 @@ runtime's.
 
 **Deep recursion.** OCaml programs recurse deeply (`List.map` on long
 lists). The interpreter runs in a thread with a large stack (1 GB of
-virtual memory, as camlpyrun does), and a guard page with a `SIGSEGV`
-handler on an alternate stack raises `Stack_overflow`.
+virtual memory, as camlpyrun does); each call checks the C stack pointer
+against a limit 16 MB short of the end, and raises `Stack_overflow`
+there.
 
 ## Size and testing
 
@@ -236,10 +250,14 @@ them.
    disambiguation included), or both reject the file (1,217 do: mostly
    classes and objects, which camlpyrun does not support either).
 3. **The evaluator:** environments, modules, compiled code, primitives;
-   the program tests.
-4. **Disambiguation,** with the same hint files.
+   the program tests. Done: the 45 program tests pass, about 15 times
+   faster than camlpyrun.
+4. **Disambiguation,** with the same hint files. Done.
 5. **The compiler:** `ocamlc` on the standard library, compared with the
-   real one; then the fork server, and stage 1.
+   real one; then the fork server, and stage 1. Done but the fork server:
+   stage 1 is identical to the reference build (above). Starting ocamlc
+   (`ocamlc -version`) takes 0.67 s, which the server would save on each
+   file.
 6. **The bootstrap:** `verify.py --interpreter byterun`. To remove Python
    from the trust base entirely, the bootstrap scripts (`bootstrap/*.py`,
    orchestration only) would also need to become shell scripts or make
