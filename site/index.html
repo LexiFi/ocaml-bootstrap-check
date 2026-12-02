@@ -51,7 +51,6 @@
   header {
     --accent: var(--unknown);
     background: var(--card);
-    border-top: 5px solid var(--accent);
     border-bottom: 1px solid var(--line);
   }
   header.verified { --accent: var(--verified); }
@@ -63,16 +62,17 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
   }
   h1 { margin: 0; font-size: 1.35rem; font-weight: 750; flex: 1 1 auto; }
+  /* (as the status labels of the table, a little larger) */
   .verdict {
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 4px 14px; border-radius: 999px;
-    background: var(--accent); color: #fff; font-weight: 750; white-space: nowrap;
+    display: inline-block; padding: 2px 12px; border-radius: 2px;
+    background: var(--accent); color: #fff; font-weight: 700; font-size: 0.95em;
+    letter-spacing: 0.02em; white-space: nowrap;
   }
   .lede { flex-basis: 100%; margin: 0; color: var(--muted); }
 
   main { max-width: 960px; margin: 0 auto; padding: 20px 16px 56px; }
   section {
-    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 0;
     margin-bottom: 18px; overflow: hidden;
   }
   section > h2 { font-size: 1rem; margin: 0; padding: 14px 16px 6px; }
@@ -100,15 +100,13 @@
   tr.details[hidden] { display: none; }
 
   .pill {
-    display: inline-block; padding: 1px 9px; border-radius: 999px;
+    display: inline-block; padding: 1px 9px; border-radius: 2px;
     color: #fff; font-weight: 700; font-size: 0.78em; white-space: nowrap; letter-spacing: 0.02em;
   }
   .pill.verified { background: var(--verified); }
   .pill.mismatch { background: var(--mismatch); }
   .pill.unverified { background: var(--unverified); }
   .pill.checking { background: var(--checking); }
-  .was { font-size: 0.82em; color: var(--muted); margin-left: 6px; white-space: nowrap; }
-  sup.note { color: var(--muted); }
 
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; margin: 0; }
   dt { color: var(--muted); }
@@ -117,18 +115,16 @@
   summary { cursor: pointer; color: var(--muted); }
   pre.error {
     white-space: pre-wrap; overflow-x: auto; max-height: 22em;
-    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 0;
     padding: 10px 12px; margin: 8px 0 0; font-size: 0.8em;
   }
-  .footnote { padding: 8px 16px 12px; margin: 0; border-top: 1px solid var(--line); font-size: 0.88em; color: var(--muted); }
-  .footnote[hidden] { display: none; }
   button.copy {
     font: inherit; font-size: 0.85em; padding: 1px 8px; margin-left: 6px;
-    border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer;
+    border: 1px solid var(--line); border-radius: 0; background: var(--card); color: var(--text); cursor: pointer;
   }
 
   /* How this works: collapsed */
-  details.how { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+  details.how { background: var(--card); border: 1px solid var(--line); border-radius: 0; padding: 12px 16px; }
   details.how summary { color: var(--text); font-weight: 700; }
   details.how p { margin: 10px 0 0; }
 
@@ -145,7 +141,9 @@
   <div class="head">
     <h1>OCaml bootstrap compilers</h1>
     <span class="verdict" id="verdict">UNKNOWN</span>
-    <p class="lede" id="lede">No result yet.</p>
+    <p class="lede">Each branch's <code>boot/ocamlc</code>, rebuilt from its
+    sources without using it, and compared byte for byte.
+    <a href="#how" id="how-link">How this works</a></p>
   </div>
 </header>
 
@@ -155,10 +153,6 @@
       <thead><tr><th>Branch</th><th>Status</th><th>Bootstrap commit</th><th class="hide-narrow">Checked</th><th></th></tr></thead>
       <tbody id="branches"></tbody>
     </table>
-    <p class="footnote" id="footnote" hidden><sup>1</sup> Verified with the version
-    string of the binary: this release was bootstrapped with an out-of-date
-    <code>stdlib/sys.ml</code>, so its <code>boot/ocamlc</code> carries the version
-    of an earlier development snapshot. Everything else is identical.</p>
   </section>
 
   <section id="history-section" hidden>
@@ -169,7 +163,7 @@
     </table>
   </section>
 
-  <details class="how">
+  <details class="how" id="how">
     <summary>How this works</summary>
     <p>OCaml's repository contains its bootstrap compiler as bytecode
     (<code>boot/ocamlc</code>, <code>boot/ocamllex</code>), made by
@@ -191,12 +185,6 @@
     verified</strong>: the checker could not get through these sources
     (it supports what OCaml uses up to a point, and new versions may need
     work on it); nothing is known about the binaries.</p>
-    <p>Some releases (5.2.1, 5.3.0, 5.4.0, 5.4.1) were bootstrapped
-    with an out-of-date <code>stdlib/sys.ml</code>, so their
-    <code>boot/ocamlc</code> carries the version string of an earlier
-    development snapshot. For those, the version string is read from the
-    binary and used for the rebuild; everything else must still be
-    identical.</p>
     <p>Each branch has a badge for shields.io (in its details); the badge
     of all the branches together is
     <code>https://img.shields.io/endpoint?url=<span id="site-url"></span>badge.json</code>.</p>
@@ -214,9 +202,13 @@
       .then(function (r) { return r.ok ? r.json() : fallback; })
       .catch(function () { return fallback; });
   }
+  // "How this works" (collapsed) opens when linked to
+  function openHow() { if (location.hash === "#how") document.getElementById("how").open = true; }
+  window.addEventListener("hashchange", openHow);
+  openHow();
   Promise.all([load("status.json", null), load("history.json", [])]).then(function (d) {
     if (d[0] === null) {
-      document.getElementById("lede").textContent = "Could not load status.json.";
+      document.getElementById("verdict").textContent = "status.json not found";
       return;
     }
     show(d[0], d[1] || []);
@@ -237,11 +229,6 @@ function show(status, history) {
     return 0;
   }
   var refs = Object.keys(all).sort(order);
-  function name(ref) { return ref === "trunk" ? "trunk" : "OCaml " + ref; }
-  function names(list) {
-    var n = list.map(name);
-    return n.length <= 1 ? n.join("") : n.slice(0, -1).join(", ") + " and " + n[n.length - 1];
-  }
 
   var STATES = {
     verified: { mark: "✔", title: "VERIFIED" },
@@ -295,56 +282,36 @@ function show(status, history) {
 
   // The verdict for all the branches
   var by = { verified: [], mismatch: [], unverified: [], checking: [] };
-  var checking = refs.filter(function (r) { return all[r].state === "checking"; });
   refs.forEach(function (r) { var st = settled(all[r]); if (by[st]) by[st].push(r); });
-  var header = document.getElementById("header"), state = null, verdict, lede;
-  var also = checking.length ? " Being checked now: " + names(checking) + "." : "";
+  var header = document.getElementById("header"), state = null, verdict;
   if (by.mismatch.length) {
-    state = "mismatch"; verdict = "✘ MISMATCH";
-    lede = (by.mismatch.length > 1 ? "The bootstrap compilers of " : "The bootstrap compiler of ")
-      + names(by.mismatch) + (by.mismatch.length > 1 ? " differ" : " differs")
-      + " from what " + (by.mismatch.length > 1 ? "their" : "its") + " sources build." + also;
+    state = "mismatch"; verdict = "MISMATCH";
   } else if (refs.length && by.verified.length === refs.length) {
-    state = "verified"; verdict = "✔ ALL VERIFIED";
-    lede = "Rebuilt from their sources, without using them, and identical: " + names(refs) + "." + also;
+    state = "verified"; verdict = "ALL VERIFIED";
   } else if (refs.length && by.verified.length + by.checking.length === refs.length) {
-    state = "checking"; verdict = "… CHECKING";
-    lede = (by.verified.length ? "Verified: " + names(by.verified) + "." : "") + also;
+    state = "checking"; verdict = "CHECKING";
   } else if (refs.length) {
-    state = "unverified"; verdict = by.verified.length + " of " + refs.length + " verified";
-    lede = (by.verified.length ? "Verified: " + names(by.verified) + ". " : "")
-      + "Not verified: " + names(by.unverified) + "." + also;
+    state = "unverified"; verdict = by.verified.length + " OF " + refs.length + " VERIFIED";
   }
   if (state) {
     header.classList.add(state);
     document.getElementById("verdict").textContent = verdict;
-    document.getElementById("lede").textContent = lede;
-    document.title = "OCaml Bootstrap: " + verdict.replace(/^[✔✘…] /, "").toLowerCase();
+    document.title = "OCaml Bootstrap: " + verdict.toLowerCase();
   }
 
   // A row per branch, with its details below it (hidden)
   var body = document.getElementById("branches");
-  var footnote = false;
   refs.forEach(function (ref) {
     var s = all[ref];
     var color = COLORS[s.state] || "var(--unknown)";
     var toggle = el("button", { "class": "toggle", type: "button", "aria-expanded": "false",
                                 "aria-controls": "details-" + ref, text: ref });
-    var statusCell = [pill(s.state)];
-    if (s.version_from_binary && s.state === "verified") {
-      statusCell.push(el("sup", { "class": "note", text: "1" }));
-      footnote = true;
-    }
-    if (s.state === "checking" && s.previous && STATES[s.previous.state]) {
-      statusCell.push(el("span", { "class": "was", title: "previous result, for " + short(s.previous.commit),
-        text: "was " + STATES[s.previous.state].mark }));
-    }
     var checked = s.finished ? el("span", { title: date(s.finished), text: ago(s.finished) })
       : s.started ? el("span", { title: date(s.started), "class": "muted", text: "started " + ago(s.started) })
       : text("");
     var row = el("tr", { "class": "branch", style: "--c: " + color }, [
       el("td", {}, [toggle]),
-      el("td", {}, statusCell),
+      el("td", {}, [pill(s.state)]),
       el("td", {}, s.commit ? [commitLink(s.commit), el("span", { "class": "subject hide-narrow", text: " " + (s.commit_subject || "") })] : []),
       el("td", { "class": "hide-narrow" }, [checked]),
       el("td", {}, s.log ? [el("a", { href: s.log, text: "log" })] : [])
@@ -375,7 +342,10 @@ function show(status, history) {
     });
     if (s.version_from_binary) {
       fact("Version string", el("span", {}, [el("span", { "class": "mono", text: s.version_from_binary }),
-        el("span", { "class": "muted", text: " (from the binary; older than its sources' VERSION)" })]));
+        el("div", { "class": "muted", text: "Read from the binary and used for the rebuild. This release was "
+          + "bootstrapped with an out-of-date stdlib/sys.ml, so its boot/ocamlc carries the version of an "
+          + "earlier development snapshot instead of that of its sources (VERSION). Everything else is "
+          + "rebuilt from the sources and identical." })]));
     }
     if (s.finished) fact("Checked", when(s.finished));
     else if (s.started) fact("Check started", when(s.started));
@@ -435,7 +405,6 @@ function show(status, history) {
   if (!refs.length) {
     body.appendChild(el("tr", {}, [el("td", { colspan: "5", "class": "muted", text: "Nothing has been checked yet." })]));
   }
-  document.getElementById("footnote").hidden = !footnote;
   document.getElementById("site-url").textContent = SITE;
 
   // The history
