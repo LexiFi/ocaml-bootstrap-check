@@ -150,7 +150,7 @@ class Constructor:
         self.type_info = None       # its TypeInfo, for variant types
         self.arg_types = None       # paths of the types of the arguments
         self.origin = None          # the file declaring it (no extension)
-        self.env = None             # where they are looked up
+        self.env = None             # where arg_types are looked up
         self.name = name
         self.tag = tag
         self.arity = arity
@@ -221,8 +221,8 @@ class TypeInfo:
     if it is a variant type (to disambiguate constructor names); for `#t`
     patterns, the polymorphic variant tags it has directly, and the types it
     includes or is an abbreviation of (paths looked up in `env`)."""
-    __slots__ = ("constructors", "tags", "includes", "env", "names", "name",
-                 "record")
+    __slots__ = ("constructors", "tags", "includes", "env", "name_set",
+                 "name", "record")
 
     def __init__(self, constructors, tags, includes, env, name=None):
         self.name = name
@@ -231,20 +231,20 @@ class TypeInfo:
         self.tags = tags
         self.includes = includes
         self.env = env
-        self.names = None
+        self.name_set = None
 
     def constructor_names(self):
         """The names of its constructors (a frozenset; once declared)."""
-        if self.names is None:
-            self.names = frozenset(self.constructors)
-        return self.names
+        if self.name_set is None:
+            self.name_set = frozenset(self.constructors)
+        return self.name_set
 
     def resolve(self):
         """The type itself, or the one it abbreviates."""
         t, seen = self, set()
         while not t.constructors and len(t.includes) == 1 and not t.tags \
-                and id(t) not in seen:
-            seen.add(id(t))
+                and t not in seen:
+            seen.add(t)
             try:
                 u = t.env.lookup_in(TYPE, ".".join(t.includes[0]))
             except OCamlError:
@@ -254,13 +254,14 @@ class TypeInfo:
             t = u
         return t
 
-    def all_tags(self, seen=None):
-        """The hashes of all the tags of the type."""
+    def all_tags(self, seen=frozenset()):
+        """The hashes of all the tags of the type (`seen`: the types
+        being looked at, which include it)."""
         result = {hash_variant(tag) for tag in self.tags}
         for names in self.includes:
             t = self.env.lookup_in(TYPE, ".".join(names))
-            if t is not None and t not in (seen or ()):
-                result |= t.all_tags((seen or set()) | {self})
+            if t is not None and t not in seen:
+                result |= t.all_tags(seen | {self})
         return result
 
 

@@ -126,13 +126,14 @@ def resolve_constructor(env, name, c, hint, arity, where,
             e = None
         if e is not None and e is not c and fits(e, True):
             return e
-        everywhere = ALL_CONSTRUCTORS.get(name.rpartition(".")[2], [])
-        same_file = [x for x in everywhere if c is not None
-                     and c.origin is not None and x.origin == c.origin]
+        # The groups of candidates, in order (see the docstring of this
+        # module); of_unit is part of mentioned, used if it is ambiguous
+        everywhere = ALL_CONSTRUCTORS.get(short, [])
+        same_file = [] if c is None or c.origin is None else \
+            [x for x in everywhere if x.origin == c.origin]
         visible = visible_origins(where)
         mentioned = [x for x in everywhere if x.origin in visible]
-        # (`M.f C`: those of the unit M, if the others are ambiguous)
-        origin = applied_in and unit_file(applied_in)
+        origin = applied_in and unit_file(applied_in)   # `M.f C`: M's file
         of_unit = [x for x in mentioned if origin and x.origin == origin]
         for group in (same_file, mentioned, of_unit, everywhere):
             for exact in (True, False):
@@ -142,7 +143,7 @@ def resolve_constructor(env, name, c, hint, arity, where,
     if c is not None:
         return c
     return out_of_scope(ALL_CONSTRUCTORS, name, "constructor",
-                        lambda c: (c.tag, c.arity))
+                        lambda x: (x.tag, x.arity))
 
 
 def written_arity(arg):
@@ -170,15 +171,17 @@ def has_type(c, hint):
     return t is hint
 
 
-def out_of_scope(registry, name, kind, representation):
+def out_of_scope(registry, name, kind, key):
+    """A constructor or field `name` not in scope: the last one declared,
+    if all those of that name in `registry` are the same, as far as the
+    representation of values goes (`key` of each)."""
     candidates = registry.get(name.rpartition(".")[2], [])
     if not candidates:
         raise OCamlError("Unbound %s %s" % (kind, name))
-    if len({representation(c) for c in candidates}) > 1:
+    if len({key(c) for c in candidates}) > 1:
         raise OCamlError("ambiguous %s %s (out of scope, %d candidates)"
                          % (kind, name, len(candidates)))
     return candidates[-1]
-
 
 
 # Set by the driver: for each source file, the names of the units it
@@ -256,6 +259,7 @@ def node_constructor(node, arg, hint, env, where):
             env, hint, E.GENERATION, result)
         return result
     try:
+        # (applied_in: Construct only, see syntax.py)
         result = resolve_constructor(env, node.name, c, hint,
                                      cache.arity, where,
                                      getattr(node, "applied_in", None))
