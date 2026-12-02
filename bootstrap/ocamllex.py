@@ -30,6 +30,8 @@ import subprocess
 import sys
 import time
 
+import interpreter
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OCAML = os.path.join(ROOT, "ocaml")
 LEX = os.path.join(OCAML, "lex")
@@ -57,8 +59,8 @@ def ocamllex(lexer_ml, args, cwd):
         elif os.path.exists(os.path.join(LEX, unit + ".ml")):
             files.append(os.path.join(LEX, unit + ".ml"))
     start = time.time()
-    run([sys.executable, "-m", "camlpyrun"] + files + ["--"] + args,
-        cwd=cwd, env=dict(os.environ, PYTHONPATH=ROOT))
+    run(interpreter.command() + files + ["--"] + args, cwd=cwd,
+        env=interpreter.env())
     print("  (%.1f s)" % (time.time() - start))
 
 

@@ -36,6 +36,7 @@ BUILD = os.path.join(ROOT, "bootstrap", "_build", "ocamlc")
 HINTS = os.path.join(ROOT, "bootstrap", "hints")
 sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
 
+import interpreter  # noqa: E402
 from ocamllex import bootstrapped_ocamllex  # noqa: E402
 
 
@@ -140,21 +141,21 @@ def prepare():
     # bytecomp/opcodes.ml: tools/make_opcodes -opcodes < instruct.h
     with open(path("runtime/caml/instruct.h")) as stdin:
         out = subprocess.run(
-            [sys.executable, "-m", "camlpyrun", "tools/make_opcodes.ml",
-             "--", "-opcodes"],
+            interpreter.command() + ["tools/make_opcodes.ml", "--",
+                                     "-opcodes"],
             cwd=OCAML, stdin=stdin, check=True, capture_output=True,
-            text=True, env=dict(os.environ, PYTHONPATH=ROOT)).stdout
+            text=True, env=interpreter.env()).stdout
     write("bytecomp/opcodes.ml", out)
 
 
 def run(args, argv0=None):
     """Run the interpreted ocamlc (with the program name argv0, if given:
     its Sys.argv.(0))."""
-    command = interpreter()
+    command = interpreter.command()
     if argv0 is not None:
-        command = command[:3] + ["--argv0", argv0] + command[3:]
-    return subprocess.run(command + args,
-                          env=dict(os.environ, PYTHONPATH=ROOT)).returncode
+        command += ["--argv0", argv0]
+    command += hints() + sources() + ["--"]
+    return subprocess.run(command + args, env=interpreter.env()).returncode
 
 
 def hints():
@@ -166,16 +167,15 @@ def hints():
     return ["--hints", f] if os.path.exists(f) else []
 
 
-def interpreter():
+def ocamlc_command():
     """The command running the interpreted ocamlc (followed by its
     arguments)."""
-    return [sys.executable, "-m", "camlpyrun"] + hints() + sources() \
-        + ["--"]
+    return interpreter.command() + hints() + sources() + ["--"]
 
 
 def server_command(socket_path):
-    return [sys.executable, "-m", "camlpyrun"] + hints() + ["--serve",
-            socket_path] + sources()
+    return interpreter.command() + hints() + ["--serve", socket_path] \
+        + sources()
 
 
 def serve(socket_path):
@@ -196,15 +196,13 @@ class Server:
         # (in a temporary directory: the path of a Unix socket is short)
         self.directory = tempfile.mkdtemp(prefix="camlpyrun-")
         self.socket = os.path.join(self.directory, "ocamlc.sock")
-        self.process = subprocess.Popen(
-            server_command(self.socket),
-            env=dict(os.environ, PYTHONPATH=ROOT))
+        self.process = subprocess.Popen(server_command(self.socket),
+                                        env=interpreter.env())
         while not self.ready():
             if self.process.poll() is not None:
                 raise RuntimeError("the ocamlc server failed to start")
             time.sleep(0.1)
-        self.command = [sys.executable, "-m", "camlpyrun.client",
-                        self.socket]
+        self.command = interpreter.client(self.socket)
         return self
 
     def ready(self):
@@ -223,7 +221,7 @@ class Server:
 
 class NoServer:
     def __enter__(self):
-        self.command = interpreter()
+        self.command = ocamlc_command()
         return self
 
     def __exit__(self, *_):

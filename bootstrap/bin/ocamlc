@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """ocamlc for the OCaml build (BOOT_OCAMLC): the interpreted ocamlc, through
 the server whose socket is $CAMLPYRUN_OCAMLC_SOCKET if set (see
-bootstrap/stage1.py), else started afresh (slow).
+bootstrap/stage1.py), else started afresh (slow). The interpreter is
+camlpyrun or byterun: see bootstrap/interpreter.py.
 
     ocamlc [--argv0 NAME] ARG...
 
@@ -16,10 +17,16 @@ args, argv0 = sys.argv[1:], None
 if args[:1] == ["--argv0"]:
     argv0, args = args[1], args[2:]
 socket = os.environ.get("CAMLPYRUN_OCAMLC_SOCKET")
+sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
+import interpreter  # noqa: E402
+if socket and interpreter.name() == "byterun":
+    command = interpreter.client(socket)
+    if argv0 is not None:
+        command += ["--argv0", argv0]
+    os.execv(command[0], command + args)
 if socket:
     sys.path.insert(0, ROOT)
     from camlpyrun import client
     sys.exit(client.main([sys.argv[0], socket] + args, argv0))
-sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
 import ocamlc  # noqa: E402
 sys.exit(ocamlc.run(args, argv0))

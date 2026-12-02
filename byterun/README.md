@@ -192,9 +192,12 @@ static value eval_local(node *n, value *frame) {
 is the frame of the closure's definition (its parent), the others the
 variables bound in the function, each binding with its own slot known at
 compile time. Frames are allocated with `calloc`, and freed when the call
-returns unless the function creates closures or lazy values (camlpyrun's
-`creates_closures`), which then capture it. This is what keeps memory
-close to compiled code's.
+returns unless a closure or a lazy value was made in it (or in a frame
+below it, of a loop or a module), which then captures it: a hidden word
+before slot 0 says so (`mark_captured`). Captured frames are never freed,
+and they are whole frames, where OCaml's closures keep only the variables
+they use: most of what the interpreter allocates beyond compiled code
+(below).
 
 **Tail calls** go through a trampoline, as in camlpyrun: an application in
 tail position returns a "tail call" (code and frame) to the loop that runs
@@ -259,7 +262,10 @@ them.
    to the reference build (above). Starting ocamlc (`ocamlc -version`)
    takes 0.67 s, which the server saves on each file. The client is
    byterun itself (`--client`), so the build needs no Python.
-6. **The bootstrap:** `verify.py --interpreter byterun`. To remove Python
+6. **The bootstrap:** `verify.py --interpreter byterun` (see
+   `bootstrap/interpreter.py`). Done: trunk and 5.1 to 5.6 verify, in
+   2 to 3 minutes each with `-j 8` (camlpyrun: over half an hour).
+   To remove Python
    from the trust base entirely, the bootstrap scripts (`bootstrap/*.py`,
    orchestration only) would also need to become shell scripts or make
    rules.
@@ -267,8 +273,13 @@ them.
 ## Open questions
 
 - How much the interpreter allocates beyond compiled code, above all for
-  `parsing/parser.ml`: measured at step 5, with the fallbacks above if
-  needed.
+  `parsing/parser.ml` (68,000 lines; with `BYTERUN_STATS` set, byterun
+  prints its memory at exit): 9.2 GB resident for 5.5's, of which 3.7 GB
+  of OCaml values (the arena; the real `ocamlc` allocates 1.8 GB in all)
+  and 4.8 GB of captured frames. Every other file needs far less, but a
+  build with `-j` must leave room for it. If that became a problem: frames
+  capturing only the variables their closures use, or the fallbacks
+  above.
 - Whether to keep camlpyrun's closure compilation as is, or compile some
   constructs further (e.g. pattern matching into decision trees). Start
   with the same scheme, which is proven, and measure.

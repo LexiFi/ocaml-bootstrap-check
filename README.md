@@ -32,6 +32,12 @@ those of the commit. The result is `verified`, `mismatch`, or
 branch, check the last commit that changed `boot/ocamlc` (on trunk, the
 sources usually change after it, until the next bootstrap).
 
+With `--interpreter byterun`, the interpreter is byterun, a translation of
+camlpyrun to C linked with OCaml's runtime (see
+[`byterun/README.md`](byterun/README.md)): the C compiler is then the
+only tool to trust, and the check takes 2 to 3 minutes. Compiling
+`parsing/parser.ml` needs about 9 GB of memory.
+
 ## Status page
 
 [![OCaml bootstrap](https://img.shields.io/endpoint?url=https://nojb.github.io/ocaml-bootstrap-check/badge.json)](https://nojb.github.io/ocaml-bootstrap-check/)

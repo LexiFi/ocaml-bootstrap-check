@@ -1,6 +1,7 @@
 /* See runtime.h. */
 
 #include <execinfo.h>
+#include <malloc.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,9 +21,11 @@
 #include <caml/gc_ctrl.h>
 #include <caml/misc.h>
 #include <caml/osdeps.h>
+#include <caml/shared_heap.h>
 #include <caml/prims.h>
 #include <caml/startup_aux.h>
 #include <caml/sys.h>
+#include <caml/version.h>
 
 /* The size of the minor heap, in words: 1G words, 8 GB of address space.
    It is only reserved: memory is used as it is touched. */
@@ -46,6 +49,30 @@ static void gc_forbidden(void)
   void *frames[64];
   backtrace_symbols_fd(frames, backtrace(frames, 64), 2);
   abort();
+}
+
+/* With BYTERUN_STATS set: the memory used, at exit (for byterun's
+   developers). */
+static caml_domain_state *stats_state;  /* (exit may be in another thread) */
+
+static void print_stats(void)
+{
+  struct mallinfo2 m = mallinfo2();
+  size_t arena = (char *) stats_state->young_end
+    - (char *) stats_state->young_ptr;
+  long rss = 0;
+  FILE *f = fopen("/proc/self/statm", "r");
+  if (f != NULL) {
+    long size;
+    if (fscanf(f, "%ld %ld", &size, &rss) != 2) rss = 0;
+    fclose(f);
+  }
+  fprintf(stderr, "[byterun] arena (minor heap) %zu MB, major heap %zu MB, "
+          "malloc %zu MB (and %zu MB mapped), resident %ld MB\n",
+          arena >> 20,
+          (size_t) caml_heap_size(stats_state->shared_heap) >> 20,
+          m.uordblks >> 20, m.hblkhd >> 20,
+          rss * sysconf(_SC_PAGESIZE) >> 20);
 }
 
 /* -- Starting the runtime ---------------------------------------------- */
@@ -101,12 +128,20 @@ void runtime_init(char **argv)
 
   /* Sys.executable_name is the program name, argv[0] (camlpyrun does
      the same); there is no Sys.proc_self_exe. */
+#if OCAML_VERSION >= 50500
   caml_sys_init(NULL, argv[0], argv);
+#else
+  caml_sys_init(argv[0], argv);
+#endif
   init_predefined_exceptions();
   /* (as bytecode does even without -g: there is then no debug
      information, but Printexc can convert an empty backtrace) */
   caml_init_debug_info();
 
+  if (getenv("BYTERUN_STATS") != NULL) {
+    stats_state = Caml_state;
+    atexit(print_stats);
+  }
   atomic_store(&caml_minor_gc_begin_hook, gc_forbidden);
   atomic_store(&caml_major_slice_begin_hook, gc_forbidden);
 }
@@ -116,7 +151,11 @@ CAMLextern value caml_sys_modify_argv(value new_argv);
 
 void set_argv(char **argv)
 {
+#if OCAML_VERSION >= 50500
   caml_init_exe_name(NULL, argv[0]);
+#else
+  caml_init_exe_name(argv[0]);
+#endif
   caml_sys_modify_argv(caml_alloc_array(caml_copy_string,
                                         (char const **) argv));
 }
@@ -135,31 +174,34 @@ size_t arena_used(void)
 
 /* -- Primitives -------------------------------------------------------- */
 
-/* Array.make: as runtime/array.c, but for an array too big for the
-   minor heap whose initial value is in the minor heap, the runtime
-   empties the minor heap first (so that the array, in the major heap,
-   does not point to it): here, where nothing is collected, the array
-   can point to it. */
-/* (runtime/array.c, primitives without a header) */
-CAMLextern value caml_uniform_array_make(value len, value init);
-CAMLextern value caml_floatarray_make(value len, value init);
-
+/* Array.make: as runtime/array.c (caml_make_vect, in all versions), but
+   for an array too big for the minor heap whose initial value is in the
+   minor heap, the runtime empties the minor heap first (so that the
+   array, in the major heap, does not point to it): here, where nothing is
+   collected, the array can point to it. */
 static value uniform_array_make(value len, value init)
 {
   mlsize_t size = Long_val(len);
-  if (size <= Max_young_wosize || !(Is_block(init) && Is_young(init)))
-    return caml_uniform_array_make(len, init);
+  if (size == 0) return Atom(0);
   if (size > Max_wosize) caml_invalid_argument("Array.make");
-  value res = caml_alloc_shr(size, 0);
+  value res = size <= Max_young_wosize ? caml_alloc_small(size, 0)
+                                       : caml_alloc_shr(size, 0);
   for (mlsize_t i = 0; i < size; i++) Field(res, i) = init;
   return res;
 }
 
+/* (a float array if the initial value is a float) */
 static value array_make(value len, value init)
 {
-  if (Is_block(init) && Tag_val(init) == Double_tag)
-    return caml_floatarray_make(len, init);
-  return uniform_array_make(len, init);
+  if (!(Is_block(init) && Tag_val(init) == Double_tag))
+    return uniform_array_make(len, init);
+  mlsize_t size = Long_val(len);
+  if (size == 0) return Atom(0);
+  if (size > Max_wosize / Double_wosize) caml_invalid_argument("Array.make");
+  value res = caml_alloc(size * Double_wosize, Double_array_tag);
+  for (mlsize_t i = 0; i < size; i++)
+    Store_double_flat_field(res, i, Double_val(init));
+  return res;
 }
 
 /* The primitives byterun has its own version of. */

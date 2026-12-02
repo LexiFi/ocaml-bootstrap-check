@@ -96,12 +96,29 @@ static value sentinels[4] = {
 
 /* -- Frames ------------------------------------------------------------------ */
 
+/* A frame: slot 0 is its parent, the frame of the function's definition
+   (or of the function or loop it is in, for the frames of loops and
+   modules); slots 1... are the variables. Before slot 0, a hidden word
+   says whether the frame is captured: by a closure (or a lazy value)
+   made in it, or in a frame of which it is an ancestor. A frame that is
+   not is freed when its function returns (see run). */
+#define FRAME_CAPTURED(f) ((f)[-1])
+
 static value *new_frame(int size, value *parent)
 {
-  value *f = calloc(size, sizeof(value));
+  value *f = calloc(size + 1, sizeof(value));
   if (f == NULL) fatal("out of memory");
+  f++;
   f[0] = (value) parent;
   return f;
+}
+
+static void mark_captured(value *f)
+{
+  while (f != NULL && !FRAME_CAPTURED(f)) {
+    FRAME_CAPTURED(f) = 1;
+    f = (value *) f[0];
+  }
 }
 
 #define PARENT(f) ((value *) (f)[0])
@@ -458,8 +475,7 @@ struct binder {
    labelled, the code of its body (in tail position), the size of its
    frames, and how to bind its parameters: if they are all variables
    without default value (`simple`), to slots 1, 2...; else with
-   `binders`. `captures`: whether its frames can be captured by closures
-   (else they are freed when it returns).
+   `binders`.
 
    `plain_arity`: its number of parameters if none is labelled, else -1.
    The common case, a closure not partially applied, without labels, given
@@ -474,7 +490,6 @@ struct funcode {
   int size;
   int simple;
   struct binder *binders;
-  int captures;
 };
 
 static struct funcode *new_funcode(struct list *params, struct node *body,
@@ -485,13 +500,11 @@ static struct funcode *new_funcode(struct list *params, struct node *body,
   fc->n_params = params->length;
   fc->params = params->items;
   fc->simple = 1;
-  fc->captures = creates_closures(body);
   for (int i = 0; i < fc->n_params; i++) {
     struct node *p = fc->params[i];
     if (p->param.label[0] != '\0') fc->labelled = 1;
     if (p->param.pat->kind != NK_PVar || p->param.default_ != NULL)
       fc->simple = 0;
-    if (creates_closures(p)) fc->captures = 1;
   }
   fc->plain_arity = fc->labelled ? -1 : fc->n_params;
   sc = new_frame_scope(sc);
@@ -564,7 +577,7 @@ static value run(struct funcode *fc, value *frame)
     raise_exception(predefined_slot(EXN_STACK_OVERFLOW));
   for (;;) {
     value result = RUN(fc->body, frame);
-    if (!fc->captures) free(frame);
+    if (!FRAME_CAPTURED(frame)) free(frame - 1);
     if (result != TAIL_CALL) return result;
     fc = tail_code;
     frame = tail_frame;
@@ -608,6 +621,7 @@ static int is_prim(value g)
 
 static value closure(struct funcode *fc, value *frame)
 {
+  mark_captured(frame);
   return make_closure(&fc->header, frame, NULL, NULL);
 }
 
@@ -808,9 +822,19 @@ static int saturate(value g, int n, value *values, const char **labels,
     if (rest->labels[k][0] != '\0') all_unlabelled = 0;
   s->code = fc;
   s->frame = bind_params(fc, CLOSURE_FRAME(g), filled);
+  /* (filled is copied into the frame; rest, if empty, is not needed: the
+     usual case, freed, as they are made for each call) */
+  free(filled);
   s->n_rest = rest->n;
   s->rest = rest->values;
   s->rest_labels = all_unlabelled ? NULL : rest->labels;
+  if (rest->n == 0) {
+    free(rest->labels);
+    free(rest->values);
+    free(rest);
+    s->rest = NULL;
+    s->rest_labels = NULL;
+  }
   return 1;
 }
 

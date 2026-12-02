@@ -26,6 +26,7 @@
 #include "server.h"
 
 #include <caml/sys.h>
+#include <caml/version.h>
 
 /* OCaml programs recurse deeply (e.g. List.map on a long list): the
    interpreter runs in a thread with a big stack (virtual memory, only
@@ -46,7 +47,11 @@ static void *interpreter(void *unused)
   /* (the runtime's state is per thread: it is started in this one) */
   runtime_init(program.argv);
   set_stack_limit(STACK_SIZE);
+#if OCAML_VERSION >= 50500
+  /* (OCaml >= 5.5: the default of the compiler's standard library,
+     Config.standard_library_default, comes from the runtime) */
   caml_standard_library_default = (char *) program.stdlib;
+#endif
   if (program.serve != NULL)
     program.status = serve(program.serve,
                            prepare(program.n_files, program.files,

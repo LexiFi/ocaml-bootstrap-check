@@ -102,6 +102,7 @@ int table_has(struct table *t, const char *key)
 static void grow_slots(struct table *t)
 {
   t->n_slots *= 2;
+  free(t->slots);
   t->slots = xmalloc(t->n_slots * sizeof *t->slots);
   for (int e = 0; e < t->length; e++) t->slots[find_slot(t, t->keys[e])] = e + 1;
 }
@@ -121,6 +122,8 @@ void table_set(struct table *t, const char *key, void *v)
       memcpy(keys, t->keys, t->length * sizeof *keys);
       memcpy(values, t->values, t->length * sizeof *values);
     }
+    free(t->keys);
+    free(t->values);
     t->keys = keys;
     t->values = values;
     t->size = size;
@@ -188,6 +191,8 @@ void ptrmap_set(struct ptrmap *m, const void *key, void *v)
           keys[k] = m->keys[j];
           values[k] = m->values[j];
         }
+      free(m->keys);
+      free(m->values);
       m->keys = keys;
       m->values = values;
       m->n_slots = n;

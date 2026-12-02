@@ -1,7 +1,8 @@
 """Verify OCaml's bootstrap binaries: rebuild boot/ocamlc and boot/ocamllex
 from the sources, with camlpyrun (never running them), and compare.
 
-    python3 bootstrap/verify.py [-j N] [--json FILE] [--log FILE]
+    python3 bootstrap/verify.py [-j N] [--interpreter camlpyrun|byterun]
+                                [--json FILE] [--log FILE]
 
 ocaml/ must be a git checkout of the commit to check: one where boot/ is
 what `make bootstrap` makes from the sources of that commit, i.e. the last
@@ -10,6 +11,8 @@ after that, until the next bootstrap). The steps, from scratch:
 
   configure   ocaml/: ./configure (without zstd), and the C programs that
               are needed: runtime/primitives (a list), yacc/ocamlyacc
+  byterun     with --interpreter byterun: build byterun (C, byterun/),
+              with the runtime library of these sources
   ocamllex    bootstrap ocamllex from its sources (bootstrap/ocamllex.py)
   prepare     generate the sources that the build generates
               (bootstrap/ocamlc.py prepare)
@@ -25,6 +28,8 @@ The result (also written as JSON with --json) is one of:
   mismatch    they are different
   unverified  a step failed (e.g. camlpyrun does not handle something
               in these sources): nothing is known about the binaries
+
+The interpreter is camlpyrun by default (see bootstrap/interpreter.py).
 
 The exit status is 0 unless something went wrong in this script itself.
 """
@@ -42,6 +47,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
 
 import bootversion  # noqa: E402
+import interpreter  # noqa: E402
 OCAML = os.path.join(ROOT, "ocaml")
 BUILD = os.path.join(ROOT, "bootstrap", "_build")
 STAGE2 = os.path.join(BUILD, "stage2")
@@ -68,10 +74,17 @@ def now():
 def steps(jobs):
     """(name, command, directory) of each step."""
     python = sys.executable
+    byterun = []
+    if interpreter.name() == "byterun":
+        byterun = [("byterun", [
+            "sh", "-c", "make -j%d runtime/libcamlrun.a runtime/prims.o && "
+            "make -C ../byterun clean && make -C ../byterun -j%d byterun"
+            % (jobs, jobs)], OCAML)]
     return [
         ("configure", ["sh", "-c", "./configure -q %s && make -j%d "
                        "runtime/primitives yacc/ocamlyacc"
                        % (" ".join(CONFIGURE), jobs)], OCAML),
+    ] + byterun + [
         ("ocamllex", [python, "bootstrap/ocamllex.py"], ROOT),
         ("prepare", [python, "bootstrap/ocamlc.py", "prepare"], ROOT),
         ("stage1", [python, "bootstrap/stage1.py", "-j", str(jobs)], ROOT),
@@ -114,6 +127,7 @@ def verify(jobs, log):
             ["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True,
             text=True).stdout.strip(),
         "python": sys.version.split()[0],
+        "interpreter": interpreter.name(),
         "started": now(),
         "steps": {},
     }
@@ -163,6 +177,9 @@ def main(argv):
             json_file = args.pop(0)
         elif option == "--log" and args:
             log_file = args.pop(0)
+        elif option == "--interpreter" and args:
+            os.environ["BOOTSTRAP_INTERPRETER"] = args.pop(0)
+            interpreter.name()          # (checks it)
         else:
             print(__doc__)
             return 2
