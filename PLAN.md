@@ -370,7 +370,7 @@ boot/ocamlc), parsed and then run through `bootstrap/verify.py`:
 
 | Branch | Boot commit           | Survey (2026-12-01)               | Now (2026-12-02) |
 |--------|-----------------------|-----------------------------------|------------------|
-| 5.0    | e86f9e5 release 5.0.0 | prepare: config.ml from config.mlp | in progress (config.mlp, BYTESTART) |
+| 5.0    | e86f9e5 release 5.0.0 | prepare: config.ml from config.mlp | **verified** (version from the binary) |
 | 5.1    | bdda743 release 5.1.1 | stage 1, first stdlib file        | **verified** |
 | 5.2    | 85d9a7e release 5.2.1 | stage 1: disambiguation (`Keep`)  | **verified** (version from the binary) |
 | 5.3    | 1ccb919 release 5.3.0 | mismatch                          | **verified** (version from the binary) |
@@ -464,7 +464,9 @@ boot/ocamlc and boot/ocamllex of 5.4.1 are byte-identical to upstream's.
    two lines).
 5. **Branch by branch:** trunk and 5.6 (the ones that change), then 5.2,
    5.1, 5.0 (`config.mlp`: `make -C utils config_main.ml` only uses sed).
-   Each fix runs `verify_all.py` before it is committed.
+   Each fix runs `verify_all.py` before it is committed. Done: all eight
+   branches verify (5.0 also needed its main unit, `BYTESTART`, and two
+   hints).
 Steps 6 to 8 are done (2026-12-02); step 2 (several trees from one
 checkout) is not, the branches were checked in separate checkouts.
 
