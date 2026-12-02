@@ -8,3 +8,4 @@ tools/*.cm*
 /ocaml_ref/
 /byterun/*.o
 /byterun/step1
+/byterun/lexdump

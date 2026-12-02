@@ -204,10 +204,10 @@ def utf8_encode(code_point):
     return chr(code_point).encode("utf-8").decode("latin-1")
 
 
-
 def valid_delim(delim):
     """The delimiter of a quoted string {delim|...|delim} is lowercase."""
     return not any("A" <= c <= "Z" for c in delim)
+
 
 class Lexer:
     def __init__(self, text, file="_none_"):
