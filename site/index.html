@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OCaml Bootstrap Status</title>
-<meta name="description" content="Is the bootstrap compiler checked into OCaml's repository (boot/ocamlc) reproducible from its sources?">
+<meta name="description" content="Are the bootstrap compilers checked into OCaml's repository (boot/ocamlc) reproducible from their sources? trunk and the 5.x branches.">
 <style>
   :root {
     --bg: #f6f7f9;
@@ -12,17 +12,13 @@
     --text: #1d2330;
     --muted: #5b6475;
     --line: #e3e6eb;
+    --hover: #f0f2f5;
     --link: #2557c8;
     --verified: #12924f;
-    --verified-2: #1fbf6c;
     --mismatch: #c62828;
-    --mismatch-2: #ef4b3f;
     --unverified: #5f6b7d;
-    --unverified-2: #8a96a8;
     --checking: #2f5bd3;
-    --checking-2: #5b8cff;
-    --unknown: #5b6475;
-    --unknown-2: #8a93a6;
+    --unknown: #8a93a6;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -31,7 +27,12 @@
       --text: #e7eaf0;
       --muted: #9aa3b4;
       --line: #2a303b;
+      --hover: #20252f;
       --link: #86a8ff;
+      --verified: #2bb36a;
+      --mismatch: #e5534b;
+      --unverified: #7d889a;
+      --checking: #5b8cff;
     }
   }
   * { box-sizing: border-box; }
@@ -39,103 +40,125 @@
   body {
     background: var(--bg);
     color: var(--text);
-    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
   }
   a { color: var(--link); }
-  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
+  .muted { color: var(--muted); }
 
-  /* The banner */
-  .banner {
-    --c1: var(--unknown); --c2: var(--unknown-2);
-    min-height: min(62vh, 640px);
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    text-align: center;
-    padding: 48px 16px;
-    color: #fff;
-    background: radial-gradient(circle at 50% 35%, var(--c2), var(--c1) 70%);
+  /* The header: the verdict for all the branches, in one line */
+  header {
+    --accent: var(--unknown);
+    background: var(--card);
+    border-top: 5px solid var(--accent);
+    border-bottom: 1px solid var(--line);
   }
-  .banner.verified   { --c1: var(--verified);   --c2: var(--verified-2); }
-  .banner.mismatch   { --c1: var(--mismatch);   --c2: var(--mismatch-2); }
-  .banner.unverified { --c1: var(--unverified); --c2: var(--unverified-2); }
-  .banner.checking   { --c1: var(--checking);   --c2: var(--checking-2); }
-  .eyebrow {
-    font-size: clamp(0.85rem, 2.2vw, 1.05rem);
-    letter-spacing: 0.18em; text-transform: uppercase; opacity: 0.85;
-    margin-bottom: 0.6em;
+  header.verified { --accent: var(--verified); }
+  header.mismatch { --accent: var(--mismatch); }
+  header.unverified { --accent: var(--unverified); }
+  header.checking { --accent: var(--checking); }
+  .head {
+    max-width: 960px; margin: 0 auto; padding: 18px 16px 16px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
   }
-  .mark {
-    font-size: clamp(3rem, 12vw, 6.5rem); line-height: 1;
-    width: 1.5em; height: 1.5em; border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-    background: rgba(255, 255, 255, 0.18);
-    margin-bottom: 0.25em;
+  h1 { margin: 0; font-size: 1.35rem; font-weight: 750; flex: 1 1 auto; }
+  .verdict {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 4px 14px; border-radius: 999px;
+    background: var(--accent); color: #fff; font-weight: 750; white-space: nowrap;
   }
-  .banner.checking .mark { animation: pulse 1.6s ease-in-out infinite; }
-  @keyframes pulse { 50% { transform: scale(0.9); opacity: 0.6; } }
-  h1 {
-    margin: 0;
-    font-size: clamp(3rem, 13vw, 8.5rem);
-    line-height: 1; font-weight: 900; letter-spacing: 0.02em;
-    text-shadow: 0 4px 24px rgba(0, 0, 0, 0.18);
-  }
-  .lede {
-    max-width: 38em; margin: 0.9em auto 0;
-    font-size: clamp(1.05rem, 2.6vw, 1.35rem);
-  }
-  .lede a { color: #fff; }
+  .lede { flex-basis: 100%; margin: 0; color: var(--muted); }
 
-  /* Below the banner */
-  main { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; }
+  main { max-width: 960px; margin: 0 auto; padding: 20px 16px 56px; }
   section {
-    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
-    padding: 20px 22px; margin-bottom: 20px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    margin-bottom: 18px; overflow: hidden;
   }
-  h2 { font-size: 1.05rem; margin: 0 0 12px; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; }
-  dt { color: var(--muted); }
-  dd { margin: 0; overflow-wrap: anywhere; }
-  .error {
-    white-space: pre-wrap; overflow-x: auto; max-height: 22em;
-    background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
-    padding: 10px 12px; margin: 12px 0 0; font-size: 0.82em;
+  section > h2 { font-size: 1rem; margin: 0; padding: 14px 16px 6px; }
+  .pad { padding: 4px 16px 14px; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 10px; border-top: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; font-size: 0.85em; border-top: 0; }
+  th:first-child, td:first-child { padding-left: 16px; }
+  th:last-child, td:last-child { padding-right: 16px; }
+
+  /* The branches */
+  tr.branch { cursor: pointer; }
+  tr.branch:hover { background: var(--hover); }
+  tr.branch td:first-child { border-left: 4px solid var(--c, transparent); padding-left: 12px; }
+  .toggle {
+    font: inherit; font-weight: 700; color: var(--text);
+    background: none; border: 0; padding: 0; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
   }
-  table { width: 100%; border-collapse: collapse; font-size: 0.95em; }
-  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-weight: 600; }
+  .toggle::before { content: "▸"; color: var(--muted); font-size: 0.8em; transition: transform 0.15s; }
+  .toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+  .subject { color: var(--muted); }
+  tr.details td { background: var(--bg); padding: 12px 16px 14px 32px; }
+  tr.details[hidden] { display: none; }
+
   .pill {
-    display: inline-block; padding: 1px 10px; border-radius: 999px;
-    color: #fff; font-weight: 700; font-size: 0.82em; white-space: nowrap;
+    display: inline-block; padding: 1px 9px; border-radius: 999px;
+    color: #fff; font-weight: 700; font-size: 0.78em; white-space: nowrap; letter-spacing: 0.02em;
   }
   .pill.verified { background: var(--verified); }
   .pill.mismatch { background: var(--mismatch); }
   .pill.unverified { background: var(--unverified); }
   .pill.checking { background: var(--checking); }
-  .muted { color: var(--muted); }
-  .card-head { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
-  .card-head h2 { margin: 0; font-size: 1.2rem; }
-  .card-note { margin: -4px 0 12px; color: var(--muted); }
-  details { margin-top: 12px; }
+  .was { font-size: 0.82em; color: var(--muted); margin-left: 6px; white-space: nowrap; }
+  sup.note { color: var(--muted); }
+
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  details.error-box { margin-top: 10px; }
   summary { cursor: pointer; color: var(--muted); }
-  details .error { margin-top: 8px; }
-  .how p { margin: 0 0 10px; }
-  .how p:last-child { margin: 0; }
-  @media (max-width: 560px) {
-    dl { grid-template-columns: 1fr; gap: 0; }
-    dd { margin-bottom: 8px; }
+  pre.error {
+    white-space: pre-wrap; overflow-x: auto; max-height: 22em;
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 12px; margin: 8px 0 0; font-size: 0.8em;
+  }
+  .footnote { padding: 8px 16px 12px; margin: 0; border-top: 1px solid var(--line); font-size: 0.88em; color: var(--muted); }
+  .footnote[hidden] { display: none; }
+  button.copy {
+    font: inherit; font-size: 0.85em; padding: 1px 8px; margin-left: 6px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer;
+  }
+
+  /* How this works: collapsed */
+  details.how { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+  details.how summary { color: var(--text); font-weight: 700; }
+  details.how p { margin: 10px 0 0; }
+
+  @media (max-width: 640px) {
     .hide-narrow { display: none; }
+    dl { grid-template-columns: 1fr; gap: 0; }
+    dd { margin-bottom: 6px; }
+    tr.details td { padding-left: 16px; }
   }
 </style>
 </head>
 <body>
-<header class="banner" id="banner">
-  <div class="eyebrow" id="eyebrow">OCaml &middot; bootstrap compilers</div>
-  <div class="mark" id="mark" aria-hidden="true">?</div>
-  <h1 id="headline">UNKNOWN</h1>
-  <p class="lede" id="lede">No result yet.</p>
+<header id="header">
+  <div class="head">
+    <h1>OCaml bootstrap compilers</h1>
+    <span class="verdict" id="verdict">UNKNOWN</span>
+    <p class="lede" id="lede">No result yet.</p>
+  </div>
 </header>
 
 <main>
-  <div id="branches"></div>
+  <section>
+    <table>
+      <thead><tr><th>Branch</th><th>Status</th><th>Bootstrap commit</th><th class="hide-narrow">Checked</th><th></th></tr></thead>
+      <tbody id="branches"></tbody>
+    </table>
+    <p class="footnote" id="footnote" hidden><sup>1</sup> Verified with the version
+    string of the binary: this release was bootstrapped with an out-of-date
+    <code>stdlib/sys.ml</code>, so its <code>boot/ocamlc</code> carries the version
+    of an earlier development snapshot. Everything else is identical.</p>
+  </section>
 
   <section id="history-section" hidden>
     <h2>History</h2>
@@ -145,8 +168,8 @@
     </table>
   </section>
 
-  <section class="how">
-    <h2>How this works</h2>
+  <details class="how">
+    <summary>How this works</summary>
     <p>OCaml's repository contains its bootstrap compiler as bytecode
     (<code>boot/ocamlc</code>, <code>boot/ocamllex</code>), made by
     <code>make bootstrap</code>. Its sources are in the same repository, but
@@ -171,9 +194,11 @@
     <code>boot/ocamlc</code> carries the version string of an earlier
     development snapshot. For those, the version string is read from the
     binary and used for the rebuild; everything else must still be
-    identical. The branch says so (&ldquo;version string from the
-    binary&rdquo;).</p>
-  </section>
+    identical.</p>
+    <p>Each branch has a badge for shields.io (in its details); the badge
+    of all the branches together is
+    <code>https://img.shields.io/endpoint?url=<span id="site-url"></span>badge.json</code>.</p>
+  </details>
 </main>
 
 <script id="status-data" type="application/json">__STATUS__</script>
@@ -182,6 +207,7 @@
 (function () {
   "use strict";
   var REPO = "https://github.com/ocaml/ocaml";
+  var SITE = location.href.replace(/[?#].*$/, "").replace(/index\.html$/, "");
   function data(id) {
     try { return JSON.parse(document.getElementById(id).textContent); }
     catch (e) { return null; }
@@ -210,17 +236,19 @@
     unverified: { mark: "!", title: "NOT VERIFIED" },
     checking: { mark: "…", title: "CHECKING" }
   };
+  var COLORS = { verified: "var(--verified)", mismatch: "var(--mismatch)",
+                 unverified: "var(--unverified)", checking: "var(--checking)" };
 
   function el(tag, attrs, children) {
     var e = document.createElement(tag);
     for (var k in attrs || {}) {
       if (k === "text") e.textContent = attrs[k]; else e.setAttribute(k, attrs[k]);
     }
-    (children || []).forEach(function (c) { e.appendChild(c); });
+    (children || []).forEach(function (c) { e.appendChild(typeof c === "string" ? text(c) : c); });
     return e;
   }
   function text(s) { return document.createTextNode(s); }
-  function short(sha) { return sha ? sha.slice(0, 12) : "?"; }
+  function short(sha) { return sha ? sha.slice(0, 10) : "?"; }
   function commitLink(sha) {
     return el("a", { href: REPO + "/commit/" + sha, "class": "mono", text: short(sha) });
   }
@@ -242,63 +270,85 @@
     return isNaN(d) ? iso : d.toISOString().slice(0, 16).replace("T", " ") + " UTC";
   }
   function when(iso) {
-    return el("span", { title: date(iso) }, [text(date(iso) + " "), el("span", { "class": "muted", text: "(" + ago(iso) + ")" })]);
+    return el("span", { title: date(iso) }, [date(iso) + " ", el("span", { "class": "muted", text: "(" + ago(iso) + ")" })]);
   }
-
-  // The banner: all the branches together
-  var by = { verified: [], mismatch: [], unverified: [], checking: [] };
-  refs.forEach(function (r) { if (by[all[r].state]) by[all[r].state].push(r); });
-  var banner = document.getElementById("banner"), state = null, headline, lede;
-  if (by.mismatch.length) {
-    state = "mismatch"; headline = "MISMATCH";
-    lede = by.mismatch.length > 1
-      ? "The bootstrap compilers of " + names(by.mismatch) + " were rebuilt from their sources, and are different."
-      : "The bootstrap compiler of " + names(by.mismatch) + " was rebuilt from its sources, and is different.";
-  } else if (refs.length && by.verified.length === refs.length) {
-    state = "verified"; headline = "ALL VERIFIED";
-    lede = "The bootstrap compilers of " + names(refs) + " were rebuilt from their sources, without using them, and are identical.";
-  } else if (by.checking.length && by.verified.length + by.checking.length === refs.length) {
-    state = "checking"; headline = "CHECKING";
-    lede = (by.checking.length > 1
-      ? "The bootstrap compilers of " + names(by.checking) + " are being rebuilt from their sources, without using them."
-      : "The bootstrap compiler of " + names(by.checking) + " is being rebuilt from its sources, without using it.")
-      + (by.verified.length ? " " + names(by.verified) + (by.verified.length > 1 ? " are" : " is") + " verified." : "");
-  } else if (refs.length) {
-    state = "unverified"; headline = by.verified.length + " OF " + refs.length + " VERIFIED";
-    lede = (by.verified.length ? "Verified: " + names(by.verified) + ". " : "")
-      + (by.checking.length ? "Being checked: " + names(by.checking) + ". " : "")
-      + "Not verified: " + names(by.unverified) + ".";
-  }
-  if (state) {
-    banner.classList.add(state);
-    document.getElementById("mark").textContent = STATES[state].mark;
-    document.getElementById("headline").textContent = headline;
-    document.getElementById("lede").textContent = lede;
-    document.title = "OCaml Bootstrap: " + headline.toLowerCase();
-  }
-
-  // A card per branch
   function pill(state) {
     return el("span", { "class": "pill " + state, text: (STATES[state] || {}).title || state || "?" });
   }
-  var container = document.getElementById("branches");
+  // A branch being checked counts with its previous result, if any
+  function settled(s) {
+    return s.state === "checking" ? (s.previous || {}).state || "checking" : s.state;
+  }
+
+  // The verdict for all the branches
+  var by = { verified: [], mismatch: [], unverified: [], checking: [] };
+  var checking = refs.filter(function (r) { return all[r].state === "checking"; });
+  refs.forEach(function (r) { var st = settled(all[r]); if (by[st]) by[st].push(r); });
+  var header = document.getElementById("header"), state = null, verdict, lede;
+  var also = checking.length ? " Being checked now: " + names(checking) + "." : "";
+  if (by.mismatch.length) {
+    state = "mismatch"; verdict = "✘ MISMATCH";
+    lede = (by.mismatch.length > 1 ? "The bootstrap compilers of " : "The bootstrap compiler of ")
+      + names(by.mismatch) + (by.mismatch.length > 1 ? " differ" : " differs")
+      + " from what " + (by.mismatch.length > 1 ? "their" : "its") + " sources build." + also;
+  } else if (refs.length && by.verified.length === refs.length) {
+    state = "verified"; verdict = "✔ ALL VERIFIED";
+    lede = "Rebuilt from their sources, without using them, and identical: " + names(refs) + "." + also;
+  } else if (refs.length && by.verified.length + by.checking.length === refs.length) {
+    state = "checking"; verdict = "… CHECKING";
+    lede = (by.verified.length ? "Verified: " + names(by.verified) + "." : "") + also;
+  } else if (refs.length) {
+    state = "unverified"; verdict = by.verified.length + " of " + refs.length + " verified";
+    lede = (by.verified.length ? "Verified: " + names(by.verified) + ". " : "")
+      + "Not verified: " + names(by.unverified) + "." + also;
+  }
+  if (state) {
+    header.classList.add(state);
+    document.getElementById("verdict").textContent = verdict;
+    document.getElementById("lede").textContent = lede;
+    document.title = "OCaml Bootstrap: " + verdict.replace(/^[✔✘…] /, "").toLowerCase();
+  }
+
+  // A row per branch, with its details below it (hidden)
+  var body = document.getElementById("branches");
+  var footnote = false;
   refs.forEach(function (ref) {
     var s = all[ref];
+    var color = COLORS[s.state] || "var(--unknown)";
+    var toggle = el("button", { "class": "toggle", type: "button", "aria-expanded": "false",
+                                "aria-controls": "details-" + ref, text: ref });
+    var statusCell = [pill(s.state)];
+    if (s.version_from_binary && s.state === "verified") {
+      statusCell.push(el("sup", { "class": "note", text: "1" }));
+      footnote = true;
+    }
+    if (s.state === "checking" && s.previous && STATES[s.previous.state]) {
+      statusCell.push(el("span", { "class": "was", title: "previous result, for " + short(s.previous.commit),
+        text: "was " + STATES[s.previous.state].mark }));
+    }
+    var checked = s.finished ? el("span", { title: date(s.finished), text: ago(s.finished) })
+      : s.started ? el("span", { title: date(s.started), "class": "muted", text: "started " + ago(s.started) })
+      : text("");
+    var row = el("tr", { "class": "branch", style: "--c: " + color }, [
+      el("td", {}, [toggle]),
+      el("td", {}, statusCell),
+      el("td", {}, s.commit ? [commitLink(s.commit), el("span", { "class": "subject hide-narrow", text: " " + (s.commit_subject || "") })] : []),
+      el("td", { "class": "hide-narrow" }, [checked]),
+      el("td", {}, s.log ? [el("a", { href: s.log, text: "log" })] : [])
+    ]);
+
+    // The details
     var facts = el("dl");
     function fact(label, value) {
       facts.appendChild(el("dt", { text: label }));
-      facts.appendChild(el("dd", {}, [typeof value === "string" ? text(value) : value]));
+      facts.appendChild(el("dd", {}, [value]));
     }
-    var card = el("section", { id: "branch-" + ref }, [
-      el("div", { "class": "card-head" }, [el("h2", { text: name(ref) }), pill(s.state)])]);
     if (s.state === "unverified") {
-      card.appendChild(el("p", { "class": "card-note", text: s.failed_step === "workflow"
-        ? "The check did not finish."
-        : "The checker does not handle these sources yet: nothing is known about the binaries." }));
+      fact("Why", s.failed_step === "workflow" ? "the check did not finish"
+        : "the checker does not handle these sources yet: nothing is known about the binaries");
     }
-    card.appendChild(facts);
     if (s.commit) {
-      fact("Bootstrap commit", el("span", {}, [commitLink(s.commit), text(" " + (s.commit_subject || ""))]));
+      fact("Bootstrap commit", el("span", {}, [commitLink(s.commit), " " + (s.commit_subject || "")]));
       if (s.commit_date) fact("Committed", when(s.commit_date));
     }
     ["ocamlc", "ocamllex"].forEach(function (tool) {
@@ -312,15 +362,15 @@
     });
     if (s.version_from_binary) {
       fact("Version string", el("span", {}, [el("span", { "class": "mono", text: s.version_from_binary }),
-        el("span", { "class": "muted", text: " (from the binary, which is older than its sources' VERSION)" })]));
+        el("span", { "class": "muted", text: " (from the binary; older than its sources' VERSION)" })]));
     }
     if (s.finished) fact("Checked", when(s.finished));
     else if (s.started) fact("Check started", when(s.started));
     if (s.previous) {
-      fact("Previous result", el("span", {}, [pill(s.previous.state), text(" for "), commitLink(s.previous.commit)]));
+      fact("Previous result", el("span", {}, [pill(s.previous.state), " for ", commitLink(s.previous.commit)]));
     }
     if (s.branch) {
-      fact("Branch looked at", el("span", {}, [commitLink(s.branch.commit), text(", "), when(s.branch.checked)]));
+      fact("Branch looked at", el("span", {}, [commitLink(s.branch.commit), ", ", when(s.branch.checked)]));
     }
     if (s.steps) {
       var total = 0, list = [];
@@ -337,30 +387,56 @@
       links.forEach(function (a, i) { if (i) span.appendChild(text(" · ")); span.appendChild(a); });
       fact("More", span);
     }
+    var badgeUrl = "https://img.shields.io/endpoint?url=" + encodeURIComponent(SITE + "badges/" + ref + ".json");
+    var markdown = "[![OCaml " + ref + " bootstrap](" + badgeUrl + ")](" + SITE + ")";
+    var copy = el("button", { "class": "copy", type: "button", text: "copy Markdown" });
+    copy.addEventListener("click", function (e) {
+      e.stopPropagation();
+      try {
+        navigator.clipboard.writeText(markdown).then(function () { copy.textContent = "copied"; });
+      } catch (err) { window.prompt("Markdown", markdown); }
+    });
+    fact("Badge", el("span", {}, [el("img", { src: badgeUrl, alt: "badge of " + ref, height: "20", style: "vertical-align: middle" }), copy]));
+    var cell = el("td", { colspan: "5" }, [facts]);
     if (s.failed_step) {
-      card.appendChild(el("details", {}, [
+      cell.appendChild(el("details", { "class": "error-box" }, [
         el("summary", { text: "Failed step: " + s.failed_step }),
         el("pre", { "class": "error", text: s.error || "" })]));
     }
-    container.appendChild(card);
+    var details = el("tr", { "class": "details", id: "details-" + ref }, [cell]);
+    details.hidden = true;
+
+    function flip() {
+      var open = details.hidden;
+      details.hidden = !open;
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+    toggle.addEventListener("click", function (e) { e.stopPropagation(); flip(); });
+    row.addEventListener("click", function (e) {
+      if (e.target.closest && e.target.closest("a")) return;
+      flip();
+    });
+    body.appendChild(row);
+    body.appendChild(details);
   });
   if (!refs.length) {
-    container.appendChild(el("section", {}, [el("p", { "class": "muted", text: "Nothing has been checked yet." })]));
+    body.appendChild(el("tr", {}, [el("td", { colspan: "5", "class": "muted", text: "Nothing has been checked yet." })]));
   }
+  document.getElementById("footnote").hidden = !footnote;
+  document.getElementById("site-url").textContent = SITE;
 
   // The history
   if (history.length) {
     document.getElementById("history-section").hidden = false;
-    var body = document.getElementById("history");
+    var hbody = document.getElementById("history");
     history.forEach(function (h) {
-      var log = h.log ? el("a", { href: h.log, text: "log" }) : text("");
-      body.appendChild(el("tr", {}, [
+      hbody.appendChild(el("tr", {}, [
         el("td", {}, [pill(h.state)]),
         el("td", { text: h.ref || "" }),
-        el("td", {}, [commitLink(h.commit), text(" "), el("span", { "class": "muted", text: h.commit_subject || "" })]),
+        el("td", {}, [commitLink(h.commit), el("span", { "class": "subject hide-narrow", text: " " + (h.commit_subject || "") })]),
         el("td", { "class": "hide-narrow", text: date(h.commit_date) }),
         el("td", { "class": "hide-narrow", text: date(h.finished) }),
-        el("td", {}, [log])
+        el("td", {}, h.log ? [el("a", { href: h.log, text: "log" })] : [])
       ]));
     });
   }
