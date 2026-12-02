@@ -36,6 +36,16 @@ For patterns, from loosest to tightest:
 
 Type expressions are parsed (to know where they end) and then dropped.
 Attributes ([@...], [@@...], [@@@...]) are skipped.
+
+Besides building the syntax tree, the parser records what it can see of
+types, for the disambiguation of constructors and record fields (there is
+no type checker, see disambiguate.py): the other constructors of the cases
+of a match (record_siblings), exception cases (mark_exception_cases), type
+annotations (annotate), the module M of `M.f C` (application_hints), and
+the type constructors of the arguments of constructors and of the fields of
+records (type_name). See "Hints for disambiguation" at the end.
+
+The entry points are parse_implementation and parse_interface.
 """
 
 from . import syntax as S
@@ -119,8 +129,11 @@ CLOSING_BRACKETS = {
 # annotations (+ - ! +! -! !+ !-).
 VARIANCE_TOKENS = {"PLUS", "MINUS", "BANG", "PREFIXOP", "INFIXOP2"}
 
-# Indexing: brackets after a DOTOP, and the suffix of the operator's name.
+# Indexing: brackets after a DOTOP, the suffix of the operator's name, and
+# the closing bracket.
 INDEX_BRACKETS = {"LPAREN": "()", "LBRACKET": "[]", "LBRACE": "{}"}
+INDEX_CLOSING = {"LPAREN": "RPAREN", "LBRACKET": "RBRACKET",
+                 "LBRACE": "RBRACE"}
 
 
 
@@ -158,6 +171,7 @@ class Parser:
         elif hasattr(node, "loc"):
             node.loc = location(opening)
         return node
+
     def peek(self, offset=0):
         return self.tokens[min(self.pos + offset, len(self.tokens) - 1)]
 
@@ -187,6 +201,17 @@ class Parser:
             message = "syntax error"
         raise ParseError("%s (at %r)" % (message, tok), tok)
 
+    def parse_semi_list(self, parse_item, closing):
+        """`item; ...; item [;]` up to the token `closing` (read): the
+        items."""
+        items = []
+        while self.kind() != closing:
+            items.append(parse_item())
+            if not self.accept("SEMI"):
+                break
+        self.expect(closing)
+        return items
+
     def skip_balanced(self):
         """Skip an opening bracket and everything up to the matching closing
         bracket."""
@@ -202,10 +227,34 @@ class Parser:
             elif tok.kind == "EOF":
                 self.error("unbalanced brackets")
 
-    def skip_attributes(self, kinds=("LBRACKETAT",)):
-        """Skip attributes starting with one of the given tokens."""
-        while self.kind() in kinds:
+    def skip_attributes(self):
+        """Skip attributes `[@...]` (of an expression, a pattern, a
+        type...)."""
+        while self.kind() == "LBRACKETAT":
             self.skip_balanced()
+
+    def attribute_name(self):
+        """At `[@...` or `[@@...`: the (dotted) name of the attribute."""
+        names, i = [], 1
+        while self.kind(i) in ("LIDENT", "UIDENT"):
+            names.append(self.peek(i).value)
+            if self.kind(i + 1) != "DOT":
+                break
+            i += 2
+        return ".".join(names)
+
+    def skip_item_attributes(self):
+        """Skip attributes `[@@...]` (of an item of a structure or
+        signature)."""
+        while self.kind() == "LBRACKETATAT":
+            self.skip_balanced()
+
+    def parse_ident(self):
+        tok = self.advance()
+        if tok.kind not in ("UIDENT", "LIDENT"):
+            self.pos -= 1
+            self.error("expected an identifier")
+        return tok.value
 
     def at_operator_in_parens(self):
         """Are we at `op )`, after a `(`? (as in `( + )` or `( .%() )`)"""
@@ -218,10 +267,8 @@ class Parser:
         tok = self.advance()
         if tok.kind == "DOTOP":
             # ( .%() ), ( .%[]<- )...
-            close = {"LPAREN": "RPAREN", "LBRACKET": "RBRACKET",
-                     "LBRACE": "RBRACE"}
             name = "." + tok.value + INDEX_BRACKETS[self.kind()]
-            self.expect(close[self.advance().kind])
+            self.expect(INDEX_CLOSING[self.advance().kind])
             if self.accept("LESSMINUS"):
                 name += "<-"
             self.expect("RPAREN")
@@ -267,7 +314,7 @@ class Parser:
             prim = self.expect("STRING").value[0]   # the bytecode primitive
             while self.accept("STRING"):
                 pass
-            self.skip_attributes(("LBRACKETATAT",))
+            self.skip_item_attributes()
             return S.SExternal(name, params, prim)
         if k == "EXCEPTION":
             self.advance()
@@ -276,14 +323,14 @@ class Parser:
             alias = None
             if self.accept("EQUAL"):
                 alias = self.parse_constructor_path()
-            self.skip_attributes(("LBRACKETATAT",))
+            self.skip_item_attributes()
             return S.SException(decl, alias)
         if k == "MODULE" and self.kind(1) == "TYPE":
             self.advance()
             self.advance()
             name = self.parse_ident()
             mtype = self.parse_module_type() if self.accept("EQUAL") else None
-            self.skip_attributes(("LBRACKETATAT",))
+            self.skip_item_attributes()
             return S.SModuleType(name, mtype)
         if k == "MODULE" and self.kind(1) == "REC":
             self.advance()
@@ -295,7 +342,7 @@ class Parser:
                 mtype = self.parse_module_type()
                 self.expect("EQUAL")
                 mexpr = self.parse_module_expr()
-                self.skip_attributes(("LBRACKETATAT",))
+                self.skip_item_attributes()
                 bindings.append((name, mtype, mexpr))
                 if not self.accept("AND"):
                     return S.SRecModules(bindings)
@@ -304,14 +351,14 @@ class Parser:
             self.advance()
             name = self.advance().value or "_"
             mexpr = self.parse_module_binding_body("EQUAL")
-            self.skip_attributes(("LBRACKETATAT",))
+            self.skip_item_attributes()
             return S.SModule(name, mexpr)
         if k in ("OPEN", "INCLUDE"):
             self.advance()
             self.accept("BANG")             # open! M
             self.skip_attributes()
             mexpr = self.parse_module_expr()
-            self.skip_attributes(("LBRACKETATAT",))
+            self.skip_item_attributes()
             return S.SOpen(mexpr) if k == "OPEN" else S.SInclude(mexpr)
         if k == "LET" and self.kind(1) not in ("EXCEPTION", "MODULE", "OPEN"):
             let = self.advance()
@@ -442,25 +489,9 @@ class Parser:
             else:
                 break
         if args:
-            if (type(head) is S.Var and head.path
-                    and head.path[0] in LABELS_MODULES
-                    and all(label[:1] in ("", "~") for label in labels)):
-                # A function of a *Labels module of the stdlib (e.g.
-                # BytesLabels.blit_string): only its interface has labels
-                # (the implementation is `include Bytes`, compiled with
-                # -nolabels). The type checker orders the arguments as the
-                # labels of the interface, which we do not know: we take
-                # them in the order of the source. (Were they not in that
-                # order, the rebuilt compiler would differ: this cannot
-                # make a check succeed wrongly.)
-                labels = [""] * len(labels)
+            labels = application_hints(head, args, labels)
             if all(label == "" for label in labels):
                 labels = None
-            if type(head) is S.Var and head.path:
-                # `M.f C`: C may be of a type of M (see disambiguate.py)
-                for a in args:
-                    if type(a) is S.Construct:
-                        a.applied_in = head.path[0]
             return S.Apply(head, args, labels)
         return head
 
@@ -471,14 +502,18 @@ class Parser:
         prefix = "~" if tok.kind in ("LABEL", "TILDE") else "?"
         if tok.kind in ("LABEL", "OPTLABEL"):
             return prefix + tok.value, self.parse_simple_expr()
-        if self.accept("LPAREN"):           # ~(x : t)
-            name = self.expect("LIDENT").value
-            if self.accept("COLON"):
-                self.parse_core_type()
-            self.expect("RPAREN")
-        else:                               # ~x
-            name = self.expect("LIDENT").value
+        name = self.parse_punned_label()
         return prefix + name, S.Var(name)
+
+    def parse_punned_label(self):
+        """After `~` or `?`: `x` or `(x : t)`; returns x."""
+        if not self.accept("LPAREN"):
+            return self.expect("LIDENT").value
+        name = self.expect("LIDENT").value
+        if self.accept("COLON"):
+            self.parse_core_type()
+        self.expect("RPAREN")
+        return name
 
     def parse_variant_tag(self):
         """`` `Name ``: return the name."""
@@ -528,8 +563,7 @@ class Parser:
 
     def parse_index(self):
         """`(e)`, `[e]` or `{e}` after a dot."""
-        close = {"LPAREN": "RPAREN", "LBRACKET": "RBRACKET",
-                 "LBRACE": "RBRACE"}[self.advance().kind]
+        close = INDEX_CLOSING[self.advance().kind]
         e = self.parse_seq_expr()
         self.expect(close)
         return e
@@ -643,13 +677,8 @@ class Parser:
                 raise ParseError("[%atomic.loc] expects a field", tok)
             return S.AtomicLoc(e.expr, e.name)
         if k == "LBRACKETBAR":
-            items = []
-            while self.kind() != "BARRBRACKET":
-                items.append(self.parse_expr())
-                if not self.accept("SEMI"):
-                    break
-            self.expect("BARRBRACKET")
-            return S.Array(items)
+            return S.Array(self.parse_semi_list(self.parse_expr,
+                                                "BARRBRACKET"))
         if k == "WHILE":
             cond = self.parse_seq_expr()
             self.expect("DO")
@@ -702,291 +731,10 @@ class Parser:
         if k == "LBRACE":
             return self.parse_record_expr()
         if k == "LBRACKET":
-            # [e1; ...; en] is e1 :: ... :: en :: []
-            items = []
-            while self.kind() != "RBRACKET":
-                items.append(self.parse_expr())
-                if not self.accept("SEMI"):
-                    break
-            self.expect("RBRACKET")
-            result = S.Construct("[]", None)
-            for item in reversed(items):
-                result = S.Construct("::", S.Tuple([item, result]))
-            return result
+            return list_expr(self.parse_semi_list(self.parse_expr,
+                                                  "RBRACKET"))
         self.pos -= 1
         self.error()
-
-    # -- module expressions ---------------------------------------------------
-
-    def parse_module_binding_body(self, sep):
-        """After `module M` (or `let module M`): `(X : S) ... [: mtype] =
-        mexpr` (with `sep` = EQUAL). Functor parameters are sugar for
-        `functor`."""
-        params = self.parse_functor_params()
-        mtype = self.parse_module_type() if self.accept("COLON") else None
-        self.expect(sep)
-        mexpr = self.parse_module_expr()
-        if mtype is not None:
-            mexpr = S.MConstraint(mexpr, mtype)
-        for param, ptype in reversed(params):
-            mexpr = S.MFunctor(param, ptype, mexpr)
-        return mexpr
-
-    def parse_functor_params(self):
-        """`(X : S)`, `(_ : S)` or `()`, any number: list of (name, mtype);
-        the name is None for `()`."""
-        params = []
-        while self.kind() == "LPAREN":
-            self.advance()
-            if self.accept("RPAREN"):
-                params.append((None, None))
-                continue
-            name = "_" if self.accept("UNDERSCORE") else \
-                self.expect("UIDENT").value
-            self.expect("COLON")
-            params.append((name, self.parse_module_type()))
-            self.expect("RPAREN")
-        return params
-
-    def parse_module_expr(self):
-        """`struct ... end`, `M.N`, `functor (X : S) -> mexpr`, `(mexpr)`,
-        `(mexpr : mtype)`, `(val e)`, and applications `mexpr(mexpr)`."""
-        tok = self.advance()
-        k = tok.kind
-        if k == "STRUCT":
-            items = self.parse_structure("END")
-            self.expect("END")
-            mexpr = S.MStruct(items)
-        elif k == "UIDENT":
-            names = [tok.value]
-            while self.kind() == "DOT" and self.kind(1) == "UIDENT":
-                self.advance()
-                names.append(self.advance().value)
-            mexpr = S.MPath(tuple(names))
-        elif k == "FUNCTOR":
-            self.skip_attributes()
-            params = self.parse_functor_params()
-            self.expect("MINUSGREATER")
-            mexpr = self.parse_module_expr()
-            for param, ptype in reversed(params):
-                mexpr = S.MFunctor(param, ptype, mexpr)
-            return mexpr
-        elif k == "LPAREN":
-            if self.accept("VAL"):
-                e = self.parse_expr()
-                if self.accept("COLON"):
-                    self.parse_package_type()
-                if self.accept("COLONGREATER"):
-                    self.parse_package_type()
-                self.expect("RPAREN")
-                mexpr = S.MUnpack(e)
-            else:
-                mexpr = self.parse_module_expr()
-                if self.accept("COLON"):
-                    mexpr = S.MConstraint(mexpr, self.parse_module_type())
-                self.expect("RPAREN")
-        else:
-            self.pos -= 1
-            self.error("expected a module expression")
-        # functor applications: F(X)(Y), F()
-        while self.kind() == "LPAREN":
-            self.advance()
-            if self.accept("RPAREN"):
-                mexpr = S.MApply(mexpr, None)
-                continue
-            arg = self.parse_module_expr()
-            if self.accept("COLON"):
-                arg = S.MConstraint(arg, self.parse_module_type())
-            self.expect("RPAREN")
-            mexpr = S.MApply(mexpr, arg)
-        self.skip_attributes()
-        return mexpr
-
-    def parse_package_type(self):
-        """The type in `(module M : S)` / `(val e : S)`: a module type
-        path, possibly `with type ...` constraints."""
-        return self.parse_module_type()
-
-    # -- module types and signatures ------------------------------------------
-
-    def parse_ident(self):
-        tok = self.advance()
-        if tok.kind not in ("UIDENT", "LIDENT"):
-            self.pos -= 1
-            self.error("expected an identifier")
-        return tok.value
-
-    def parse_module_type(self):
-        """`functor (X : S) -> mt`, `(X : S) -> mt`, `mt -> mt`,
-        `mt with ...`, `sig ... end`, `S`, `module type of mexpr`."""
-        if self.accept("FUNCTOR"):
-            params = self.parse_functor_params()
-            self.expect("MINUSGREATER")
-            return self.functor_type(params, self.parse_module_type())
-        if self.kind() == "LPAREN" and (
-                self.kind(1) == "RPAREN" or self.kind(1) in ("UIDENT",
-                                                            "UNDERSCORE")
-                and self.kind(2) == "COLON"):
-            params = self.parse_functor_params()
-            self.expect("MINUSGREATER")
-            return self.functor_type(params, self.parse_module_type())
-        mtype = self.parse_module_type_with()
-        if self.accept("MINUSGREATER"):
-            return S.MTFunctor(None, mtype, self.parse_module_type())
-        return mtype
-
-    def functor_type(self, params, result):
-        for param, ptype in reversed(params):
-            result = S.MTFunctor(param, ptype, result)
-        return result
-
-    def parse_module_type_with(self):
-        """An atomic module type, followed by `with` constraints."""
-        mtype = self.parse_module_type_atom()
-        while self.accept("WITH"):
-            modules = []
-            while True:
-                if self.accept("TYPE"):
-                    self.parse_type_params()
-                    self.parse_type_path()
-                    if not self.accept("COLONEQUAL"):
-                        self.expect("EQUAL")
-                    self.accept("PRIVATE")
-                    self.parse_core_type()
-                    while self.accept("CONSTRAINT"):
-                        self.parse_core_type()
-                        self.expect("EQUAL")
-                        self.parse_core_type()
-                elif self.accept("MODULE"):
-                    if self.accept("TYPE"):     # with module type S = mt
-                        self.parse_mtype_path()
-                        if not self.accept("COLONEQUAL"):
-                            self.expect("EQUAL")
-                        self.parse_module_type()
-                    else:
-                        path = self.parse_mtype_path()
-                        destructive = bool(self.accept("COLONEQUAL"))
-                        if not destructive:
-                            self.expect("EQUAL")
-                        self.parse_mtype_path()
-                        modules.append((path, destructive))
-                else:
-                    self.error("expected a constraint")
-                if not self.accept("AND"):
-                    break
-            mtype = S.MTWith(mtype, modules)
-        self.skip_attributes()
-        return mtype
-
-    def parse_mtype_path(self):
-        """`S`, `M.N.S` (possibly lowercase): the tuple of names."""
-        names = [self.parse_ident()]
-        while self.kind() == "DOT":
-            self.advance()
-            names.append(self.parse_ident())
-        return tuple(names)
-
-    def parse_module_type_atom(self):
-        k = self.kind()
-        if k == "SIG":
-            self.advance()
-            items = self.parse_signature("END")
-            self.expect("END")
-            return S.MTSig(items)
-        if k == "MODULE" and self.kind(1) == "TYPE":
-            self.advance()
-            self.advance()
-            self.expect("OF")
-            return S.MTTypeOf(self.parse_module_expr())
-        if k == "LPAREN":
-            self.advance()
-            mtype = self.parse_module_type()
-            self.expect("RPAREN")
-            return mtype
-        if k in ("UIDENT", "LIDENT"):
-            return S.MTPath(self.parse_mtype_path())
-        self.error("expected a module type")
-
-    def parse_signature(self, end="EOF"):
-        """Signature items up to the token `end` (not consumed)."""
-        items = []
-        while True:
-            while self.accept("SEMISEMI"):
-                pass
-            if self.kind() == end:
-                return items
-            items.extend(self.parse_signature_item())
-
-    def parse_signature_item(self):
-        """A signature item, as a list of items (several for `module rec`,
-        none for substitutions and attributes)."""
-        tok = self.advance()
-        k = tok.kind
-        self.skip_attributes()
-        if k in ("VAL", "EXTERNAL"):
-            if self.accept("LPAREN"):
-                name = self.parse_operator_in_parens()
-            else:
-                name = self.expect("LIDENT").value
-            self.expect("COLON")
-            self.parse_poly_type()
-            if k == "EXTERNAL":
-                self.expect("EQUAL")
-                while self.accept("STRING"):
-                    pass
-            self.skip_attributes(("LBRACKETATAT",))
-            return [S.SigValue(name)]
-        if k == "TYPE":
-            extension = self.try_parse_type_extension()
-            if extension is not None:
-                return [S.SigTypeExtension(extension.decls)]
-            return [S.SigType(self.parse_type_declarations())]
-        if k == "EXCEPTION":
-            decl = self.parse_constructor_declaration()
-            self.skip_attributes(("LBRACKETATAT",))
-            return [S.SigException(decl)]
-        if k == "MODULE":
-            if self.accept("TYPE"):
-                name = self.parse_ident()
-                mtype = None
-                if self.accept("EQUAL") or self.accept("COLONEQUAL"):
-                    mtype = self.parse_module_type()
-                self.skip_attributes(("LBRACKETATAT",))
-                return [S.SigModuleType(name, mtype)]
-            self.accept("REC")
-            items = []
-            while True:
-                name = self.expect("UIDENT").value
-                if self.accept("COLONEQUAL"):       # module M := P
-                    self.parse_mtype_path()
-                    self.skip_attributes(("LBRACKETATAT",))
-                    return []
-                if self.accept("EQUAL"):            # module N = M
-                    mtype = S.MTAlias(self.parse_mtype_path())
-                else:
-                    params = self.parse_functor_params()
-                    self.expect("COLON")
-                    mtype = self.functor_type(params, self.parse_module_type())
-                self.skip_attributes(("LBRACKETATAT",))
-                items.append(S.SigModule(name, mtype))
-                if not self.accept("AND"):
-                    break
-            return items
-        if k == "INCLUDE":
-            mtype = self.parse_module_type()
-            self.skip_attributes(("LBRACKETATAT",))
-            return [S.SigInclude(mtype)]
-        if k == "OPEN":
-            self.accept("BANG")
-            names = self.parse_mtype_path()
-            self.skip_attributes(("LBRACKETATAT",))
-            return [S.SigOpen(names)]
-        if k == "LBRACKETATATAT":
-            self.pos -= 1
-            self.skip_balanced()
-            return []
-        self.pos -= 1
-        self.error("unsupported signature item")
 
     def parse_record_expr(self):
         """After `{`: `f1 = e1; ...}` or `e with f1 = e1; ...}`. A field
@@ -1119,6 +867,8 @@ class Parser:
         self.pos -= 1
         self.error()
 
+    # -- let bindings, match cases, function parameters -----------------------
+
     def parse_letop_binding(self):
         """`p [: t] = e`, or `x` (for `x = x`), after let* or and*."""
         pat = self.parse_pattern()
@@ -1135,17 +885,7 @@ class Parser:
         cases = [self.parse_case()]
         while self.accept("BAR"):
             cases.append(self.parse_case())
-        # The constructors at the top of the cases all have the type of the
-        # matched value (and those at the same position in tuples, the type
-        # of that component): remember their names in each of them.
-        positions = {}
-        for c in cases:
-            for position, p in positioned_constructors(c.pat, ()):
-                positions.setdefault(position, []).append(p)
-        for top in positions.values():
-            siblings = frozenset(p.name.rpartition(".")[2] for p in top)
-            for p in top:
-                p.siblings = siblings
+        record_siblings(cases)
         return cases
 
     def parse_case(self):
@@ -1184,7 +924,7 @@ class Parser:
             self.expect("EQUAL")
             binding = S.Binding(pat, self.parse_seq_expr())
             annotate(binding.expr, typ)
-        self.skip_attributes(("LBRACKETATAT",))
+        self.skip_item_attributes()
         return binding
 
     def parse_optional_type_annotation(self):
@@ -1309,14 +1049,7 @@ class Parser:
             return self.parse_cons_pattern()
         if k == "TILDE":
             tok = self.advance()
-            if self.accept("LPAREN"):
-                name = self.expect("LIDENT").value
-                if self.accept("COLON"):
-                    self.parse_core_type()
-                self.expect("RPAREN")
-            else:
-                name = self.expect("LIDENT").value
-            return S.PVar(name, location(tok))
+            return S.PVar(self.parse_punned_label(), location(tok))
         if k == "DOTDOT":
             self.error("open labelled tuple patterns are not supported")
         return self.parse_cons_pattern()
@@ -1396,13 +1129,8 @@ class Parser:
             self.pos -= 1
             return S.PVariant(self.parse_variant_tag(), None, loc)
         if k == "LBRACKETBAR":
-            items = []
-            while self.kind() != "BARRBRACKET":
-                items.append(self.parse_pattern())
-                if not self.accept("SEMI"):
-                    break
-            self.expect("BARRBRACKET")
-            return S.PArray(items, loc)
+            return S.PArray(self.parse_semi_list(self.parse_pattern,
+                                                 "BARRBRACKET"), loc)
         if k == "LBRACE":
             return self.parse_record_pattern(loc)
         if k == "TRUE":
@@ -1417,12 +1145,7 @@ class Parser:
             return S.PConst(value, loc)
         if k in ("MINUS", "PLUS") and self.kind() in ("INT", "FLOAT"):
             value = self.constant(self.advance())
-            if k == "MINUS":
-                if isinstance(value, BoxedInt):
-                    value = type(value)(-value.value)
-                else:
-                    value = -value if type(value) is float else wrap(-value)
-            return S.PConst(value, loc)
+            return S.PConst(negate(value) if k == "MINUS" else value, loc)
         if k == "LPAREN":
             if self.accept("RPAREN"):
                 return S.PConstruct("()", None, loc)
@@ -1442,20 +1165,10 @@ class Parser:
             self.expect("RPAREN")
             return self.relocate(p, tok)
         if k == "LBRACKET":
-            # [p1; ...; pn] is p1 :: ... :: pn :: []
-            items = []
-            while self.kind() != "RBRACKET":
-                items.append(self.parse_pattern())
-                if not self.accept("SEMI"):
-                    break
-            self.expect("RBRACKET")
-            result = S.PConstruct("[]", None, loc)
-            for item in reversed(items):
-                result = S.PConstruct("::", S.PTuple([item, result]), loc)
-            return result
+            return list_pattern(self.parse_semi_list(self.parse_pattern,
+                                                     "RBRACKET"), loc)
         self.pos -= 1
         self.error("expected a pattern")
-
 
     def parse_record_pattern(self, loc):
         """After `{`: `f1 = p1; ...; fn [= pn] [; _] }`."""
@@ -1479,20 +1192,24 @@ class Parser:
         return S.PRecord(fields, loc)
 
     # -- type expressions (parsed and dropped) --------------------------------
-
     # The functions parsing types return the parameters of the type, as
     # given by its arrows (for `external`): a list of (label, optional).
+    # They also leave in self.type_head the path of the type constructor
+    # of the type parsed, if any (for annotations: see parse_annotation).
 
     def parse_poly_type(self):
         """A type, possibly with explicit polymorphism: `'a 'b. t`."""
+        self.skip_type_binder()
+        return self.parse_core_type()
+
+    def skip_type_binder(self):
+        """Skip `'a 'b.` (explicit polymorphism), if there."""
         i = 0
         while self.kind(i) == "QUOTE" and self.kind(i + 1) in ("LIDENT",
                                                                "UIDENT"):
             i += 2
         if i > 0 and self.kind(i) == "DOT":
-            for _ in range(i + 1):
-                self.advance()
-        return self.parse_core_type()
+            self.pos += i + 1
 
     def parse_core_type(self):
         """`t as 'a` and below."""
@@ -1529,8 +1246,7 @@ class Parser:
             return params
         if optional:
             self.error("expected ->")
-        # `l:t1 * t2` without arrow: a labelled tuple type
-        # `(a -> b)`: parentheses don't count, `t -> (a -> b)` has arity 2
+        # (`l:t1 * t2` without arrow: a labelled tuple type)
         return params
 
     def parse_tuple_type(self):
@@ -1574,6 +1290,8 @@ class Parser:
         return None if None in names else tuple(names)
 
     def parse_atom_type(self):
+        """A type variable, `_`, a type constructor, `(t)`, a polymorphic
+        variant or object type..."""
         k = self.kind()
         self.type_head = None
         if k == "QUOTE":
@@ -1586,6 +1304,8 @@ class Parser:
                 self.skip_balanced()        # (module S with type ...)
                 return []
             self.advance()
+            # `(a -> b)`: the parentheses don't count, `t -> (a -> b)` has
+            # arity 2
             params = self.parse_poly_type()
             while self.accept("COMMA"):
                 self.parse_core_type()
@@ -1651,11 +1371,7 @@ class Parser:
             self.expect("EQUAL")
             self.parse_core_type()
         while self.kind() == "LBRACKETATAT":
-            if self.kind(1) == "LIDENT" and self.peek(1).value == "unboxed" \
-                    or self.kind(1) == "LIDENT" and \
-                    self.peek(1).value == "ocaml" and \
-                    self.kind(3) == "LIDENT" and \
-                    self.peek(3).value == "unboxed":
+            if self.attribute_name() in ("unboxed", "ocaml.unboxed"):
                 decl.unboxed = True
             self.skip_balanced()
         return decl
@@ -1674,18 +1390,8 @@ class Parser:
             self.pos = start    # e.g. [`A] t: an application
         self.parse_core_type()
         # an abbreviation: [params] path
-        tokens = self.tokens[start:self.pos]
-        if tokens and tokens[-1].kind == "LIDENT":
-            names = [tokens[-1].value]
-            i = len(tokens) - 2
-            while i >= 1 and tokens[i].kind == "DOT" and \
-                    tokens[i - 1].kind == "UIDENT":
-                names.insert(0, tokens[i - 1].value)
-                i -= 2
-            if all(t.kind not in ("MINUSGREATER", "STAR", "AS")
-                   for t in tokens):
-                return [], [tuple(names)]
-        return None
+        path = type_name(self.tokens[start:self.pos])
+        return None if path is None else ([], [path])
 
     def parse_polymorphic_variant_type(self):
         """`[ ... ]`, `[> ... ]`, `[< ... [> `A ...] ]`: returns (tags,
@@ -1721,7 +1427,7 @@ class Parser:
             if self.accept("PLUSEQ"):
                 self.accept("PRIVATE")
                 decls = self.parse_constructor_declarations()
-                self.skip_attributes(("LBRACKETATAT",))
+                self.skip_item_attributes()
                 return S.STypeExtension(decls)
         self.pos = start
         return None
@@ -1803,12 +1509,7 @@ class Parser:
             self.parse_constructor_arguments(decl)
         elif self.accept("COLON"):
             # GADT syntax: C : [ 'a. ] args -> result, or C : result
-            i = 0
-            while self.kind(i) == "QUOTE":
-                i += 2
-            if i > 0 and self.kind(i) == "DOT":
-                for _ in range(i + 1):
-                    self.advance()
+            self.skip_type_binder()
             self.parse_constructor_arguments(decl)
             if self.accept("MINUSGREATER"):
                 self.parse_core_type()
@@ -1843,9 +1544,11 @@ class Parser:
             start = self.pos
             self.parse_poly_type()
             tokens = self.tokens[start:self.pos]
-            written = [t.value for t in tokens]
-            is_float = written in (["float"], ["Float", None, "t"],
-                                   ["Stdlib", None, "Float", None, "t"])
+            # (a record whose fields are all floats is a float array)
+            written = "".join(t.value if t.kind in ("LIDENT", "UIDENT")
+                              else "." if t.kind == "DOT" else " "
+                              for t in tokens)
+            is_float = written in ("float", "Float.t", "Stdlib.Float.t")
             self.skip_attributes()
             fields.append(S.FieldDecl(name, mutable, is_float,
                                       type_name(tokens)))
@@ -1855,59 +1558,263 @@ class Parser:
         self.expect("RBRACE")
         return fields
 
+    # -- module expressions ---------------------------------------------------
 
-def positioned_constructors(pat, position):
-    """The constructor patterns at the top of a pattern, or of the
-    components of a tuple pattern (through `|` and `as`), with their
-    position: () at the top, (i, ...) in the i-th component."""
-    t = type(pat)
-    if t is S.PTuple:
-        return [x for i, p in enumerate(pat.items)
-                for x in positioned_constructors(p, position + (i,))]
-    if t is S.POr:
-        return (positioned_constructors(pat.left, position)
-                + positioned_constructors(pat.right, position))
-    if t is S.PAlias:
-        return positioned_constructors(pat.pat, position)
-    return [(position, p) for p in top_constructors(pat)]
+    def parse_module_binding_body(self, sep):
+        """After `module M` (or `let module M`): `(X : S) ... [: mtype] =
+        mexpr` (with `sep` = EQUAL). Functor parameters are sugar for
+        `functor`."""
+        params = self.parse_functor_params()
+        mtype = self.parse_module_type() if self.accept("COLON") else None
+        self.expect(sep)
+        mexpr = self.parse_module_expr()
+        if mtype is not None:
+            mexpr = S.MConstraint(mexpr, mtype)
+        return functor_expr(params, mexpr)
+
+    def parse_functor_params(self):
+        """`(X : S)`, `(_ : S)` or `()`, any number: list of (name, mtype);
+        the name is None for `()`."""
+        params = []
+        while self.kind() == "LPAREN":
+            self.advance()
+            if self.accept("RPAREN"):
+                params.append((None, None))
+                continue
+            name = "_" if self.accept("UNDERSCORE") else \
+                self.expect("UIDENT").value
+            self.expect("COLON")
+            params.append((name, self.parse_module_type()))
+            self.expect("RPAREN")
+        return params
+
+    def parse_module_expr(self):
+        """`struct ... end`, `M.N`, `functor (X : S) -> mexpr`, `(mexpr)`,
+        `(mexpr : mtype)`, `(val e)`, and applications `mexpr(mexpr)`."""
+        tok = self.advance()
+        k = tok.kind
+        if k == "STRUCT":
+            items = self.parse_structure("END")
+            self.expect("END")
+            mexpr = S.MStruct(items)
+        elif k == "UIDENT":
+            names = [tok.value]
+            while self.kind() == "DOT" and self.kind(1) == "UIDENT":
+                self.advance()
+                names.append(self.advance().value)
+            mexpr = S.MPath(tuple(names))
+        elif k == "FUNCTOR":
+            self.skip_attributes()
+            params = self.parse_functor_params()
+            self.expect("MINUSGREATER")
+            return functor_expr(params, self.parse_module_expr())
+        elif k == "LPAREN":
+            if self.accept("VAL"):
+                e = self.parse_expr()
+                if self.accept("COLON"):
+                    self.parse_package_type()
+                if self.accept("COLONGREATER"):
+                    self.parse_package_type()
+                self.expect("RPAREN")
+                mexpr = S.MUnpack(e)
+            else:
+                mexpr = self.parse_module_expr()
+                if self.accept("COLON"):
+                    mexpr = S.MConstraint(mexpr, self.parse_module_type())
+                self.expect("RPAREN")
+        else:
+            self.pos -= 1
+            self.error("expected a module expression")
+        # functor applications: F(X)(Y), F()
+        while self.kind() == "LPAREN":
+            self.advance()
+            if self.accept("RPAREN"):
+                mexpr = S.MApply(mexpr, None)
+                continue
+            arg = self.parse_module_expr()
+            if self.accept("COLON"):
+                arg = S.MConstraint(arg, self.parse_module_type())
+            self.expect("RPAREN")
+            mexpr = S.MApply(mexpr, arg)
+        self.skip_attributes()
+        return mexpr
+
+    def parse_package_type(self):
+        """The type in `(module M : S)` / `(val e : S)`: a module type
+        path, possibly `with type ...` constraints."""
+        return self.parse_module_type()
+
+    # -- module types and signatures ------------------------------------------
+
+    def parse_module_type(self):
+        """`functor (X : S) -> mt`, `(X : S) -> mt`, `mt -> mt`,
+        `mt with ...`, `sig ... end`, `S`, `module type of mexpr`."""
+        if self.accept("FUNCTOR"):
+            params = self.parse_functor_params()
+            self.expect("MINUSGREATER")
+            return functor_type(params, self.parse_module_type())
+        if self.kind() == "LPAREN" and (
+                self.kind(1) == "RPAREN" or self.kind(1) in ("UIDENT",
+                                                            "UNDERSCORE")
+                and self.kind(2) == "COLON"):
+            params = self.parse_functor_params()
+            self.expect("MINUSGREATER")
+            return functor_type(params, self.parse_module_type())
+        mtype = self.parse_module_type_with()
+        if self.accept("MINUSGREATER"):
+            return S.MTFunctor(None, mtype, self.parse_module_type())
+        return mtype
+
+    def parse_module_type_with(self):
+        """An atomic module type, followed by `with` constraints."""
+        mtype = self.parse_module_type_atom()
+        while self.accept("WITH"):
+            modules = []
+            while True:
+                if self.accept("TYPE"):
+                    self.parse_type_params()
+                    self.parse_type_path()
+                    if not self.accept("COLONEQUAL"):
+                        self.expect("EQUAL")
+                    self.accept("PRIVATE")
+                    self.parse_core_type()
+                    while self.accept("CONSTRAINT"):
+                        self.parse_core_type()
+                        self.expect("EQUAL")
+                        self.parse_core_type()
+                elif self.accept("MODULE"):
+                    if self.accept("TYPE"):     # with module type S = mt
+                        self.parse_mtype_path()
+                        if not self.accept("COLONEQUAL"):
+                            self.expect("EQUAL")
+                        self.parse_module_type()
+                    else:
+                        path = self.parse_mtype_path()
+                        destructive = bool(self.accept("COLONEQUAL"))
+                        if not destructive:
+                            self.expect("EQUAL")
+                        self.parse_mtype_path()
+                        modules.append((path, destructive))
+                else:
+                    self.error("expected a constraint")
+                if not self.accept("AND"):
+                    break
+            mtype = S.MTWith(mtype, modules)
+        self.skip_attributes()
+        return mtype
+
+    def parse_mtype_path(self):
+        """`S`, `M.N.S` (possibly lowercase): the tuple of names."""
+        names = [self.parse_ident()]
+        while self.kind() == "DOT":
+            self.advance()
+            names.append(self.parse_ident())
+        return tuple(names)
+
+    def parse_module_type_atom(self):
+        k = self.kind()
+        if k == "SIG":
+            self.advance()
+            items = self.parse_signature("END")
+            self.expect("END")
+            return S.MTSig(items)
+        if k == "MODULE" and self.kind(1) == "TYPE":
+            self.advance()
+            self.advance()
+            self.expect("OF")
+            return S.MTTypeOf(self.parse_module_expr())
+        if k == "LPAREN":
+            self.advance()
+            mtype = self.parse_module_type()
+            self.expect("RPAREN")
+            return mtype
+        if k in ("UIDENT", "LIDENT"):
+            return S.MTPath(self.parse_mtype_path())
+        self.error("expected a module type")
+
+    def parse_signature(self, end="EOF"):
+        """Signature items up to the token `end` (not consumed)."""
+        items = []
+        while True:
+            while self.accept("SEMISEMI"):
+                pass
+            if self.kind() == end:
+                return items
+            items.extend(self.parse_signature_item())
+
+    def parse_signature_item(self):
+        """A signature item, as a list of items (several for `module rec`,
+        none for substitutions and attributes)."""
+        tok = self.advance()
+        k = tok.kind
+        self.skip_attributes()
+        if k in ("VAL", "EXTERNAL"):
+            if self.accept("LPAREN"):
+                name = self.parse_operator_in_parens()
+            else:
+                name = self.expect("LIDENT").value
+            self.expect("COLON")
+            self.parse_poly_type()
+            if k == "EXTERNAL":
+                self.expect("EQUAL")
+                while self.accept("STRING"):
+                    pass
+            self.skip_item_attributes()
+            return [S.SigValue(name)]
+        if k == "TYPE":
+            extension = self.try_parse_type_extension()
+            if extension is not None:
+                return [S.SigTypeExtension(extension.decls)]
+            return [S.SigType(self.parse_type_declarations())]
+        if k == "EXCEPTION":
+            decl = self.parse_constructor_declaration()
+            self.skip_item_attributes()
+            return [S.SigException(decl)]
+        if k == "MODULE":
+            if self.accept("TYPE"):
+                name = self.parse_ident()
+                mtype = None
+                if self.accept("EQUAL") or self.accept("COLONEQUAL"):
+                    mtype = self.parse_module_type()
+                self.skip_item_attributes()
+                return [S.SigModuleType(name, mtype)]
+            self.accept("REC")
+            items = []
+            while True:
+                name = self.expect("UIDENT").value
+                if self.accept("COLONEQUAL"):       # module M := P
+                    self.parse_mtype_path()
+                    self.skip_item_attributes()
+                    return []
+                if self.accept("EQUAL"):            # module N = M
+                    mtype = S.MTAlias(self.parse_mtype_path())
+                else:
+                    params = self.parse_functor_params()
+                    self.expect("COLON")
+                    mtype = functor_type(params, self.parse_module_type())
+                self.skip_item_attributes()
+                items.append(S.SigModule(name, mtype))
+                if not self.accept("AND"):
+                    break
+            return items
+        if k == "INCLUDE":
+            mtype = self.parse_module_type()
+            self.skip_item_attributes()
+            return [S.SigInclude(mtype)]
+        if k == "OPEN":
+            self.accept("BANG")
+            names = self.parse_mtype_path()
+            self.skip_item_attributes()
+            return [S.SigOpen(names)]
+        if k == "LBRACKETATATAT":
+            self.pos -= 1
+            self.skip_balanced()
+            return []
+        self.pos -= 1
+        self.error("unsupported signature item")
 
 
-def top_constructors(pat):
-    """The constructor patterns at the top of a pattern (through `|` and
-    `as`)."""
-    if type(pat) is S.PConstruct and pat.name not in ("::", "[]", "()",
-                                                      "true", "false"):
-        return [pat]
-    if type(pat) is S.POr:
-        return top_constructors(pat.left) + top_constructors(pat.right)
-    if type(pat) is S.PAlias:
-        return top_constructors(pat.pat)
-    return []
-
-
-def type_name(tokens):
-    """If the tokens of a type are `[params] M.N.t` (and nothing else),
-    the path of the type constructor ("M", "N", "t"), else None."""
-    if not tokens or tokens[-1].kind != "LIDENT" or any(
-            t.kind in ("MINUSGREATER", "STAR", "AS") for t in tokens):
-        return None
-    names = [tokens[-1].value]
-    i = len(tokens) - 2
-    while i >= 1 and tokens[i].kind == "DOT" and \
-            tokens[i - 1].kind == "UIDENT":
-        names.insert(0, tokens[i - 1].value)
-        i -= 2
-    return tuple(names)
-
-
-def mark_exception_cases(cases):
-    """The constructors at the top of the cases of an exception handler
-    are exceptions (see S.EXCEPTION)."""
-    for c in cases:
-        for p in top_constructors(c.pat):
-            p.siblings = S.EXCEPTION
-    return cases
-
+# -- Building the syntax tree -------------------------------------------------
 
 def split_exception_cases(cases):
     """Separate the cases `| exception p -> e` of a match from the others;
@@ -1939,16 +1846,40 @@ def or_pattern(alternatives):
     return p
 
 
+def functor_expr(params, body):
+    """`functor (X1 : S1) ... (Xn : Sn) -> body`, from the parameters."""
+    for param, ptype in reversed(params):
+        body = S.MFunctor(param, ptype, body)
+    return body
+
+
+def functor_type(params, result):
+    """The module type `functor (X1 : S1) ... (Xn : Sn) -> result`."""
+    for param, ptype in reversed(params):
+        result = S.MTFunctor(param, ptype, result)
+    return result
+
+
+def list_expr(items):
+    """[e1; ...; en] is e1 :: ... :: en :: []"""
+    result = S.Construct("[]", None)
+    for item in reversed(items):
+        result = S.Construct("::", S.Tuple([item, result]))
+    return result
+
+
+def list_pattern(items, loc):
+    """[p1; ...; pn] is p1 :: ... :: pn :: []"""
+    result = S.PConstruct("[]", None, loc)
+    for item in reversed(items):
+        result = S.PConstruct("::", S.PTuple([item, result]), loc)
+    return result
+
+
 def make_fun(params, body):
     """`fun params -> body`; just `body` if there are no parameters (which
     happens with `fun (type a) -> body`)."""
     return S.Fun(params, body) if params else body
-
-
-# The modules of the stdlib whose functions have labels only in their
-# interface (see parse_application)
-LABELS_MODULES = {"ArrayLabels", "BytesLabels", "ListLabels", "StringLabels",
-                  "FloatArrayLabels"}
 
 
 def is_index_getter(var):
@@ -1973,21 +1904,110 @@ def operator_name(tok):
     return tok.value if name is None else name
 
 
+def negate(value):
+    """The numeric constant -value (int, float or boxed integer)."""
+    if isinstance(value, BoxedInt):
+        return type(value)(-value.value)
+    return -value if type(value) is float else wrap(-value)
+
+
 def unary_operator(kind, arg):
     """`-e`, `-.e`, `+e`, `+.e`. As in the compiler (mkuminus, mkuplus),
     the sign is folded into numeric constants."""
     if isinstance(arg, S.Const) and isinstance(arg.value, BoxedInt) and \
             kind == "MINUS":
-        return S.Const(type(arg.value)(-arg.value.value))
+        return S.Const(negate(arg.value))
     if isinstance(arg, S.Const) and type(arg.value) in (int, float):
         v = arg.value
         if kind == "MINUS" or kind == "MINUSDOT" and type(v) is float:
-            return S.Const(-v if type(v) is float else wrap(-v))
+            return S.Const(negate(v))
         if kind == "PLUS" or kind == "PLUSDOT" and type(v) is float:
             return arg
     name = {"MINUS": "~-", "MINUSDOT": "~-.", "PLUS": "~+",
             "PLUSDOT": "~+."}[kind]
     return S.Apply(S.Var(name), [arg])
+
+
+# -- Hints for disambiguation -------------------------------------------------
+
+def record_siblings(cases):
+    """The constructors at the top of the cases of a match all have the
+    type of the matched value (and those at the same position in tuples,
+    the type of that component): record their names in each of them
+    (PConstruct.siblings)."""
+    positions = {}
+    for c in cases:
+        for position, p in positioned_constructors(c.pat, ()):
+            positions.setdefault(position, []).append(p)
+    for top in positions.values():
+        siblings = frozenset(p.name.rpartition(".")[2] for p in top)
+        for p in top:
+            p.siblings = siblings
+
+
+def positioned_constructors(pat, position):
+    """The constructor patterns at the top of a pattern, or of the
+    components of a tuple pattern (through `|` and `as`), with their
+    position: () at the top, (i, ...) in the i-th component."""
+    t = type(pat)
+    if t is S.PTuple:
+        return [x for i, p in enumerate(pat.items)
+                for x in positioned_constructors(p, position + (i,))]
+    if t is S.POr:
+        return (positioned_constructors(pat.left, position)
+                + positioned_constructors(pat.right, position))
+    if t is S.PAlias:
+        return positioned_constructors(pat.pat, position)
+    return [(position, p) for p in top_constructors(pat)]
+
+
+def top_constructors(pat):
+    """The constructor patterns at the top of a pattern (through `|` and
+    `as`)."""
+    if type(pat) is S.PConstruct and pat.name not in ("::", "[]", "()",
+                                                      "true", "false"):
+        return [pat]
+    if type(pat) is S.POr:
+        return top_constructors(pat.left) + top_constructors(pat.right)
+    if type(pat) is S.PAlias:
+        return top_constructors(pat.pat)
+    return []
+
+
+def mark_exception_cases(cases):
+    """The constructors at the top of the cases of an exception handler
+    are exceptions (see S.EXCEPTION)."""
+    for c in cases:
+        for p in top_constructors(c.pat):
+            p.siblings = S.EXCEPTION
+    return cases
+
+
+# The modules of the stdlib whose functions have labels only in their
+# interface (e.g. BytesLabels.blit_string, OCaml 5.6's utf8_lexeme.ml):
+# the implementation is `include Bytes`, compiled with -nolabels. The type
+# checker orders the arguments as the labels of the interface, which we
+# do not know: we take them in the order of the source. (Were they not in
+# that order, the rebuilt compiler would differ: this cannot make a check
+# succeed wrongly.)
+LABELS_MODULES = {"ArrayLabels", "BytesLabels", "ListLabels", "StringLabels",
+                  "FloatArrayLabels"}
+
+
+def application_hints(head, args, labels):
+    """For an application `head args` (with these labels): record, in the
+    constructors among the arguments of `M.f`, that they may be of a type of
+    M (Construct.applied_in). Returns the labels to use (see
+    LABELS_MODULES)."""
+    if type(head) is S.Var and head.path:
+        for a in args:
+            if type(a) is S.Construct:
+                a.applied_in = head.path[0]
+    if (type(head) is S.Var and head.path
+            and head.path[0] in LABELS_MODULES
+            and all(label[:1] in ("", "~") for label in labels)):
+        return [""] * len(labels)
+    return labels
 
 
 def annotate(e, path):
@@ -2011,7 +2031,7 @@ def annotate(e, path):
         annotate(e.body, path)
         for c in e.cases:
             annotate(c.body, path)
-    elif t in (S.Sequence,):
+    elif t is S.Sequence:
         annotate(e.second, path)
     elif t in (S.Let, S.LetOpen, S.LetModule, S.LetException):
         annotate(e.body, path)
@@ -2031,6 +2051,23 @@ def annotate_pattern(p, path):
     elif t is S.PAlias:
         annotate_pattern(p.pat, path)
 
+
+def type_name(tokens):
+    """If the tokens of a type are `[params] M.N.t` (and nothing else),
+    the path of the type constructor ("M", "N", "t"), else None."""
+    if not tokens or tokens[-1].kind != "LIDENT" or any(
+            t.kind in ("MINUSGREATER", "STAR", "AS") for t in tokens):
+        return None
+    names = [tokens[-1].value]
+    i = len(tokens) - 2
+    while i >= 1 and tokens[i].kind == "DOT" and \
+            tokens[i - 1].kind == "UIDENT":
+        names.insert(0, tokens[i - 1].value)
+        i -= 2
+    return tuple(names)
+
+
+# -- Entry points -------------------------------------------------------------
 
 def parse_implementation(text, file="_none_"):
     """Parse the contents of a .ml file."""
