@@ -2,7 +2,7 @@
 
 dump_tokens.ml is a development tool (not part of the bootstrap): it runs the
 real OCaml lexer from compiler-libs and prints tokens in the same format as
-`python3 -m camlpyrun.lexer`, so the two lexers can be compared.
+`python3 tools/compare_lexer.py --dump`, so the two lexers can be compared.
 
 Usage: python3 tools/gen_dump_tokens.py ocaml/boot/menhir/parser.mli > tools/dump_tokens.ml
 """

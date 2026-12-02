@@ -17,7 +17,6 @@ Simplifications with respect to lexer.mll:
 """
 
 import re
-import sys
 
 
 class LexError(Exception):
@@ -579,49 +578,3 @@ def tokenize(text, file="_none_"):
         tokens.append(tok)
         if tok.kind == "EOF":
             return tokens
-
-
-def tokenize_file(path):
-    with open(path, "rb") as f:
-        return tokenize(f.read().decode("latin-1"), path)
-
-
-def escape(s):
-    """Escape a str so that it is printable and contains no spaces."""
-    return "".join(c if "!" <= c <= "~" and c != "\\" else "\\%02x" % ord(c)
-                   for c in s)
-
-
-def describe(tok):
-    """A canonical one-line description of a token: `line:col KIND args`.
-    tools/dump_tokens.ml prints the same format using the real OCaml lexer,
-    so that the two can be compared."""
-    v = tok.value
-    if v is None:
-        args = []
-    elif tok.kind in ("INT", "FLOAT"):
-        args = [v[0], v[1] or "-"]
-    elif tok.kind == "STRING":
-        args = [escape(v[0]), "-" if v[1] is None else "|" + v[1] + "|"]
-    elif tok.kind in ("QUOTED_STRING_EXPR", "QUOTED_STRING_ITEM"):
-        args = [v[0], escape(v[1]), "|" + v[2] + "|"]
-    else:
-        args = [escape(v)]
-    return " ".join(["%d:%d" % (tok.line, tok.col), tok.kind] + args)
-
-
-def main(argv):
-    """python3 -m camlpyrun.lexer FILE...: print the tokens of each file,
-    one per line (see `describe`)."""
-    for path in argv[1:]:
-        try:
-            for tok in tokenize_file(path):
-                print(describe(tok))
-        except LexError as e:
-            print(e, file=sys.stderr)
-            return 1
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))

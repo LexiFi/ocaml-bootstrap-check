@@ -9,6 +9,10 @@ Usage: python3 tools/compare_lexer.py DIR_OR_FILE...
 
 A file agrees when both lexers produce the same tokens, or when both reject
 it. Prints the first difference for each file that disagrees.
+
+    python3 tools/compare_lexer.py --dump FILE...
+
+prints the tokens of camlpyrun's lexer, one per line (see `describe`).
 """
 
 import multiprocessing
@@ -24,9 +28,38 @@ from camlpyrun import lexer  # noqa: E402
 DUMPER = os.path.join(ROOT, "tools", "dump_tokens.byte")
 
 
+def tokenize_file(path):
+    with open(path, "rb") as f:
+        return lexer.tokenize(f.read().decode("latin-1"), path)
+
+
+def escape(s):
+    """Escape a str so that it is printable and contains no spaces."""
+    return "".join(c if "!" <= c <= "~" and c != "\\" else "\\%02x" % ord(c)
+                   for c in s)
+
+
+def describe(tok):
+    """A canonical one-line description of a token: `line:col KIND args`.
+    tools/dump_tokens.ml prints the same format using the real OCaml lexer,
+    so that the two can be compared."""
+    v = tok.value
+    if v is None:
+        args = []
+    elif tok.kind in ("INT", "FLOAT"):
+        args = [v[0], v[1] or "-"]
+    elif tok.kind == "STRING":
+        args = [escape(v[0]), "-" if v[1] is None else "|" + v[1] + "|"]
+    elif tok.kind in ("QUOTED_STRING_EXPR", "QUOTED_STRING_ITEM"):
+        args = [v[0], escape(v[1]), "|" + v[2] + "|"]
+    else:
+        args = [escape(v)]
+    return " ".join(["%d:%d" % (tok.line, tok.col), tok.kind] + args)
+
+
 def ours(path):
     try:
-        return [lexer.describe(t) for t in lexer.tokenize_file(path)], None
+        return [describe(t) for t in tokenize_file(path)], None
     except lexer.LexError as e:
         return None, str(e)
     except RecursionError:
@@ -68,7 +101,20 @@ def collect(args):
                     yield os.path.join(dirpath, name)
 
 
+def dump(paths):
+    for path in paths:
+        try:
+            for tok in tokenize_file(path):
+                print(describe(tok))
+        except lexer.LexError as e:
+            print(e, file=sys.stderr)
+            return 1
+    return 0
+
+
 def main(argv):
+    if argv[1:2] == ["--dump"]:
+        return dump(argv[2:])
     files = sorted(collect(argv[1:]))
     with multiprocessing.Pool() as pool:
         results = pool.map(compare, files, chunksize=8)
