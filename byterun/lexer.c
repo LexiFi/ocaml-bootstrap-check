@@ -9,28 +9,13 @@
 #include <string.h>
 
 #include "lexer.h"
+#include "util.h"
 
 #define TOKEN_NAME(name) #name,
 const char *token_kind_name[] = { TOKEN_KINDS(TOKEN_NAME) };
 #undef TOKEN_NAME
 
-/* -- Memory and strings ---------------------------------------------------- */
-
-static void *xmalloc(size_t size)
-{
-  void *p = malloc(size);
-  if (p == NULL) { fprintf(stderr, "out of memory\n"); exit(2); }
-  return p;
-}
-
-/* A copy of `length` bytes, with a '\0' after them. */
-static char *copy(const char *s, size_t length)
-{
-  char *c = xmalloc(length + 1);
-  memcpy(c, s, length);
-  c[length] = '\0';
-  return c;
-}
+/* -- Strings ------------------------------------------------------------- */
 
 /* A growing buffer of bytes (for the contents of string literals). */
 struct buffer { char *data; size_t length, size; };
@@ -327,7 +312,7 @@ static struct token text_token(struct lexer *lx, enum token_kind kind,
 {
   lx->pos = end;
   struct token t = make_token(lx, kind, start, line, bol);
-  t.text.data = copy((const char *) lx->text + start, end - start);
+  t.text.data = copy_bytes((const char *) lx->text + start, end - start);
   t.text.length = end - start;
   return t;
 }
@@ -587,7 +572,7 @@ static struct token lex_symbol(struct lexer *lx, long start, long line,
     return make_token(lx, kind, start, line, bol);
   }
   if (best.kind == TK_LABEL || best.kind == TK_OPTLABEL) {
-    char *name = copy((const char *) lx->text + best.value_start,
+    char *name = copy_bytes((const char *) lx->text + best.value_start,
                       best.value_end - best.value_start);
     if (is_upper((unsigned char) name[0]))
       error_at(lx, lx->pos, "%s cannot be used as label name, it must "
@@ -858,9 +843,9 @@ static long match_quoted_ext_start(struct lexer *lx, long pos,
   if (at(lx, p) == '%') { p++; *kind = TK_QUOTED_STRING_ITEM; }
   long ext_end = match_extattrident(lx, p);
   if (ext_end < 0) return -1;
-  *ext = copy((const char *) lx->text + p, ext_end - p);
+  *ext = copy_bytes((const char *) lx->text + p, ext_end - p);
   if (at(lx, ext_end) == '|') {
-    *delim = copy("", 0);
+    *delim = copy_bytes("", 0);
     return ext_end + 1;
   }
   long q = ext_end;
@@ -868,7 +853,7 @@ static long match_quoted_ext_start(struct lexer *lx, long pos,
   while (is_blank(at(lx, q))) q++;
   long delim_end = match_delim(lx, q);
   if (at(lx, delim_end) != '|') return -1;
-  *delim = copy((const char *) lx->text + q, delim_end - q);
+  *delim = copy_bytes((const char *) lx->text + q, delim_end - q);
   return delim_end + 1;
 }
 
@@ -878,7 +863,7 @@ static long match_quoted_start(struct lexer *lx, long pos, char **delim)
   if (at(lx, pos) != '{') return -1;
   long end = match_delim(lx, pos + 1);
   if (at(lx, end) != '|') return -1;
-  *delim = copy((const char *) lx->text + pos + 1, end - (pos + 1));
+  *delim = copy_bytes((const char *) lx->text + pos + 1, end - (pos + 1));
   return end + 1;
 }
 
@@ -897,7 +882,7 @@ static long match_comment_quoted_start(struct lexer *lx, long pos,
       while (is_blank(at(lx, r))) r++;
       long delim_end = match_delim(lx, r);
       if (at(lx, delim_end) == '|') {
-        *delim = copy((const char *) lx->text + r, delim_end - r);
+        *delim = copy_bytes((const char *) lx->text + r, delim_end - r);
         return delim_end + 1;
       }
     }
@@ -999,7 +984,7 @@ static int try_directive(struct lexer *lx)
     n = n * 10 + d;
   }
   lx->pos = p;
-  lx->file = copy((const char *) lx->text + name, name_end - name);
+  lx->file = copy_bytes((const char *) lx->text + name, name_end - name);
   /* The newline ending the directive will increment the line. */
   lx->line = n - 1;
   return 1;
@@ -1023,7 +1008,7 @@ static struct token lex_token(struct lexer *lx)
       return text_token(lx, c == 'l' ? TK_LETOP : TK_ANDOP, start, end,
                         line, bol);
     end = match_ident(lx, start);
-    char *name = copy((const char *) lx->text + start, end - start);
+    char *name = copy_bytes((const char *) lx->text + start, end - start);
     if (strcmp(name, "_") == 0) {
       lx->pos = end;
       return make_token(lx, TK_UNDERSCORE, start, line, bol);
@@ -1068,7 +1053,7 @@ static struct token lex_token(struct lexer *lx)
     if (end >= 0) {
       lx->pos = end;
       struct token t = make_token(lx, TK_CHAR, start, line, bol);
-      t.text.data = copy(&ch, 1);
+      t.text.data = copy_bytes(&ch, 1);
       t.text.length = 1;
       return t;
     }

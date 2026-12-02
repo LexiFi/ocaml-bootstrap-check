@@ -9,3 +9,4 @@ tools/*.cm*
 /byterun/*.o
 /byterun/step1
 /byterun/lexdump
+/byterun/astdump

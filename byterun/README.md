@@ -2,7 +2,8 @@
 
 Status: a design sketch, being built. Step 1 (the runtime as a library,
 memory never freed) is done: `make`, then
-`./step1 --alloc 2048 ../ocaml_ref/*/*.cmi`. Of step 2, the lexer.
+`./step1 --alloc 2048 ../ocaml_ref/*/*.cmi`. So is step 2 (the front
+end).
 
 The aim is the same as camlpyrun's: run the OCaml compiler from its
 sources, without an OCaml binary, to bootstrap it. Written in C and linked
@@ -226,11 +227,14 @@ them.
    `compare` and `hash` (identical to OCaml's), `input_value` on all the
    `.cmi` files, 2 GB allocated without a collection (`step1.c`).
 2. **The front end:** lexer, parser, `--dump-ast`, agreement with
-   camlpyrun on all files. The lexer is done (`lexer.c`, `lexdump`):
-   `compare_lexer.py` finds the same tokens (kinds, values, positions,
-   files of line directives) as camlpyrun's in all the 6,150 `.ml` and
+   camlpyrun on all files. Done: the lexer (`lexer.c`, `lexdump`) and the
+   parser (`parser.c`, `ast.h`, `astdump`). On all the 6,150 `.ml` and
    `.mli` files of OCaml's trunk and 5.5 trees (testsuite included) and of
-   the tests, or both reject the file.
+   the tests, `compare_lexer.py` finds the same tokens (kinds, values,
+   positions, files of line directives) as camlpyrun's, and
+   `compare_parser.py` the same syntax trees (every field, the hints for
+   disambiguation included), or both reject the file (1,217 do: mostly
+   classes and objects, which camlpyrun does not support either).
 3. **The evaluator:** environments, modules, compiled code, primitives;
    the program tests.
 4. **Disambiguation,** with the same hint files.
