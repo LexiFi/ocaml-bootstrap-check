@@ -369,16 +369,29 @@ Goal: the status page checks the bootstrap compiler of trunk and of every
 The boot commit of each branch (the last commit that changed
 boot/ocamlc), parsed and then run through `bootstrap/verify.py`:
 
-| Branch | Boot commit           | How far it gets |
-|--------|-----------------------|-----------------|
-| 5.0    | e86f9e5 release 5.0.0 | prepare: config.ml comes from utils/config.mlp |
-| 5.1    | bdda743 release 5.1.1 | stage 1, the first stdlib file (fixed since: bytes_set; next unknown) |
-| 5.2    | 85d9a7e release 5.2.1 | stage 1, the first stdlib file: disambiguation (`Keep`, includemod.ml) |
-| 5.3    | 1ccb919 release 5.3.0 | stage 1 and 2 complete; "mismatch", explained below |
-| 5.4    | 152d7ca release 5.4.1 | stage 1 and 2 complete; identical once the version string is that of the binary |
-| 5.5    | c7b6787 release 5.5.2 | verified |
-| 5.6    | 41051b6 BOOTSTRAP     | does not parse: `module _ = M` at top level |
-| trunk  | 757bfa3 BOOTSTRAP     | does not parse: also `\| _ -> .` and `x.M.%[i]` |
+| Branch | Boot commit           | Survey (2026-12-01)               | Now (2026-12-02) |
+|--------|-----------------------|-----------------------------------|------------------|
+| 5.0    | e86f9e5 release 5.0.0 | prepare: config.ml from config.mlp | same (step 5) |
+| 5.1    | bdda743 release 5.1.1 | stage 1, first stdlib file        | **verified** |
+| 5.2    | 85d9a7e release 5.2.1 | stage 1: disambiguation (`Keep`)  | mismatch: stale version string (step 3) |
+| 5.3    | 1ccb919 release 5.3.0 | mismatch                          | mismatch: stale version string (step 3) |
+| 5.4    | 152d7ca release 5.4.1 | mismatch                          | identical with the binary's version string (step 3) |
+| 5.5    | c7b6787 release 5.5.2 | verified                          | **verified** |
+| 5.6    | 41051b6 BOOTSTRAP     | does not parse                    | **verified** |
+| trunk  | 757bfa3 BOOTSTRAP     | does not parse                    | **verified** |
+
+What it took, besides the survey's fixes: the parser (step 1); for 5.6
+and trunk, the predefined exception Todo and new primitives, ocamllex's
+tokens with positions (a block per version in the hand-written lexer),
+prepare with the Makefile's own cpp rules (domainstate, opcodes),
+`module type of struct include M end`, labelled arguments to *Labels
+functions, hints per version (bootstrap/hints/), `M.f C` preferring the
+constructors of M, and the declared type of a record from an annotation
+`(x : M.t)` or from the constructor argument it is under (5.6 has two
+6-field records with a field prim_name; with the wrong one,
+`Val_prim {prim_name="%apply"}` never matched in typecore.ml and `@@` was
+typed differently: no fixpoint in make coreboot, found by compiling pieces
+of fun.ml with the stage 1 compiler and the interpreted one).
 
 Found and fixed during the survey:
 - prepare: bytecomp/byterntm.mll only exists from 5.5.
