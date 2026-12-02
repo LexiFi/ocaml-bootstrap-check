@@ -19,18 +19,24 @@ at_exit functions, which flush the output channels).
 import os
 import re
 import sys
+import traceback
 
-from .deps import free_module_names
 from . import disambiguate
+from . import syntax as S
+from .compiler import RECENT_CALLS, apply
+from .deps import free_module_names
+from .lexer import LexError
 from .env import MODULE, Env, LazyModule, predefined_env
 from .modules import coerce, eval_items, eval_signature, interface_module
 from . import prims
-from .runtime import sys as runtime_sys
-from .parser import parse_implementation, parse_interface
+from .runtime import callback, sys as runtime_sys
+from .parser import ParseError, parse_implementation, parse_interface
 from . import values
-from .values import Module
+from .values import (Module, OCamlError, OCamlException,
+                     format_exception)
 
-# CAMLPYRUN_TRACE=1: print the units as they are loaded
+# CAMLPYRUN_TRACE=1: print the units as they are loaded, and where the
+# program was when it failed (see execute)
 TRACE = bool(os.environ.get("CAMLPYRUN_TRACE"))
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -304,3 +310,96 @@ def run_files(paths, stdlib, args=(), argv0=None):
     for path, text in sources:
         program.load(path, text)
     return program
+
+
+# -- Running a program: its exit status, errors ---------------------------------
+
+def execute(action):
+    """Run action(), which runs OCaml code; return the exit status of the
+    program, reporting errors as the OCaml runtime does (and errors of the
+    interpreter)."""
+    try:
+        try:
+            action()
+            status = 0
+        except runtime_sys.ProgramExit as e:
+            status = e.code
+        except OCamlException as e:
+            status = uncaught_exception(e.value)
+    except (LexError, ParseError) as e:
+        print("Error: %s" % e, file=sys.stderr)
+        status = 2
+    except OCamlError as e:
+        print("Fatal error: %s" % e, file=sys.stderr)
+        if TRACE:
+            print_ocaml_backtrace(e.__traceback__)
+        status = 2
+    except RecursionError:
+        print("Fatal error: exception Stack_overflow", file=sys.stderr)
+        status = 2
+    except Exception:
+        # A bug in the interpreter
+        print("Internal error:", file=sys.stderr)
+        traceback.print_exc()
+        if TRACE:
+            print_ocaml_backtrace(sys.exc_info()[2])
+        status = 3
+    sys.stderr.flush()
+    return status
+
+
+def print_ocaml_backtrace(tb):
+    """For debugging: the OCaml function applications being evaluated
+    (innermost last), found in the frames of the Python traceback `tb`: those
+    of the compiled code of applications, which have a parameter `expr`
+    (see compiler.compile_apply)."""
+    calls = []
+    while tb is not None:
+        expr = tb.tb_frame.f_locals.get("expr")
+        if type(expr) is S.Apply and type(expr.func) is S.Var and \
+                expr.func.loc is not None:
+            f = expr.func
+            name = ".".join((f.path or ()) + (f.name,))
+            calls.append("  %s (%s:%d)" % (name, f.loc[0], f.loc[1]))
+        tb = tb.tb_next
+    print("OCaml calls being evaluated (innermost last):", file=sys.stderr)
+    for c in calls[-25:]:
+        print(c, file=sys.stderr)
+    print_recent_calls()
+
+
+def print_recent_calls(calls=None):
+    """For debugging: the last function applications (see
+    compiler.RECENT_CALLS), or `calls`."""
+    print("Last function applications (most recent last):", file=sys.stderr)
+    for f in calls if calls is not None else (RECENT_CALLS or ()):
+        name = ".".join((f.path or ()) + (f.name,))
+        where = "%s:%d" % (f.loc[0], f.loc[1]) if f.loc else "?"
+        print("  %s (%s)" % (name, where), file=sys.stderr)
+
+
+def uncaught_exception(exn):
+    """As the runtime (caml_fatal_uncaught_exception): use the handler
+    registered by Printexc if there is one; otherwise run the at_exit
+    functions, then print the exception. Returns the exit status."""
+    if TRACE:
+        context = prims.RAISE_CONTEXT.get(id(exn))
+        if context is not None:
+            print("When the exception was first raised:", file=sys.stderr)
+            print_recent_calls(context[1])
+        else:
+            print_recent_calls()
+    try:
+        handler = callback.named_values.get(
+            "Printexc.handle_uncaught_exception")
+        if handler is not None:
+            apply(handler, [exn, 0])
+        else:
+            at_exit = callback.named_values.get("Pervasives.do_at_exit")
+            if at_exit is not None:
+                apply(at_exit, [0])
+            print("Fatal error: exception %s" % format_exception(exn),
+                  file=sys.stderr)
+    except runtime_sys.ProgramExit as e:
+        return e.code
+    return 2

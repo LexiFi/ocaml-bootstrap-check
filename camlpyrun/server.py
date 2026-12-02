@@ -34,13 +34,12 @@ import sys
 import warnings
 
 from .runtime import sys as runtime_sys
-from .driver import prepare, program_name
+from .driver import execute, prepare, program_name
 
 
 def serve(path, paths, stdlib):
     """Prepare the program made of the .ml files `paths`, then serve
     clients on the Unix socket `path` (forever)."""
-    from .__main__ import execute
     program, sources = prepare(paths, stdlib)
     *init, main, std_exit = sources
 
@@ -71,7 +70,7 @@ def serve(path, paths, stdlib):
         reap()
         if os.fork() == 0:
             listener.close()
-            os._exit(handle(conn, program, paths, main, std_exit, execute))
+            os._exit(handle(conn, program, paths, main, std_exit))
         conn.close()
 
 
@@ -86,7 +85,7 @@ def reap():
         pass
 
 
-def handle(conn, program, paths, main, std_exit, execute):
+def handle(conn, program, paths, main, std_exit):
     """In a child process: run the request of a client; return the exit
     status."""
     try:

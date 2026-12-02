@@ -21,16 +21,9 @@ import os
 import signal
 import sys
 import threading
-import traceback
 
-from . import prims
-from .runtime import callback, sys as runtime_sys
-from .driver import Stdlib, run_files
-from .compiler import apply
 from .disambiguate import load_hints, set_oracle
-from .lexer import LexError
-from .parser import ParseError
-from .values import OCamlError, OCamlException, format_exception
+from .driver import Stdlib, execute, run_files
 
 # See with_big_stack.
 STACK_SIZE = 1 << 30            # 1 GiB (virtual memory, only used if needed)
@@ -86,95 +79,6 @@ def with_big_stack(fn):
     thread.start()
     thread.join()
     return result[0] if result else 3
-
-
-def execute(action):
-    """Run action(), which runs OCaml code; return the exit status of the
-    program, reporting errors as the OCaml runtime does (and errors of the
-    interpreter)."""
-    try:
-        try:
-            action()
-            status = 0
-        except runtime_sys.ProgramExit as e:
-            status = e.code
-        except OCamlException as e:
-            status = uncaught_exception(e.value)
-    except (LexError, ParseError) as e:
-        print("Error: %s" % e, file=sys.stderr)
-        status = 2
-    except OCamlError as e:
-        print("Fatal error: %s" % e, file=sys.stderr)
-        if os.environ.get("CAMLPYRUN_TRACE"):
-            print_ocaml_backtrace(e.__traceback__)
-        status = 2
-    except RecursionError:
-        print("Fatal error: exception Stack_overflow", file=sys.stderr)
-        status = 2
-    except Exception:
-        # A bug in the interpreter
-        print("Internal error:", file=sys.stderr)
-        traceback.print_exc()
-        if os.environ.get("CAMLPYRUN_TRACE"):
-            print_ocaml_backtrace(sys.exc_info()[2])
-        status = 3
-    sys.stderr.flush()
-    return status
-
-
-def print_ocaml_backtrace(tb):
-    """For debugging: the OCaml function calls being evaluated, found in
-    the frames of eval_expr (innermost last)."""
-    from . import syntax as S
-    calls = []
-    while tb is not None:
-        expr = tb.tb_frame.f_locals.get("expr")
-        if type(expr) is S.Apply and type(expr.func) is S.Var and \
-                expr.func.loc is not None:
-            f = expr.func
-            name = ".".join((f.path or ()) + (f.name,))
-            calls.append("  %s (%s:%d)" % (name, f.loc[0], f.loc[1]))
-        tb = tb.tb_next
-    print("OCaml calls being evaluated (innermost last):", file=sys.stderr)
-    for c in calls[-25:]:
-        print(c, file=sys.stderr)
-    print_recent_calls()
-
-
-def print_recent_calls(calls=None):
-    from .compiler import RECENT_CALLS
-    print("Last function applications (most recent last):", file=sys.stderr)
-    for f in calls if calls is not None else (RECENT_CALLS or ()):
-        name = ".".join((f.path or ()) + (f.name,))
-        where = "%s:%d" % (f.loc[0], f.loc[1]) if f.loc else "?"
-        print("  %s (%s)" % (name, where), file=sys.stderr)
-
-
-def uncaught_exception(exn):
-    """As the runtime (caml_fatal_uncaught_exception): use the handler
-    registered by Printexc if there is one; otherwise run the at_exit
-    functions, then print the exception. Returns the exit status."""
-    if os.environ.get("CAMLPYRUN_TRACE"):
-        context = prims.RAISE_CONTEXT.get(id(exn))
-        if context is not None:
-            print("When the exception was first raised:", file=sys.stderr)
-            print_recent_calls(context[1])
-        else:
-            print_recent_calls()
-    try:
-        handler = callback.named_values.get(
-            "Printexc.handle_uncaught_exception")
-        if handler is not None:
-            apply(handler, [exn, 0])
-        else:
-            at_exit = callback.named_values.get("Pervasives.do_at_exit")
-            if at_exit is not None:
-                apply(at_exit, [0])
-            print("Fatal error: exception %s" % format_exception(exn),
-                  file=sys.stderr)
-    except runtime_sys.ProgramExit as e:
-        return e.code
-    return 2
 
 
 if __name__ == "__main__":
