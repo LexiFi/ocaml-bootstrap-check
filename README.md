@@ -8,10 +8,9 @@ compiler (stage 1), which then bootstraps itself with OCaml's Makefile
 (stage 2). For OCaml's trunk and its branches 5.1 to 5.6, the result,
 `boot/ocamlc` and `boot/ocamllex`, is byte-identical to the bootstrap
 binaries checked into OCaml's repository: they are reproduced from the
-sources, without ever running them. What is trusted: Python (CPython 3.11 or later), the C compiler
-(for the runtime, `ocamlrun`), and the sources.
-
-See [PLAN.md](PLAN.md) for the design and the history of the project.
+sources, without ever running them. What is trusted: Python (CPython
+3.11 or later), the C compiler (for the runtime, `ocamlrun`), and the
+sources.
 
 ## Reading the code
 
@@ -60,3 +59,20 @@ without waiting for a check).
 ## Tests
 
     python3 run_tests.py
+
+The expected outputs of the program tests (`tests/*.expected`) come from
+the real OCaml.
+
+## Development: the reference build
+
+Some development tools compare camlpyrun with the real OCaml compiler:
+`tools/bench_ocamlc.py`, the oracle for disambiguation hints
+(`tools/oracle_constructors.ml`), and `bootstrap/stage1.py` when
+debugging. They use a normal build of OCaml in `ocaml_ref/` (ignored by
+git), which is never part of a check:
+
+    git clone --depth 1 --branch 5.5.2 https://github.com/ocaml/ocaml.git ocaml_ref
+    (cd ocaml_ref && ./configure --without-zstd && make)
+
+(Without zstd, as the bootstrap configures OCaml, so that the outputs can be
+compared byte for byte.)

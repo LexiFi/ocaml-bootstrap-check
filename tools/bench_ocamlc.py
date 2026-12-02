@@ -5,8 +5,10 @@ check that it writes the same files as the real ocamlc.
     python3 tools/bench_ocamlc.py [mli|ml|fmt ...]     (default: mli ml)
 
 Needs `python3 bootstrap/ocamlc.py hello` (for the sources and the .cmi
-files they need) and the reference build in ocaml_ref/ (see PLAN.md). Set
-CAMLPYRUN_PROFILE=FILE to profile the compilations (the last one wins).
+files they need) and the reference build in ocaml_ref/: OCaml's sources
+of the same version, built with `./configure --without-zstd` (a
+development aid, outside the checking chain). Set CAMLPYRUN_PROFILE=FILE
+to profile the compilations (the last one wins).
 """
 
 import filecmp

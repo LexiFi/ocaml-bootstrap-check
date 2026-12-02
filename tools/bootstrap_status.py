@@ -55,8 +55,9 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMPLATE = os.path.join(ROOT, "site", "index.html")
-# The branches looked at (besides trunk): 5.x from 5.1 (5.0 is not
-# supported, see PLAN.md)
+# The branches looked at (besides trunk): 5.x from 5.1. (5.0 needed code
+# of its own, and its C runtime does not compile as C23, the default of
+# GCC 15: it is end-of-life, and was dropped.)
 BRANCH = re.compile(r"5\.([1-9]\d*)")
 # The branch of the single-branch status.json, before there were several
 OLD_REF = "5.5"
