@@ -248,6 +248,11 @@ def module_env(sc, mexpr):
     return materialize(sc) if needs_locals(mexpr) else env_getter(sc)
 
 
+# Several tables here are keyed by the id of a node of the syntax tree
+# (memo below, COMPILED, SOME_CONSTANTS, FORMATS): nodes are mutable
+# dataclasses, which cannot be keys. Each entry also holds the node, which
+# keeps it alive, so that its id is not reused by another node.
+
 def contains(node, kinds, memo):
     """Does a piece of syntax contain nodes of the given types? (`memo`:
     the answers so far, by id of node.)"""
@@ -258,7 +263,7 @@ def contains(node, kinds, memo):
     if not hasattr(node, "__dataclass_fields__"):
         return False
     entry = memo.get(id(node))
-    if entry is None or entry[0] is not node:
+    if entry is None:
         entry = memo[id(node)] = (node, any(
             contains(getattr(node, f.name), kinds, memo)
             for f in dataclass_fields(node)
@@ -290,7 +295,7 @@ def eval_expr(expr, env):
     """The value of the expression `expr` (at the level of a structure)
     in the environment `env`."""
     entry = COMPILED.get(id(expr))
-    if entry is None or entry[0] is not expr:
+    if entry is None:
         sc = toplevel_scope()
         code = compile(expr, sc)
         entry = COMPILED[id(expr)] = (expr, code, sc.frame.size)
@@ -301,7 +306,7 @@ def eval_let(rec, bindings, env):
     """Evaluate the bindings of a `let` item of a structure; return the
     extended environment."""
     entry = COMPILED.get(id(bindings))
-    if entry is None or entry[0] is not bindings:
+    if entry is None:
         sc = toplevel_scope()
         bind, inner = compile_bindings(rec, bindings, sc)
         names, envs = [], []
@@ -430,7 +435,7 @@ def some(e, v):
     if e is None or not is_static(e, v):
         return Block(0, [v])
     entry = SOME_CONSTANTS.get(id(e))
-    if entry is None or entry[0] is not e:
+    if entry is None:
         entry = SOME_CONSTANTS[id(e)] = (e, Block(0, [v]))
     return entry[1]
 
@@ -793,6 +798,12 @@ def compute_location_value(kind, loc):
     raise OCamlError("unsupported primitive %%loc_%s" % kind)
 
 
+def located(v, loc):
+    """The value v of a variable used at `loc`; for __LOC__ and the like
+    (a LocPrim), its value there: it depends on where it is used."""
+    return location_value(v.kind, loc) if type(v) is LocPrim else v
+
+
 def compile_var(expr, sc, tail):
     name, loc = expr.name, expr.loc
     # For what is looked up in the environment: the last environment and
@@ -807,9 +818,8 @@ def compile_var(expr, sc, tail):
             e = env(f)
             if e is last[0]:
                 return last[1]
-            v = lookup_component(e.module_path(path), "", name)
-            if type(v) is LocPrim:
-                v = location_value(v.kind, loc)
+            v = located(lookup_component(e.module_path(path), "", name),
+                        loc)
             last[0], last[1] = e, v
             return v
         return code
@@ -822,9 +832,7 @@ def compile_var(expr, sc, tail):
             e = env(f)
             if e is last[0]:
                 return last[1]
-            v = e.lookup(name)
-            if type(v) is LocPrim:
-                v = location_value(v.kind, loc)
+            v = located(e.lookup(name), loc)
             last[0], last[1] = e, v
             return v
         return code
@@ -838,10 +846,7 @@ def compile_var(expr, sc, tail):
         for h in hiding:
             vars = h(f).vars
             if name in vars:
-                v = vars[name]
-                if type(v) is LocPrim:
-                    return location_value(v.kind, loc)
-                return v
+                return located(vars[name], loc)
         return local(f)
     return code
 
@@ -1618,7 +1623,7 @@ FORMATS = {}        # id of a string -> (the string, its format value)
 
 def string_to_format(s, format_constructor):
     entry = FORMATS.get(id(s))
-    if entry is not None and entry[0] is s:
+    if entry is not None:
         return entry[1]
     if prims.fmt_ebb_of_string is None:
         raise OCamlError("format string without CamlinternalFormat")
