@@ -61,7 +61,7 @@
     max-width: 960px; margin: 0 auto; padding: 18px 16px 16px;
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
   }
-  h1 { margin: 0; font-size: 1.35rem; font-weight: 750; flex: 1 1 auto; }
+  h1 { margin: 0; font-size: 1.35rem; font-weight: 750; flex: 0 1 auto; }
   /* (as the status labels of the table, a little larger) */
   .verdict {
     display: inline-block; padding: 2px 12px; border-radius: 2px;
@@ -87,7 +87,6 @@
   /* The branches */
   tr.branch { cursor: pointer; }
   tr.branch:hover { background: var(--hover); }
-  tr.branch td:first-child { border-left: 4px solid var(--c, transparent); padding-left: 12px; }
   .toggle {
     font: inherit; font-weight: 700; color: var(--text);
     background: none; border: 0; padding: 0; cursor: pointer;
@@ -236,8 +235,6 @@ function show(status, history) {
     unverified: { mark: "!", title: "NOT VERIFIED" },
     checking: { mark: "…", title: "CHECKING" }
   };
-  var COLORS = { verified: "var(--verified)", mismatch: "var(--mismatch)",
-                 unverified: "var(--unverified)", checking: "var(--checking)" };
 
   function el(tag, attrs, children) {
     var e = document.createElement(tag);
@@ -303,13 +300,12 @@ function show(status, history) {
   var body = document.getElementById("branches");
   refs.forEach(function (ref) {
     var s = all[ref];
-    var color = COLORS[s.state] || "var(--unknown)";
     var toggle = el("button", { "class": "toggle", type: "button", "aria-expanded": "false",
                                 "aria-controls": "details-" + ref, text: ref });
     var checked = s.finished ? el("span", { title: date(s.finished), text: ago(s.finished) })
       : s.started ? el("span", { title: date(s.started), "class": "muted", text: "started " + ago(s.started) })
       : text("");
-    var row = el("tr", { "class": "branch", style: "--c: " + color }, [
+    var row = el("tr", { "class": "branch" }, [
       el("td", {}, [toggle]),
       el("td", {}, [pill(s.state)]),
       el("td", {}, s.commit ? [commitLink(s.commit), el("span", { "class": "subject hide-narrow", text: " " + (s.commit_subject || "") })] : []),
