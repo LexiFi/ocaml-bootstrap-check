@@ -14,7 +14,7 @@ from .prims import alias, invalid_argument, raise_exception
 from .runtime import bigarray, domain, ints as runtime_ints, str as runtime_str, \
     sys as runtime_sys
 from .runtime.array import caml_array_get, caml_array_set
-from .values import (FORCING_TAG, FORWARD_TAG, LAZY_TAG, MIN_INT, Block,
+from .values import (FORCING_TAG, FORWARD_TAG, LAZY_TAG, Block,
                      Int32, Int64, Nativeint, OCamlException, Prim,
                      UNORDERED, compare, predefined_exception, wrap)
 
@@ -272,8 +272,7 @@ PRIMITIVES = {
     "%negfloat": (1, lambda a: -a),
     "%absfloat": (1, abs),
     "%floatofint": (1, float),
-    "%intoffloat": (1, lambda a: wrap(int(a)) if math.isfinite(a)
-                    else MIN_INT),
+    "%intoffloat": (1, lambda a: wrap(runtime_ints.float_to_int(a, 64))),
     # Comparisons
     "%equal": (2, equal),
     "%notequal": (2, notequal),

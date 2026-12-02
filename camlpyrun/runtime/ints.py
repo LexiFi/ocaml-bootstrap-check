@@ -22,7 +22,7 @@ def format_integer(fmt, n, bits):
         raise failure("format_int: bad format")
     flags, width, precision, conv = m.groups()
     if conv in "uxXo":
-        n &= (1 << max(bits, 64 if bits == 63 else bits)) - 1
+        n &= (1 << (64 if bits == 63 else bits)) - 1
     if conv == "u":
         conv = "d"
     if conv == "o" and "#" in flags:
@@ -117,11 +117,14 @@ def caml_int32_float_of_bits(n):
 
 
 def float_to_int(x, bits):
-    """C's conversion of a double to an integer type (truncation); out of
-    range values give an unspecified result, here the wrapped value."""
-    if math.isnan(x) or math.isinf(x):
-        return wrap(-(1 << (bits - 1)), bits) if bits != 63 else 0
-    return wrap(int(x), bits)
+    """C's conversion of a double to a signed integer of `bits` bits:
+    truncation toward zero. Out of range (and nan), C leaves the result
+    undefined; on x86-64 it is the smallest integer, -2^(bits-1), as here.
+    (int_of_float converts to 64 bits, then keeps 63: see %intoffloat.)"""
+    smallest = -(1 << (bits - 1))
+    if math.isfinite(x) and smallest <= int(x) < -smallest:
+        return int(x)
+    return smallest
 
 
 @primitive

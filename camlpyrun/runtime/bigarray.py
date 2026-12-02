@@ -1,7 +1,7 @@
 """runtime/bigarray.c: just enough of bigarrays (Random keeps its state in
-one)."""
+one). Only the C layout (row-major, indices from 0)."""
 
-from ..prims import invalid_argument, primitive
+from ..prims import OCamlError, invalid_argument, primitive
 from ..values import Int32, Int64, Nativeint, wrap
 
 # Constructors of Bigarray.kind, in order.
@@ -9,27 +9,27 @@ from ..values import Int32, Int64, Nativeint, wrap
  INT32, INT64, INT, NATIVEINT, COMPLEX32, COMPLEX64, CHAR, FLOAT16) = range(14)
 
 
-class Bigarray:
-    """A bigarray: kind, layout (0: C, 1: Fortran), dimensions, and its
-    elements (as raw numbers, boxed when read according to the kind): a
-    bytearray for characters and bytes, a list otherwise. A sub-array shares
-    the data of its parent, from `start`."""
-    __slots__ = ("kind", "layout", "dims", "data", "start")
+# Constructors of Bigarray.layout
+C_LAYOUT = 0
 
-    def __init__(self, kind, layout, dims, data=None, start=0):
+
+class Bigarray:
+    """A bigarray (C layout): kind, dimensions, and its elements (as raw
+    numbers, boxed when read according to the kind): a bytearray for
+    characters and bytes, a list otherwise. A sub-array shares the data of
+    its parent, from `start`."""
+    __slots__ = ("kind", "dims", "data", "start")
+
+    def __init__(self, kind, dims, data=None, start=0):
         self.kind = kind
-        self.layout = layout
         self.dims = dims
         self.start = start
         if data is None:
-            size = 1
-            for d in dims:
-                size *= d
             if kind in (CHAR, INT8_UNSIGNED):
-                data = bytearray(size)
+                data = bytearray(self.size())
             else:
                 zero = 0.0 if kind in (FLOAT16, FLOAT32, FLOAT64) else 0
-                data = [zero] * size
+                data = [zero] * self.size()
         self.data = data
 
     def size(self):
@@ -42,7 +42,6 @@ class Bigarray:
         """The position of an element, checking bounds."""
         pos = 0
         for i, d in zip(indices, self.dims):
-            i -= self.layout            # Fortran layout starts at 1
             if not 0 <= i < d:
                 raise invalid_argument("index out of bounds")
             pos = pos * d + i
@@ -86,7 +85,9 @@ def set_element(ba, *args):
 
 @primitive
 def caml_ba_create(kind, layout, dims):
-    return Bigarray(kind, layout, list(dims.fields))
+    if layout != C_LAYOUT:
+        raise OCamlError("Bigarray: only the C layout is supported")
+    return Bigarray(kind, list(dims.fields))
 
 
 @primitive
@@ -146,12 +147,12 @@ def caml_ba_kind(ba):
 
 @primitive
 def caml_ba_layout(ba):
-    return ba.layout
+    return C_LAYOUT
 
 
 @primitive
 def caml_ba_fill(ba, v):
-    first = [ba.layout] * len(ba.dims)
+    first = [0] * len(ba.dims)
     ba.set(first, v)                        # converts v as the kind says
     x = ba.data[ba.offset(first)]
     for i in range(ba.start, ba.start + ba.size()):
@@ -170,14 +171,12 @@ def caml_ba_blit(src, dst):
 
 @primitive
 def caml_ba_sub(ba, ofs, length):
-    """A view of length `length` along the first (C layout) or last
-    (Fortran) dimension, sharing the data."""
-    ofs -= ba.layout
-    if ofs < 0 or length < 0 or ofs + length > (
-            ba.dims[0] if ba.layout == 0 else ba.dims[-1]):
+    """A view of length `length` along the first dimension, sharing the
+    data."""
+    if ofs < 0 or length < 0 or ofs + length > ba.dims[0]:
         raise invalid_argument("Bigarray.sub: bad sub-array")
-    stride = ba.size() // (ba.dims[0] if ba.layout == 0 else ba.dims[-1])
-    dims = ([length] + ba.dims[1:] if ba.layout == 0
-            else ba.dims[:-1] + [length])
-    return Bigarray(ba.kind, ba.layout, dims, ba.data,
+    stride = 1                  # the size of a slice along that dimension
+    for d in ba.dims[1:]:
+        stride *= d
+    return Bigarray(ba.kind, [length] + ba.dims[1:], ba.data,
                     ba.start + ofs * stride)

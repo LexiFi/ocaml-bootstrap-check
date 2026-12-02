@@ -62,11 +62,11 @@ def atom(tag):
     return ATOMS[tag]
 
 
-def intern(data, pos, absolute=False):
-    """Read the value whose marshalled data (without header) starts at
-    data[pos]. `absolute`: shared references are absolute (compressed
-    data)."""
+def intern(data, absolute=False):
+    """The value whose marshalled data (without header) is `data`.
+    `absolute`: shared references are absolute (compressed data)."""
     objects = []
+    pos = 0
 
     def read(n):
         nonlocal pos
@@ -89,9 +89,10 @@ def intern(data, pos, absolute=False):
             return Nativeint(signed(4) if read(1)[0] == 1 else signed(8))
         raise failure("input_value: unknown custom block identifier")
 
-    # Each item of the stack: [block, index of the next field to fill]
+    # The fields still to fill, innermost last: [list of fields, index of
+    # the next field to fill, number of fields]
     result = [None]
-    stack = [[result, 0, 1]]      # (list of fields, next index, count)
+    stack = [[result, 0, 1]]
     while stack:
         top = stack[-1]
         fields, i, count = top
@@ -161,7 +162,7 @@ def intern(data, pos, absolute=False):
         else:
             raise failure("input_value: ill-formed message")
         fields[i] = v
-    return result[0], pos
+    return result[0]
 
 
 def block_value(tag, size, objects, stack):
@@ -177,7 +178,7 @@ def block_value(tag, size, objects, stack):
 @primitive
 def caml_input_value_from_bytes(s, ofs):
     hlen, dlen, compressed = header_info(s, ofs)
-    return intern(payload(s, ofs, hlen, dlen, compressed), 0, compressed)[0]
+    return intern(payload(s, ofs, hlen, dlen, compressed), compressed)
 
 
 @primitive
@@ -207,7 +208,7 @@ def caml_input_value(ch):
         head += read_exactly((32 if magic == MAGIC_BIG else 20) - 5)
     hlen, dlen, compressed = header_info(head, 0)
     data = head + read_exactly(dlen)
-    return intern(payload(data, 0, hlen, dlen, compressed), 0, compressed)[0]
+    return intern(payload(data, 0, hlen, dlen, compressed), compressed)
 
 
 alias("caml_input_value_to_outside_heap", caml_input_value)

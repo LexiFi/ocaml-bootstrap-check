@@ -216,7 +216,8 @@ class Env:
         for f in reversed(ALL_FIELDS.get(names[0].rpartition(".")[2], [])):
             if fits(f.record):
                 return f.record
-        raise OCamlError("no record type with fields %s" % ", ".join(names))
+        raise OCamlError("no record type with fields %s%s" % (
+            ", ".join(names), "" if size is None else " and %d fields" % size))
 
 
 # Type-directed disambiguation: the type checker can resolve a constructor
@@ -259,10 +260,12 @@ def located_error(e, loc):
 # column) -> list of (file suffix, unit, type name).
 HINTS = {}
 
-# For development (see tools/check_hints.py): the same, for all the uses of
-# constructors in a program, given by the real type checker (an oracle);
-# each resolution of a constructor is checked against it, and when they
-# differ, the hint that would fix it is written to ORACLE_LOG.
+# For development, to find hints: the same, for all the uses of
+# constructors in a program, given by the real type checker (an oracle:
+# tools/oracle_constructors.ml, then CAMLPYRUN_ORACLE=FILE, see
+# __main__.py); each resolution of a constructor is checked against it,
+# and when they differ, the hint that would fix it is written to
+# ORACLE_LOG.
 ORACLE = {}
 ORACLE_LOG = None
 
@@ -411,7 +414,7 @@ def lookup_component(module, namespace, name):
 
 
 # For debugging (CAMLPYRUN_TRACE=1): the last function applications
-# evaluated, as (Var, env).
+# evaluated (their function, a Var).
 RECENT_CALLS = (collections.deque(maxlen=40)
                 if os.environ.get("CAMLPYRUN_TRACE") else None)
 

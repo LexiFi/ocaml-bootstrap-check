@@ -500,11 +500,14 @@ def compile_apply(expr, sc, tail):
     codes = [compile(a, sc) for a in args]
     is_var = type(func) is S.Var
     trace = E.RECENT_CALLS is not None and is_var
+    # (The functions below have a parameter expr=expr, not used: for
+    # debugging, __main__.print_ocaml_backtrace finds the OCaml
+    # applications being evaluated in the frames of the Python stack.)
 
     if labels is not None:
         def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append((func, None))
+                E.RECENT_CALLS.append(func)
             g, values, assignment = labelled_args(func_code, is_var, codes,
                                                   labels, f)
             return call(g, values, labels, assignment, args, tail)
@@ -528,12 +531,14 @@ def compile_apply(expr, sc, tail):
         # second operand is in tail position, and only evaluated if needed.
         # x |> f and f @@ x: ocamlc compiles them as f x, x first.
         a0, a1 = codes
-        a1_tail = compile(args[1], sc, tail)
+        # (compiled again in tail position only if needed: compiling it
+        # twice at every level of e1 && e2 && ... would be exponential)
+        a1_tail = compile(args[1], sc, True) if tail else a1
         revapply = {"|>": "%revapply", "@@": "%apply"}.get(func.name)
 
         def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append((func, None))
+                E.RECENT_CALLS.append(func)
             g = func_code(f)
             if type(g) is Prim and not g.args:
                 if g.name in LAZY_OPERATORS:
@@ -549,9 +554,12 @@ def compile_apply(expr, sc, tail):
                         values = [a1(f)]
                         h = a0(f)
                     return general(values, h)
+            # Not one of those primitives: an ordinary application (the
+            # arguments right to left; the function, a variable, was
+            # looked up first, which has no effect)
             second = a1(f)
             values = [a0(f), second]
-            return general(values, func_code(f))
+            return general(values, g)
         return code
 
     if len(codes) == 1:
@@ -559,7 +567,7 @@ def compile_apply(expr, sc, tail):
 
         def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append((func, None))
+                E.RECENT_CALLS.append(func)
             value = a0(f)
             g = func_code(f)
             if type(g) is Closure:
@@ -582,7 +590,7 @@ def compile_apply(expr, sc, tail):
 
         def code(f, expr=expr):
             if trace:
-                E.RECENT_CALLS.append((func, None))
+                E.RECENT_CALLS.append(func)
             second = a1(f)
             values = [a0(f), second]
             g = func_code(f)
@@ -607,7 +615,7 @@ def compile_apply(expr, sc, tail):
 
     def code(f, expr=expr):
         if trace:
-            E.RECENT_CALLS.append((func, None))
+            E.RECENT_CALLS.append(func)
         values = [None] * len(codes)
         for i, c in reversed_codes:
             values[i] = c(f)
@@ -810,10 +818,11 @@ def construct_builder(expr, sc):
         whole, whole_typed = hinted(arg, sc)
 
     def build(c, f, env):
+        # (c is not unboxed without a record: see compile_construct)
         if c.arity == 0:
-            return c.tag if c.slot is None else c.slot
-        if c.unboxed and c.record is None:
-            return whole(f)
+            raise located_error(OCamlError(
+                "constructor %s applied to an argument (wrong constructor "
+                "of that name?)" % c.name), expr.where)
         if c.record is not None:
             if record_code is None:
                 raise OCamlError("constructor %s expects a record" % c.name)
@@ -1616,11 +1625,6 @@ def pattern_record(pat, ps):
                 and (t.record.unboxed or record_size(t.record) == size):
             return match_record(fields, value, f, env, t.record)
         record = env.record_type(names, exact=False, size=size)
-        if size is not None and not record.unboxed and \
-                record_size(record) != size:
-            raise located_error(OCamlError(
-                "record pattern {%s}: no record type of size %d"
-                % ("; ".join(names), size)), pat.loc)
         return match_record(fields, value, f, env, record)
     return match
 

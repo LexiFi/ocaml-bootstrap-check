@@ -133,23 +133,31 @@ def location(tok):
     return (tok.file, tok.line, tok.col)
 
 
-def relocate(node, tok):
-    """Give `node` the location of `tok` (an opening parenthesis), if it
-    has a location (see the docstring of syntax.py)."""
-    if hasattr(node, "loc"):
-        node.loc = location(tok)
-    return node
-
-
 class Parser:
-    def __init__(self, tokens, file=None):
+
+    def __init__(self, tokens, file):
         self.type_head = None   # see parse_annotation
         self.tokens = tokens
-        self.file = file    # the file parsed (tokens have the file given
-        self.pos = 0        # by line directives)
+        # The file parsed. (The tokens have the file given by line
+        # directives, if any: that is the file of locations, while type
+        # declarations need the real one, see TypeDecl.)
+        self.file = file
+        self.pos = 0
 
     # -- token helpers ---------------------------------------------------
 
+    def relocate(self, node, opening):
+        """Give `node` (in parentheses, or begin ... end) the location of
+        the parentheses, from `opening` to the closing one, the token just
+        read (see the docstring of syntax.py): for an identifier, its start
+        and end columns (__LOC__ and the like), otherwise its start."""
+        closing = self.tokens[self.pos - 1]
+        if type(node) is S.Var:
+            node.loc = (opening.file, opening.line, opening.col,
+                        closing.end_col)
+        elif hasattr(node, "loc"):
+            node.loc = location(opening)
+        return node
     def peek(self, offset=0):
         return self.tokens[min(self.pos + offset, len(self.tokens) - 1)]
 
@@ -581,7 +589,7 @@ class Parser:
                     if self.accept("COLON"):
                         self.parse_core_type()
                     self.expect("RPAREN")
-                return S.LetOpen(S.MPath(tuple(names)), relocate(body, lparen))
+                return S.LetOpen(S.MPath(tuple(names)), self.relocate(body, lparen))
             elif k1 in ("LBRACKET", "LBRACE", "LBRACKETBAR"):
                 self.advance()
                 return S.LetOpen(S.MPath(tuple(names)),
@@ -669,7 +677,7 @@ class Parser:
                 return S.Construct("()", None)
             e = self.parse_seq_expr()
             self.expect("END")
-            return relocate(e, tok)
+            return self.relocate(e, tok)
         if k == "LPAREN":
             if self.accept("RPAREN"):
                 return S.Construct("()", None)
@@ -689,7 +697,7 @@ class Parser:
             if self.accept("COLONGREATER"):
                 self.parse_core_type()
             self.expect("RPAREN")
-            return relocate(e, tok)
+            return self.relocate(e, tok)
         if k == "LBRACE":
             return self.parse_record_expr()
         if k == "LBRACKET":
@@ -1225,7 +1233,7 @@ class Parser:
                     self.parse_core_type()
                 default = self.parse_expr() if self.accept("EQUAL") else None
                 self.expect("RPAREN")
-                return S.Param(label, True, relocate(pat, lparen), default)
+                return S.Param(label, True, self.relocate(pat, lparen), default)
             return S.Param(label, optional, self.parse_simple_pattern())
         if self.kind() == "LPAREN":
             # ~(x : t), ?(x : t = e)
@@ -1430,7 +1438,7 @@ class Parser:
             if self.accept("COLON"):        # (p : t)
                 annotate_pattern(p, self.parse_annotation())
             self.expect("RPAREN")
-            return relocate(p, tok)
+            return self.relocate(p, tok)
         if k == "LBRACKET":
             # [p1; ...; pn] is p1 :: ... :: pn :: []
             items = []
@@ -1625,7 +1633,7 @@ class Parser:
     def parse_type_declaration(self):
         self.parse_type_params()
         tok = self.expect("LIDENT")
-        decl = S.TypeDecl(tok.value, file=self.file or tok.file)
+        decl = S.TypeDecl(tok.value, file=self.file)
         if self.accept("EQUAL") or self.accept("COLONEQUAL"):
             self.accept("PRIVATE")
             if not self.parse_type_representation(decl):

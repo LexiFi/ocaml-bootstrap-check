@@ -12,7 +12,11 @@ eval.load_hints.
 
     python3 -m camlpyrun --serve SOCKET [OPTIONS] FILE.ml...
 
-Prepares the program, then runs it for each client (see server.py)."""
+Prepares the program, then runs it for each client (see server.py).
+
+Needs CPython: OCaml's physical equality, and the sharing in the output of
+Marshal, need floats with an identity, as in CPython (in PyPy, two equal
+floats are the same object)."""
 
 import os
 import signal
@@ -34,35 +38,7 @@ STACK_SIZE = 1 << 30            # 1 GiB (virtual memory, only used if needed)
 RECURSION_LIMIT = 1_000_000
 
 
-def raise_stack_limit_for_pypy(argv):
-    """PyPy limits the depth of recursion according to the stack size
-    limit of the process (ulimit -s) when it starts, whatever the stack
-    size of threads (see with_big_stack): raise the limit to STACK_SIZE
-    and start again (once).
-
-    (PyPy runs the programs, but not exactly as OCaml does: in PyPy,
-    floats have no identity (two equal floats are `is`), so OCaml's
-    physical equality on floats, and the sharing in Marshal output, are
-    not those of the real runtime. The bootstrap needs CPython.)"""
-    if sys.implementation.name != "pypy":
-        return
-    try:
-        import resource
-    except ImportError:
-        return
-    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
-    if soft == resource.RLIM_INFINITY or soft >= STACK_SIZE:
-        return
-    target = STACK_SIZE if hard == resource.RLIM_INFINITY \
-        else min(STACK_SIZE, hard)
-    if target <= soft:
-        return
-    resource.setrlimit(resource.RLIMIT_STACK, (target, hard))
-    os.execv(sys.executable, [sys.executable, "-m", "camlpyrun"] + argv[1:])
-
-
 def main(argv):
-    raise_stack_limit_for_pypy(argv)
     args = argv[1:]
     stdlib_dir, prelude, serve_socket, argv0 = None, False, None, None
     while args and args[0].startswith("--"):
@@ -177,7 +153,7 @@ def print_ocaml_backtrace(tb):
 def print_recent_calls(calls=None):
     from .eval import RECENT_CALLS
     print("Last function applications (most recent last):", file=sys.stderr)
-    for f, _ in calls if calls is not None else (RECENT_CALLS or ()):
+    for f in calls if calls is not None else (RECENT_CALLS or ()):
         name = ".".join((f.path or ()) + (f.name,))
         where = "%s:%d" % (f.loc[0], f.loc[1]) if f.loc else "?"
         print("  %s (%s)" % (name, where), file=sys.stderr)

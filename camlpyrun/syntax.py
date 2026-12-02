@@ -10,9 +10,10 @@ Names of constructors and record fields may be qualified by a module path:
 "M.N.C" (dotted). For value identifiers (Var), the path is separate.
 
 Some nodes carry a location `loc` = (file, line, column), used for the
-exceptions Match_failure and Assert_failure. As in the compiler, the location
-of an expression or pattern in parentheses (or begin ... end) is extended to
-include the outermost parentheses.
+exceptions Match_failure and Assert_failure; identifiers (Var) carry (file,
+line, start column, end column), for __LOC__ and the like. As in the
+compiler, the location of an expression or pattern in parentheses (or begin
+... end) is extended to include the outermost parentheses.
 """
 
 from dataclasses import dataclass, field

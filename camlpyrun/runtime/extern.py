@@ -21,7 +21,9 @@ from .io import caml_ml_output
 
 
 def serialize_custom(v):
-    """(identifier, data, size_32, size_64) of a custom value."""
+    """(identifier, data, size_32, size_64) of a custom value (see
+    runtime/ints.c: the identifiers are those of the custom operations of
+    int32, int64 and nativeint)."""
     if type(v) is Int32:
         return "_i", struct.pack(">i", v.value), 4, 4
     if type(v) is Int64:
@@ -36,8 +38,9 @@ def extern(v, flags):
     """The marshalled representation of `v` (header and data)."""
     out = bytearray()
     sharing = not flags & NO_SHARING
-    positions = {}              # id of an object -> its number
-    keep = []                   # (keeps objects alive, so ids stay unique)
+    # id of an object -> its number (the objects are those of v, alive,
+    # so their ids are unique)
+    positions = {}
     obj_counter = 0
     size_32 = size_64 = 0
 
@@ -71,7 +74,6 @@ def extern(v, flags):
         nonlocal obj_counter
         if sharing:
             positions[id(obj)] = obj_counter
-            keep.append(obj)
             obj_counter += 1
 
     stack = [v]                 # values still to write, last first

@@ -285,9 +285,9 @@ run_tests.py
   checked yet, check it with verify.py; publish the result on GitHub
   Pages (branch gh-pages, one force-pushed commit; history.json keeps the
   results, badge.json is a shields.io endpoint).
-- PyPy (tried with PyPy 3.11, December 2026): the tests pass (after
-  raising the stack size limit of the process, which PyPy reads at
-  startup), but it is not an option for the bootstrap. In PyPy, floats
+- PyPy (tried with PyPy 3.11, December 2026; support removed since): the
+  tests passed (after raising the stack size limit of the process, which
+  PyPy reads at startup), but it is not an option for the bootstrap. In PyPy, floats
   have no identity (equal floats are `is`), so Marshal shares floats that
   the real runtime writes twice: stdlib__Float.cmo and stdlib__Complex.cmo
   differ (OCaml's `==` on floats differs too). It is also not faster in
@@ -457,8 +457,8 @@ boot/ocamlc and boot/ocamllex of 5.4.1 are byte-identical to upstream's.
    (bootstrap/bootversion.py). Done: 5.2 (`5.2.1+dev2-2024-11-07`), 5.3
    (`5.3.0+dev10-2024-12-18`) and 5.4 (`5.4.1+dev0-2025-10-09`) verify.
 4. **Per-version hints:** `--hints` takes the file for the version;
-   `tools/check_hints.py` finds the hints of a version with that version's
-   compiler as an oracle (an opam switch, for development only, never in
+   the hints of a version are found with that version's compiler as an
+   oracle (`tools/oracle_constructors.ml`, `CAMLPYRUN_ORACLE`) (an opam switch, for development only, never in
    the checking chain). Make the existing heuristics catch more, so
    fewer hints are needed (e.g. the 5.2 `Keep`: a `val` declaration over
    two lines).

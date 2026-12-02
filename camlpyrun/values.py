@@ -125,7 +125,6 @@ class BoxedInt:
     """An int32, int64 or nativeint (a custom block in OCaml). Immutable."""
     __slots__ = ("value",)
     BITS = None
-    IDENTIFIER = None       # of the custom operations, for Marshal
 
     def __init__(self, value):
         self.value = wrap(value, self.BITS)
@@ -143,19 +142,16 @@ class BoxedInt:
 class Int32(BoxedInt):
     __slots__ = ()
     BITS = 32
-    IDENTIFIER = "_i"
 
 
 class Int64(BoxedInt):
     __slots__ = ()
     BITS = 64
-    IDENTIFIER = "_j"
 
 
 class Nativeint(BoxedInt):
     __slots__ = ()
     BITS = 64               # we behave like a 64-bit platform
-    IDENTIFIER = "_n"
 
 
 BOXED_INT_MODIFIERS = {"l": Int32, "L": Int64, "n": Nativeint}

@@ -20,13 +20,10 @@ from .values import (Block, OCamlError, OCamlException, PREDEFINED_SLOTS,
 PRIMITIVES = {}
 
 
-def primitive(fn=None, *, arity=None):
+def primitive(fn):
     """Decorator registering a Python function as the primitive of the
-    same name (its arity is that of the function, unless given):
-    `@primitive` or `@primitive(arity=n)`."""
-    if fn is None:
-        return lambda fn: primitive(fn, arity=arity)
-    alias(fn.__name__, fn, arity)
+    same name, with the arity of the function."""
+    alias(fn.__name__, fn)
     return fn
 
 

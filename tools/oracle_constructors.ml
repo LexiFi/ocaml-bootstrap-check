@@ -9,7 +9,10 @@
    in UNIT or in a submodule; TAG/ARITY: the representation of the
    constructor, which tells apart types of the same name). Constructors of predefined
    types and of extensible types (exceptions...) are left out: they are
-   not disambiguated by type. See tools/check_hints.py.
+   not disambiguated by type. With that output in FILE,
+   CAMLPYRUN_ORACLE=FILE makes camlpyrun check each of its resolutions
+   against it and write the hints that would fix the differences to
+   CAMLPYRUN_ORACLE_LOG (see camlpyrun/eval.py, ORACLE).
 
    ocamlfind-less build: ocamlc -I +compiler-libs ocamlcommon.cma
      tools/oracle_constructors.ml *)

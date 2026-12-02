@@ -205,6 +205,11 @@ def utf8_encode(code_point):
     return chr(code_point).encode("utf-8").decode("latin-1")
 
 
+
+def valid_delim(delim):
+    """The delimiter of a quoted string {delim|...|delim} is lowercase."""
+    return not any("A" <= c <= "Z" for c in delim)
+
 class Lexer:
     def __init__(self, text, file="_none_"):
         self.text = text
@@ -212,6 +217,8 @@ class Lexer:
         self.pos = 0
         self.line = 1
         self.bol = 0            # position of the beginning of the line
+        # In a comment, strings are read only to be skipped, and escapes
+        # out of range are not errors (see char_for_code)
         self.in_comment = False
 
     # -- helpers --------------------------------------------------------
@@ -459,11 +466,9 @@ class Lexer:
                     self.pos = pos + 2
                     continue
                 self.pos = m.end()
-                nl, spaces, backslash, dec, octal, hexa, uchar = m.groups()
+                nl, _, backslash, dec, octal, hexa, uchar = m.groups()
                 if nl is not None:
                     self.newline(pos + 1 + len(nl))
-                    if self.in_comment:
-                        buf.append("\\\n" + spaces)
                 elif backslash is not None:
                     buf.append(CHAR_FOR_BACKSLASH.get(backslash, backslash))
                 elif dec is not None:
@@ -491,7 +496,7 @@ class Lexer:
                 self.pos = pos + 1
 
     def check_delim(self, delim):
-        if any("A" <= c <= "Z" for c in delim):
+        if not valid_delim(delim):
             self.error("%s is not a valid delimiter, it must be lowercase"
                        % delim)
 
@@ -537,14 +542,10 @@ class Lexer:
             elif c == '"':
                 self.pos = pos + 1
                 self.read_string()
-            elif c == "{" and RE_COMMENT_QUOTED_START.match(text, pos):
-                m = RE_COMMENT_QUOTED_START.match(text, pos)
-                delim = m.group(1)
-                if any("A" <= ch <= "Z" for ch in delim):
-                    self.pos = m.end()      # not a valid quoted string
-                else:
-                    self.pos = m.end()
-                    self.read_quoted_string(delim)
+            elif c == "{" and (m := RE_COMMENT_QUOTED_START.match(text, pos)):
+                self.pos = m.end()
+                if valid_delim(m.group(1)):  # (otherwise not a string)
+                    self.read_quoted_string(m.group(1))
             elif c == "'":
                 if text.startswith("''", pos):
                     self.pos = pos + 2
