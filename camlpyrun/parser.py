@@ -48,6 +48,8 @@ records (type_name). See "Hints for disambiguation" at the end.
 The entry points are parse_implementation and parse_interface.
 """
 
+import math
+
 from . import syntax as S
 from .lexer import tokenize
 from .values import (BoxedInt, Int32, Int64, Nativeint, ocaml_string,
@@ -1942,7 +1944,12 @@ def int_of_literal(lit):
 def float_of_literal(lit):
     s = lit.replace("_", "")
     if s[:2].lower() == "0x" or s[:3].lower() == "-0x":
-        return float.fromhex(s)
+        try:
+            return float.fromhex(s)
+        except OverflowError:
+            # too large for a double: infinity, as in OCaml (and for
+            # decimal literals, as float(s) does)
+            return -math.inf if s.startswith("-") else math.inf
     return float(s)
 
 
