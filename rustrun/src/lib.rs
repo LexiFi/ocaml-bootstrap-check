@@ -31,10 +31,17 @@
 //!   printf.rs   C's printf, for one integer or float conversion (glibc's)
 //!   ints.rs     int_of_string, Printf's %d... (runtime/ints.c)
 //!   floats.rs   float_of_string, Printf's %f %e %g %h (runtime/floats.c)
+//!
+//! The interpreter (camlpyrun's design, as byterun ports it):
+//!
+//!   lexer.rs    the OCaml lexer (byterun/lexer.c)
+//!   ast.rs      the syntax tree (byterun/ast.h, camlpyrun/syntax.py)
+//!   parser.rs   the OCaml parser (byterun/parser.c)
 
 #![forbid(unsafe_code)]
 
 pub mod arrays;
+pub mod ast;
 pub mod bigarray;
 pub mod compare;
 pub mod custom;
@@ -44,11 +51,13 @@ pub mod hash;
 pub mod heap;
 pub mod input;
 pub mod io;
+pub mod lexer;
 pub mod lexing;
 pub mod md5;
 pub mod obj;
 pub mod ints;
 pub mod output;
+pub mod parser;
 pub mod parsing;
 pub mod printf;
 pub mod prims;

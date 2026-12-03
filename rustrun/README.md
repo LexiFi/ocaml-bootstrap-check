@@ -66,6 +66,15 @@ and so belongs to the interpreter. Not supported: effects, the bytecode
 toplevel, Dynlink, `Condition.wait`, `erf` and `erfc`, and marshalling
 bigarrays.
 
+The interpreter follows camlpyrun's design, through byterun's C: a module
+here for each module there, the same functions, in the same order.
+
+| File | Port of | |
+|---|---|---|
+| `src/lexer.rs` | `byterun/lexer.c` | the OCaml lexer: tokens, positions, line directives |
+| `src/ast.rs` | `byterun/ast.h` | the syntax tree, as `camlpyrun/syntax.py` (typed: expressions, patterns, modules...) |
+| `src/parser.rs` | `byterun/parser.c` | the OCaml parser, with the hints for disambiguation |
+
 ## Tests
 
     cargo test --release
@@ -103,11 +112,26 @@ are the same. On the 551 `.cmi` and `.cmo` files of a stage 1, and on
 `boot/ocamlc` and `boot/ocamllex`, all 1,657 values come back identical,
 in half a second.
 
+The lexer and the parser are compared with byterun's (which agree with
+camlpyrun's: `byterun/compare_lexer.py`, `compare_parser.py`):
+
+    (cd ../byterun && make lexdump astdump)
+    python3 compare_dumps.py lexdump ../ocaml ../tests ../ocaml_ref
+    python3 compare_dumps.py astdump ../ocaml ../tests ../ocaml_ref
+
+On the 5,957 `.ml` and `.mli` files of the OCaml sources (its testsuite
+included, a great variety of syntax) and of the tests, the tokens with
+their positions and the syntax trees are the same, and so are the errors
+on the files both reject (10 for the lexer, 1,156 for the parser, which
+supports only what the compiler uses: no classes...). The parser is
+recursive, as camlpyrun's: `astdump` runs it on a stack of 1 GB, enough
+for 100,000 nested parentheses. `tests/syntax.rs` checks a few trees, and
+parses the standard library.
+
 ## Plan
 
 1. ~~The rest of the runtime that the compiler uses~~ (done, above).
-2. The lexer and the parser, checked against camlpyrun's syntax-tree dumps
-   (`byterun/compare_parser.py`).
+2. ~~The lexer and the parser~~ (done, above).
 3. Environments, disambiguation, modules, the compiler to closures: the
    tests of `tests/` (`byterun/run_tests.py`).
 4. The standard library, then stage 1 identical to the reference build.
