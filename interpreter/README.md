@@ -1,10 +1,10 @@
-# rustrun
+# The interpreter
 
 An interpreter of OCaml in safe Rust, to bootstrap the OCaml compiler
 (see `../README.md`): it runs the compiler's sources, without types, and
 gives exactly the results of the compiled compiler.
 
-It does not link OCaml's C runtime: the runtime is rustrun's own, a port
+It does not link OCaml's C runtime: the runtime is its own, a port
 of the C (`runtime/` in the OCaml sources). Values
 have OCaml's representation, in a heap of its own: blocks with a header,
 in a byte vector that only grows, and a value is either a tagged integer
@@ -86,10 +86,10 @@ the compiler's sources where that is not enough: `../bootstrap/hints/`).
 | `src/compile.rs` | expressions and patterns compiled to trees of closures; flat closures, tail calls |
 | `src/deps.rs` | the units of the standard library a program uses |
 | `src/driver.rs` | loading units and their interfaces, the standard library |
-| `src/bin/rustrun.rs` | the command line |
+| `src/bin/interpreter.rs` | the command line |
 
     cargo build --release
-    target/release/rustrun [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]
+    target/release/interpreter [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]
 
 runs the program made of the given units, in this order, with the
 standard library of `../ocaml/stdlib` by default.
@@ -108,7 +108,7 @@ runs the program tests (`../tests/`), with the standard library of
 
     cargo test --release
 
-compares rustrun's results with the real OCaml's on the values of
+compares the interpreter's results with the real OCaml's on the values of
 `tests/oracle.ml` (82 values, from integers at the bounds of each encoding
 to cyclic values, custom blocks and predefined exceptions): four hashes of
 each, `output_value` with and without sharing, and `compare`, `=`, `<>`,
@@ -130,7 +130,7 @@ the last bit). `tests/oracle_engines.ml` generates a lexer and a parser
 with `ocamllex` and `ocamlyacc` (`tests/engines/`), runs OCaml's engines
 on them step by step, the lexer on 23 inputs and the parser on 15 token
 sequences (errors and recoveries, stacks that grow), and records each
-step: rustrun's engines take the same steps. `tests/primitives.rs` also
+step: the interpreter's engines take the same steps. `tests/primitives.rs` also
 writes, reads and seeks in a file through channels. And
 
     cargo run --release --bin marshal_roundtrip FILE...
@@ -154,14 +154,14 @@ parses the standard library.
     python3 ../bootstrap/stage1.py
 
 builds the standard library, ocamlc and ocamllex with the interpreted
-ocamlc, run by rustrun, and compares the compiled files with those of the
+ocamlc, run by the interpreter, and compares the compiled files with those of the
 reference build: all 1,035 are identical (OCaml 5.5.2, in about 150 s
 with 8 jobs). Each run of ocamlc initialises the compiler afresh, in
 about half a second (there is no server: one would fork, and pass file
 descriptors over a socket, which safe Rust with the standard library
 alone cannot do).
 
-`RUSTRUN_ORACLE=FILE` (the output of `../tools/oracle_constructors.ml`)
+`OCAML_ORACLE=FILE` (the output of `../tools/oracle_constructors.ml`)
 checks each resolution of a constructor against the type checker's, and
-writes the hints that would fix the differences to `RUSTRUN_ORACLE_LOG`
+writes the hints that would fix the differences to `OCAML_ORACLE_LOG`
 (see `src/disambiguate.rs`).

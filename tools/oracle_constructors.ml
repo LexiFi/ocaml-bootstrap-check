@@ -10,9 +10,9 @@
    constructor, which tells apart types of the same name). Constructors of predefined
    types and of extensible types (exceptions...) are left out: they are
    not disambiguated by type. With that output in FILE,
-   RUSTRUN_ORACLE=FILE makes rustrun check each of its resolutions
+   OCAML_ORACLE=FILE makes the interpreter check each of its resolutions
    against it and write the hints that would fix the differences to
-   RUSTRUN_ORACLE_LOG (see rustrun/src/disambiguate.rs).
+   OCAML_ORACLE_LOG (see interpreter/src/disambiguate.rs).
 
    ocamlfind-less build: ocamlc -I +compiler-libs ocamlcommon.cma
      tools/oracle_constructors.ml *)

@@ -1,7 +1,7 @@
-//! rustrun: an interpreter of OCaml in safe Rust, to bootstrap the OCaml
+//! An interpreter of OCaml in safe Rust, to bootstrap the OCaml
 //! compiler without trusting an OCaml binary (see README.md).
 //!
-//! The runtime is rustrun's own, a port of OCaml's C runtime (runtime/ in
+//! The runtime is its own, a port of OCaml's C runtime (runtime/ in
 //! the OCaml sources), with OCaml's representation of values: blocks with
 //! a header, in a heap of words, so that compare, hash and marshalling can
 //! follow the C code line by line, and produce the same bytes. It is in
@@ -29,7 +29,7 @@
 //!   deps.rs     which modules a source file mentions
 //!   driver.rs   loading a program and the units of the standard library
 //!               it uses, running it, reporting how it ended
-//!   bin/rustrun.rs   the command line
+//!   bin/interpreter.rs   the command line
 
 #![forbid(unsafe_code)]
 

@@ -42,7 +42,7 @@ fn read_file(path: &[u8]) -> Vec<u8> {
     match std::fs::read(show(path)) {
         Ok(t) => t,
         Err(_) => {
-            eprintln!("rustrun: cannot open {}", show(path));
+            eprintln!("interpreter: cannot open {}", show(path));
             std::process::exit(2);
         }
     }
@@ -341,8 +341,8 @@ impl Interp {
     /// given); return its module.
     fn load(&mut self, units: &Vars, s: &Source, name: Option<&[u8]>, opens: bool) -> Res<Rc<Module>> {
         let name: Bytes = name.map_or_else(|| unit_name(&s.path), Bytes::from);
-        if std::env::var_os("RUSTRUN_TRACE").is_some() {
-            eprintln!("[rustrun] loading {} ({})", show(&name), show(&s.path));
+        if std::env::var_os("INTERPRETER_TRACE").is_some() {
+            eprintln!("[interpreter] loading {} ({})", show(&name), show(&s.path));
         }
         let env = self.initial_env(units, opens);
         let k = key(Ns::Module, &name);

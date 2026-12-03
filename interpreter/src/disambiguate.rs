@@ -51,9 +51,9 @@
 //! For development, the oracle: the real type checker's choices, to find
 //! the hints that are needed. tools/oracle_constructors.ml prints them for
 //! the .cmt files of the reference build; with that output in FILE,
-//! RUSTRUN_ORACLE=FILE makes rustrun check each of its resolutions against
+//! OCAML_ORACLE=FILE makes the interpreter check each of its resolutions against
 //! it (and use the oracle's), and write the hints that would fix the
-//! differences to RUSTRUN_ORACLE_LOG (default: oracle.log).
+//! differences to OCAML_ORACLE_LOG (default: oracle.log).
 
 use std::cell::RefCell;
 use std::collections::HashMap;

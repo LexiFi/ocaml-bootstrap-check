@@ -1,10 +1,10 @@
-(* The oracle for rustrun's runtime tests, run with the real OCaml:
+(* The oracle for the interpreter's runtime tests, run with the real OCaml:
 
      ocaml tests/oracle.ml tests/data
 
    writes oracle.bin (an array of values, marshalled) and oracle.txt: what
    OCaml computes on these values once read back (hashes, comparisons,
-   marshalling), for tests/runtime.rs to compare with rustrun's. *)
+   marshalling), for tests/runtime.rs to compare with the interpreter's. *)
 
 type flat = { a : float; b : float }
 type big = B of int * int * int * int * int * int * int * int
@@ -64,7 +64,7 @@ let () =
   let dir = Sys.argv.(1) in
   let bin = Marshal.to_string (values, cyclic) [] in
   Out_channel.with_open_bin (Filename.concat dir "oracle.bin") (fun oc -> output_string oc bin);
-  (* computed on the values read back, as rustrun sees them *)
+  (* computed on the values read back, as the interpreter sees them *)
   let (values, cyclic) : Obj.t array * Obj.t array = Marshal.from_string bin 0 in
   let oc = open_out_bin (Filename.concat dir "oracle.txt") in
   let hashes v = Printf.sprintf "%d %d %d %d"

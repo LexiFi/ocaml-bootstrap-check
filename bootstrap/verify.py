@@ -1,5 +1,5 @@
 """Verify OCaml's bootstrap binaries: rebuild boot/ocamlc and boot/ocamllex
-from the sources, with an OCaml interpreter written in Rust (rustrun/),
+from the sources, with an OCaml interpreter written in Rust (interpreter/),
 never running them, and compare.
 
     python3 bootstrap/verify.py [-j N] [--json FILE] [--log FILE]
@@ -11,8 +11,8 @@ after that, until the next bootstrap). The steps, from scratch:
 
   configure   ocaml/: ./configure (without zstd), and the C programs that
               are needed: runtime/primitives (a list), yacc/ocamlyacc
-  rustrun     build rustrun (rustrun/, with cargo: on the PATH, or in
-              ~/.cargo/bin)
+  interpreter build the interpreter (interpreter/, with cargo: on the
+              PATH, or in ~/.cargo/bin)
   ocamllex    bootstrap ocamllex from its sources (bootstrap/ocamllex.py)
   prepare     generate the sources that the build generates
               (bootstrap/ocamlc.py prepare)
@@ -26,7 +26,7 @@ The result (also written as JSON with --json) is one of:
 
   verified    the rebuilt binaries are identical to the commit's
   mismatch    they are different
-  unverified  a step failed (e.g. rustrun does not handle something
+  unverified  a step failed (e.g. the interpreter does not handle something
               in these sources): nothing is known about the binaries
 
 The exit status is 0 unless something went wrong in this script itself.
@@ -76,8 +76,8 @@ def steps(jobs):
         ("configure", ["sh", "-c", "./configure -q %s && make -j%d "
                        "runtime/primitives yacc/ocamlyacc"
                        % (" ".join(CONFIGURE), jobs)], OCAML),
-        ("rustrun", [cargo, "build", "--release", "--quiet"],
-         os.path.join(ROOT, "rustrun")),
+        ("interpreter", [cargo, "build", "--release", "--quiet"],
+         os.path.join(ROOT, "interpreter")),
         ("ocamllex", [python, "bootstrap/ocamllex.py"], ROOT),
         ("prepare", [python, "bootstrap/ocamlc.py", "prepare"], ROOT),
         ("stage1", [python, "bootstrap/stage1.py", "-j", str(jobs)], ROOT),
@@ -119,7 +119,6 @@ def verify(jobs, log):
             ["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True,
             text=True).stdout.strip(),
         "python": sys.version.split()[0],
-        "interpreter": "rustrun",
         "started": now(),
         "steps": {},
     }

@@ -1,9 +1,9 @@
-(* The oracle for rustrun's lexing and parsing engines: each step of the
+(* The oracle for the interpreter's lexing and parsing engines: each step of the
    real OCaml's engines on a lexer and a grammar of tests/engines/.
 
      ocaml tests/oracle_engines.ml tests/data
 
-   (from rustrun/: it writes tests/engines/testlexer.ml and testparser.ml
+   (from interpreter/: it writes tests/engines/testlexer.ml and testparser.ml
    with ocamllex and ocamlyacc, then reads them) writes
    tests/data/oracle_engines.txt, one item a line, fields separated by
    spaces, strings in hexadecimal:

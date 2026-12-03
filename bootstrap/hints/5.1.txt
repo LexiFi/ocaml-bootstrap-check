@@ -1,5 +1,5 @@
 # Hints for type-directed disambiguation in the sources of ocamlc 5.1 (see
-# bootstrap/hints/5.5.txt for the format and rustrun/src/disambiguate.rs, load_hints).
+# bootstrap/hints/5.5.txt for the format and interpreter/src/disambiguate.rs, load_hints).
 # Line numbers are those of the boot commit of the branch.
 
 lambda/matching.ml:1189:4 Any Patterns.desc

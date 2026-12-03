@@ -1,4 +1,4 @@
-(* The oracle for rustrun's primitives that compute something: the
+(* The oracle for the interpreter's primitives that compute something: the
    results of the real OCaml's runtime.
 
      ocaml tests/oracle_prims.ml tests/data

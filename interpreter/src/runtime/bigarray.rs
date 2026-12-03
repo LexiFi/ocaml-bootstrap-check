@@ -142,7 +142,7 @@ fn alloc_sub(heap: &mut Heap, v: Value, flags: u64, dims: &[usize], offset: usiz
 fn alloc(heap: &mut Heap, flags: u64, dims: &[usize]) -> Res<Value> {
     let kind = flags & KIND_MASK;
     if kind == FLOAT16 {
-        return failwith("Bigarray: float16 elements are not supported by rustrun");
+        return failwith("Bigarray: float16 elements are not supported by this interpreter");
     }
     let size = dims.iter().try_fold(element_size(kind), |acc, &d| acc.checked_mul(d));
     let Some(size) = size.filter(|&s| s < 1 << 40) else {

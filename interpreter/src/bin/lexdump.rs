@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::rc::Rc;
 
-use rustrun::lexer::{Bytes, Kind, Token, tokenize};
+use interpreter::lexer::{Bytes, Kind, Token, tokenize};
 
 /// Printable and without spaces: bytes outside ! to ~, and the backslash,
 /// are written \xx (hexadecimal).

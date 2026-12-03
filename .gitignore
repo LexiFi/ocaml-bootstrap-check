@@ -6,4 +6,4 @@ tools/*.byte
 tools/*.cm*
 /bootstrap/_build/
 /ocaml_ref/
-/rustrun/target/
+/interpreter/target/

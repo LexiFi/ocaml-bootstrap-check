@@ -1,23 +1,23 @@
 //! The command line:
 //!
-//!     rustrun [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]
+//!     interpreter [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]
 //!
 //! Runs the program made of the given .ml files, in link order (see
 //! driver.rs), with the standard library from the OCaml sources in DIR
 //! (default: ocaml/stdlib in the repository). The ARGs are the program's
 //! command-line arguments (Sys.argv; --argv0: the program name, by default
 //! the last file without .ml). --hints: see disambiguate.rs, load_hints.
-//! RUSTRUN_ORACLE and RUSTRUN_ORACLE_LOG (development): see disambiguate.rs.
+//! OCAML_ORACLE and OCAML_ORACLE_LOG (development): see disambiguate.rs.
 
 #![forbid(unsafe_code)]
 
 use std::os::unix::ffi::OsStrExt;
 
-use rustrun::driver::Program;
-use rustrun::env::strip_extension;
-use rustrun::interp::Interp;
-use rustrun::lexer::Bytes;
-use rustrun::runtime::Runtime;
+use interpreter::driver::Program;
+use interpreter::env::strip_extension;
+use interpreter::interp::Interp;
+use interpreter::lexer::Bytes;
+use interpreter::runtime::Runtime;
 
 /// OCaml programs recurse deeply (e.g. List.map on a long list): the
 /// interpreter runs in a thread with a big stack (virtual memory, only
@@ -25,7 +25,7 @@ use rustrun::runtime::Runtime;
 const STACK_SIZE: usize = 1 << 30;
 
 fn usage() -> ! {
-    eprintln!("usage: rustrun [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]");
+    eprintln!("usage: interpreter [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]");
     std::process::exit(2)
 }
 
@@ -65,12 +65,12 @@ fn main() {
         .spawn(move || {
             // (the interpreter's state, hints included, is per thread)
             if let Some(h) = &hints {
-                rustrun::disambiguate::load_hints(h);
+                interpreter::disambiguate::load_hints(h);
             }
             // (development: see disambiguate.rs, the oracle)
-            if let Some(o) = std::env::var_os("RUSTRUN_ORACLE") {
-                let log = std::env::var("RUSTRUN_ORACLE_LOG").unwrap_or_else(|_| "oracle.log".to_string());
-                rustrun::disambiguate::set_oracle(&o.to_string_lossy(), &log);
+            if let Some(o) = std::env::var_os("OCAML_ORACLE") {
+                let log = std::env::var("OCAML_ORACLE_LOG").unwrap_or_else(|_| "oracle.log".to_string());
+                interpreter::disambiguate::set_oracle(&o.to_string_lossy(), &log);
             }
             let rt = Runtime::new(&argv, &name, &stdlib);
             let mut it = Interp::new(rt);
@@ -80,7 +80,7 @@ fn main() {
             it.run_program(program)
         })
         .unwrap_or_else(|_| {
-            eprintln!("rustrun: cannot create the interpreter's thread");
+            eprintln!("interpreter: cannot create the interpreter's thread");
             std::process::exit(2)
         });
     let status = thread.join().unwrap_or(2);

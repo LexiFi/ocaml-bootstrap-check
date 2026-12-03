@@ -1,14 +1,14 @@
-"""The program tests, run with rustrun (which must have been built: `cargo
-build --release` in rustrun/). Each has its expected standard output, that
+"""The program tests, run with the interpreter (which must have been built: `cargo
+build --release` in interpreter/). Each has its expected standard output, that
 of the real OCaml (tools/expected.py), in tests/NAME.expected:
 
   - a single file tests/NAME.ml;
   - or a directory tests/NAME/ of several files, whose file `files` lists
     the .ml files in link order (a .mli next to a .ml is its interface).
 
-A test passes when running `rustrun FILE.ml...` in the directory of the
+A test passes when running `interpreter FILE.ml...` in the directory of the
 test exits with status 0 and prints exactly the expected output. (The
-tests of rustrun's lexer and parser: `cargo test` in rustrun/.)
+tests of the interpreter's lexer and parser: `cargo test` in interpreter/.)
 
 Usage: python3 run_tests.py [SUBSTRING]   (only run tests whose name contains it)
 """
@@ -20,7 +20,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.join(ROOT, "tests")
-RUSTRUN = os.path.join(ROOT, "rustrun", "target", "release", "rustrun")
+INTERPRETER = os.path.join(ROOT, "interpreter", "target", "release", "interpreter")
 
 
 def program_tests(pattern=""):
@@ -44,7 +44,7 @@ def run_test(directory, files, expected_path):
     with open(expected_path, "rb") as f:
         expected = f.read()
     try:
-        proc = subprocess.run([RUSTRUN] + files, cwd=directory,
+        proc = subprocess.run([INTERPRETER] + files, cwd=directory,
                               capture_output=True, timeout=60)
     except subprocess.TimeoutExpired:
         return "timeout"
@@ -61,8 +61,8 @@ def run_test(directory, files, expected_path):
 
 
 def main(argv):
-    if not os.path.exists(RUSTRUN):
-        print("%s: not built (cargo build --release in rustrun/)" % RUSTRUN)
+    if not os.path.exists(INTERPRETER):
+        print("%s: not built (cargo build --release in interpreter/)" % INTERPRETER)
         return 2
     tests = program_tests(argv[1] if len(argv) > 1 else "")
     failures = 0

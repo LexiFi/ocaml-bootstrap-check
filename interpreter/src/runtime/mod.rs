@@ -3,7 +3,7 @@
 //! caml_ml_open_descriptor_in...), here Rust functions with the same name,
 //! from the value of each argument to the value of the result.
 //!
-//! The runtime is rustrun's own, a port of OCaml's C runtime (runtime/ in
+//! The runtime is the interpreter's own, a port of OCaml's C runtime (runtime/ in
 //! the OCaml sources): each file here is named after the C file it ports.
 //! Reading order:
 //!

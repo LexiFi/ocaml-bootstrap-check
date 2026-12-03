@@ -7,8 +7,8 @@
 
 use std::io::Write;
 
-use rustrun::ast::*;
-use rustrun::parser::{parse_implementation, parse_interface};
+use interpreter::ast::*;
+use interpreter::parser::{parse_implementation, parse_interface};
 
 struct Dump {
     out: Vec<u8>,

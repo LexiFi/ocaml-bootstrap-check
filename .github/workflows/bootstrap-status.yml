@@ -1,7 +1,7 @@
 # The status page of OCaml's bootstrap, on GitHub Pages (branch gh-pages):
 # is boot/ocamlc on each branch of OCaml (trunk and the 5.x branches from 5.1)
 # verified, i.e. rebuilt from its sources by an OCaml interpreter written
-# in Rust (rustrun/, bootstrap/verify.py)? See tools/bootstrap_status.py.
+# in Rust (interpreter/, bootstrap/verify.py)? See tools/bootstrap_status.py.
 #
 # Every hour, this looks at the branches (a new 5.x branch is picked up
 # when it appears). For each one whose last commit that changed

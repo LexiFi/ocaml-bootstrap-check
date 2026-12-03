@@ -9,7 +9,7 @@ older: it contains the version of an earlier development snapshot, e.g.
 sources, boot/ocamlc then differs only by that string.
 
 So we read the version from the binary being checked (Sys.ocaml_version,
-in its global data: bootstrap/bootversion.ml, run by rustrun, which must
+in its global data: bootstrap/bootversion.ml, run by the interpreter, which must
 have been built) and, if it is not that of the sources, generate
 stdlib/sys.ml with it, as configure would have for that version. This is
 only data taken from the binary: everything else must still be identical

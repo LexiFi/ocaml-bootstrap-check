@@ -1,4 +1,4 @@
-//! The primitives of the parts of the runtime that rustrun does not have,
+//! The primitives of the parts of the runtime that the interpreter does not have,
 //! or needs no more of than this: the garbage collector (there is none),
 //! domains and threads (there is one), backtraces (none are recorded),
 //! memprof, runtime events, finalisers (never run), named values, the
@@ -25,7 +25,7 @@ fn empty_array(rt: &mut Runtime, _: &[Value]) -> Res<Value> {
 }
 
 fn unsupported(what: &str) -> Res<Value> {
-    failwith(format!("{what}: not supported by rustrun"))
+    failwith(format!("{what}: not supported by this interpreter"))
 }
 
 /// A tuple of boxed floats then integers (Gc.stat and the like).

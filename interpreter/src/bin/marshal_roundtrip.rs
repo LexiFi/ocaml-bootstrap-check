@@ -8,9 +8,9 @@
 
 use std::process::ExitCode;
 
-use rustrun::runtime::alloc::Heap;
-use rustrun::runtime::intern::{input_val_from_bytes, total_size};
-use rustrun::runtime::r#extern::{Flags, output_value_to_bytes};
+use interpreter::runtime::alloc::Heap;
+use interpreter::runtime::intern::{input_val_from_bytes, total_size};
+use interpreter::runtime::r#extern::{Flags, output_value_to_bytes};
 
 fn be32(b: &[u8], at: usize) -> usize {
     u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as usize

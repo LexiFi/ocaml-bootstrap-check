@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "rustrun"
+name = "interpreter"
 version = "0.1.0"

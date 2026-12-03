@@ -87,7 +87,7 @@ def checker_commit():
 
 def checker_commit_of(status):
     """The commit of this repository that made a status (camlpyrun_commit
-    in those made before the interpreter was rustrun only)."""
+    in those made before camlpyrun and byterun were removed)."""
     return status.get("checker_commit", status.get("camlpyrun_commit"))
 
 

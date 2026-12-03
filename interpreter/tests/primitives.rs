@@ -1,10 +1,10 @@
-//! rustrun's primitives, called by name through the table: against the
+//! The interpreter's primitives, called by name through the table: against the
 //! real OCaml's results (tests/data/oracle_prims.txt, written by
 //! tests/oracle_prims.ml), and channels on a file.
 
-use rustrun::runtime::fail::{Fail, Res};
-use rustrun::runtime::{Runtime, primitive, primitive_names};
-use rustrun::runtime::mlvalues::Value;
+use interpreter::runtime::fail::{Fail, Res};
+use interpreter::runtime::{Runtime, primitive, primitive_names};
+use interpreter::runtime::mlvalues::Value;
 
 fn runtime() -> Runtime {
     Runtime::new(&[b"test".to_vec()], b"test", b"/usr/lib/ocaml")
@@ -129,7 +129,7 @@ fn oracle_prims() {
 #[test]
 fn channels() -> Res<()> {
     let mut rt = runtime();
-    let dir = std::env::temp_dir().join(format!("rustrun-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("interpreter-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("channels.bin");
     let path_v = rt.string(path.to_str().unwrap().as_bytes());

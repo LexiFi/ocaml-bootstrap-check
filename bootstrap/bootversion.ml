@@ -1,8 +1,8 @@
 (* The version string in the global data of a bytecode executable
    (Sys.ocaml_version: the only string there that is a whole version), run
-   by rustrun for bootstrap/bootversion.py (see its docstring):
+   by the interpreter for bootstrap/bootversion.py (see its docstring):
 
-     rustrun bootstrap/bootversion.ml -- BYTECODE_EXECUTABLE
+     interpreter/target/release/interpreter bootstrap/bootversion.ml -- BYTECODE_EXECUTABLE
 
    prints it, or nothing if there is not exactly one. *)
 

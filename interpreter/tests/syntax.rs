@@ -1,8 +1,8 @@
 //! The lexer and the parser: a few trees, and the standard library.
 
-use rustrun::ast::*;
-use rustrun::lexer::{Kind, tokenize};
-use rustrun::parser::{parse_implementation, parse_interface};
+use interpreter::ast::*;
+use interpreter::lexer::{Kind, tokenize};
+use interpreter::parser::{parse_implementation, parse_interface};
 
 fn file() -> Bytes {
     b"test.ml".as_slice().into()

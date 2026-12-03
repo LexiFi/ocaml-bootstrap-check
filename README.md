@@ -7,7 +7,7 @@ checked into OCaml's repository.
 `boot/ocamlc` and `boot/ocamllex` are bytecode, made by `make bootstrap`
 from the sources of the same repository: rebuilding them needs an OCaml
 compiler. Here, an interpreter of OCaml written independently, in Rust
-(`rustrun/`), runs the compiler's own sources to build the standard
+(`interpreter/`), runs the compiler's own sources to build the standard
 library and the compiler (stage 1), which then bootstraps itself with
 OCaml's Makefile (stage 2). For OCaml's trunk and its branches 5.1 to
 5.6, the result is byte-identical to the checked-in binaries: they are
@@ -22,15 +22,15 @@ sources and those of an independent interpreter, consistently.
 
 ## Reading the code
 
-The interpreter is in `rustrun/` (see
-[`rustrun/README.md`](rustrun/README.md)): safe Rust
+The interpreter is in `interpreter/` (see
+[`interpreter/README.md`](interpreter/README.md)): safe Rust
 (`#![forbid(unsafe_code)]`), the standard library only, with a runtime of
-its own. Its crate documentation, [`rustrun/src/lib.rs`](rustrun/src/lib.rs),
+its own. Its crate documentation, [`interpreter/src/lib.rs`](interpreter/src/lib.rs),
 gives a reading order: each module starts with a comment that says what
 it does and how it fits with the others. Run a program with
 
-    (cd rustrun && cargo build --release)
-    rustrun/target/release/rustrun FILE.ml...
+    (cd interpreter && cargo build --release)
+    interpreter/target/release/interpreter FILE.ml...
 
 The scripts of the bootstrap are in `bootstrap/`, each with a docstring.
 
@@ -41,9 +41,9 @@ The scripts of the bootstrap are in `bootstrap/`, each with a docstring.
     python3 bootstrap/verify.py --json result.json
 
 (about 4 minutes with 8 cores; cargo must be installed) builds the C
-runtime and tools and rustrun, rebuilds `boot/ocamlc` and `boot/ocamllex`
+runtime and tools and the interpreter, rebuilds `boot/ocamlc` and `boot/ocamllex`
 from the sources, and compares them with those of the commit. The result
-is `verified`, `mismatch`, or `unverified` if a step failed (e.g. rustrun
+is `verified`, `mismatch`, or `unverified` if a step failed (e.g. the interpreter
 could not get through the sources). For a branch, check the last commit
 that changed `boot/ocamlc` (on trunk, the sources usually change after
 it, until the next bootstrap). The largest file, `parsing/parser.ml`,
@@ -75,17 +75,17 @@ without waiting for a check).
 
 ## Tests
 
-    (cd rustrun && cargo build --release && cargo test --release)
+    (cd interpreter && cargo build --release && cargo test --release)
     python3 run_tests.py
 
-`run_tests.py` runs the program tests (`tests/`) with rustrun; their
+`run_tests.py` runs the program tests (`tests/`) with the interpreter; their
 expected outputs (`tests/*.expected`) come from the real OCaml
-(`tools/expected.py`). `cargo test` compares rustrun's runtime with the
-real OCaml's, and checks its parser (see `rustrun/README.md`).
+(`tools/expected.py`). `cargo test` compares the interpreter's runtime with the
+real OCaml's, and checks its parser (see `interpreter/README.md`).
 
 ## Development: the reference build
 
-Some development tools compare rustrun with the real OCaml compiler:
+Some development tools compare the interpreter with the real OCaml compiler:
 `tools/bench_ocamlc.py`, the oracle for disambiguation hints
 (`tools/oracle_constructors.ml`), and `bootstrap/stage1.py` when
 debugging. They use a normal build of OCaml in `ocaml_ref/` (ignored by
@@ -102,7 +102,7 @@ compared byte for byte.)
 The first interpreter was camlpyrun, in Python, written to be simple to
 read; then byterun, its translation to C linked with OCaml's runtime, for
 speed; then rustrun, a translation of byterun to safe Rust, with a runtime
-of its own. All three verified the same binaries; rustrun's lexer and
-parser were checked against byterun's on the 5,957 `.ml` and `.mli` files
-of the OCaml sources. The other two were then removed: they are in the
+of its own, now in `interpreter/`. All three verified the same binaries;
+rustrun's lexer and parser were checked against byterun's on the 5,957
+`.ml` and `.mli` files of the OCaml sources. The other two were then removed: they are in the
 history of this repository, up to commit d4a4d60.

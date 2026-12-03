@@ -62,7 +62,7 @@ impl CustomOps {
     }
 
     /// Whether the blocks can be marshalled (a `serialize` operation;
-    /// bigarrays have one in OCaml, not yet in rustrun).
+    /// bigarrays have one in OCaml, not yet in the interpreter).
     pub fn serializable(self) -> bool {
         !matches!(self, CustomOps::Channel | CustomOps::Bigarray)
     }

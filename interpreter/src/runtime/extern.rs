@@ -237,7 +237,7 @@ impl State<'_> {
         }
     }
 
-    /// Code pointers: those of rustrun's closures are in
+    /// Code pointers: those of the interpreter's closures are in
     /// no code fragment with a digest.
     fn extern_code_pointer(&mut self) -> Res<()> {
         if !self.flags.closures {

@@ -25,7 +25,7 @@ def ocaml_output(directory, files):
     """Compile the test with the real ocamlc, run it, return its stdout."""
     with tempfile.TemporaryDirectory() as tmp:
         # Compile copies, so that no .cmi/.cmo lands in tests/; use base
-        # names, as run_tests.py does with rustrun: file names in
+        # names, as run_tests.py does with the interpreter: file names in
         # error locations are then the same.
         args = []
         for ml in files:

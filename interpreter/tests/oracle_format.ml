@@ -1,4 +1,4 @@
-(* The oracle for rustrun's integer and float formatting and parsing:
+(* The oracle for the interpreter's integer and float formatting and parsing:
    the results of the real OCaml's runtime, on many formats and values.
 
      ocaml tests/oracle_format.ml tests/data

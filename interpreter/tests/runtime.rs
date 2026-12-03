@@ -1,14 +1,14 @@
-//! rustrun's runtime against OCaml's: tests/data/oracle.{bin,txt}, written
+//! The interpreter's runtime against OCaml's: tests/data/oracle.{bin,txt}, written
 //! by the real OCaml (tests/oracle.ml), say what OCaml computes on the
 //! values marshalled in oracle.bin: hashes, comparisons, marshalling.
 
-use rustrun::runtime::compare;
-use rustrun::runtime::fail::Fail;
-use rustrun::runtime::hash;
-use rustrun::runtime::alloc::Heap;
-use rustrun::runtime::intern::input_val_from_bytes;
-use rustrun::runtime::r#extern::{Flags, output_value_to_bytes};
-use rustrun::runtime::mlvalues::{Value, closinfo, tag};
+use interpreter::runtime::compare;
+use interpreter::runtime::fail::Fail;
+use interpreter::runtime::hash;
+use interpreter::runtime::alloc::Heap;
+use interpreter::runtime::intern::input_val_from_bytes;
+use interpreter::runtime::r#extern::{Flags, output_value_to_bytes};
+use interpreter::runtime::mlvalues::{Value, closinfo, tag};
 
 fn data(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -101,7 +101,7 @@ fn oracle() {
 }
 
 /// A closure of one function with the given environment (its code
-/// "pointer" is a number: rustrun's closures point to no code).
+/// "pointer" is a number: the interpreter's closures point to no code).
 fn closure(heap: &mut Heap, env: &[Value]) -> Value {
     let c = heap.alloc(2 + env.len(), tag::CLOSURE);
     heap.set_raw_field(c, 0, 1000);

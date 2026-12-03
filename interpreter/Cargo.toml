@@ -1,5 +1,5 @@
 [package]
-name = "rustrun"
+name = "interpreter"
 version = "0.1.0"
 edition = "2024"
 description = "An OCaml interpreter in safe Rust, to bootstrap OCaml (see README.md)"
