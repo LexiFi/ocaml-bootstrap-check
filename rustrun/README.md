@@ -12,7 +12,8 @@ or the address of a block (`src/value.rs`, `src/heap.rs`). So the
 runtime's algorithms, which walk blocks, can follow the C line by line,
 and produce the same results: the same hashes, the same order in
 comparisons, the same marshalled bytes. The interpreter's own data (syntax
-tree, compiled code, environments) will be ordinary typed Rust.
+tree, compiled code, environments) is ordinary typed Rust; heap values
+refer to it by number (a closure's code, an environment, a module).
 
 The crate forbids `unsafe` code (`#![forbid(unsafe_code)]`) and depends on
 the standard library only. Nothing is freed, as in byterun: each
@@ -74,8 +75,33 @@ here for each module there, the same functions, in the same order.
 | `src/lexer.rs` | `byterun/lexer.c` | the OCaml lexer: tokens, positions, line directives |
 | `src/ast.rs` | `byterun/ast.h` | the syntax tree, as `camlpyrun/syntax.py` (typed: expressions, patterns, modules...) |
 | `src/parser.rs` | `byterun/parser.c` | the OCaml parser, with the hints for disambiguation |
+| `src/interp.rs` | `byterun/values.c` | the interpreter's state, predefined exceptions, closures |
+| `src/env.rs` | `byterun/env.c` | environments, types, constructors, records |
+| `src/disambiguate.rs` | `byterun/disambiguate.c` | which constructor or field a name is, without types |
+| `src/modules.rs` | `byterun/modules.c` | structures, functors, signatures, first-class modules |
+| `src/translprim.rs` | `byterun/translprim.c` | the `%` primitives, as the compiler translates them |
+| `src/compile.rs` | `byterun/compile.c` | expressions and patterns compiled to trees of code; flat closures, tail calls |
+| `src/deps.rs` | `byterun/deps.c` | the units of the standard library a program uses |
+| `src/driver.rs` | `byterun/driver.c` | loading units and their interfaces, the standard library |
+| `src/bin/rustrun.rs` | `byterun/main.c` | the command line |
+
+Programs run as with byterun:
+
+    cargo build --release
+    target/release/rustrun [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]
+
+The interpreter runs in a thread with a stack of 1 GB; calls check its
+depth (through the address of a local variable) and raise
+`Stack_overflow` 16 MB before its end. The syntax trees are leaked, to
+live as long as the program: the compiled code refers to them.
 
 ## Tests
+
+    python3 run_tests.py [SUBSTRING]
+
+runs the program tests of camlpyrun (`../tests/`, as
+`byterun/run_tests.py` does), with the standard library of `../ocaml`:
+all 46 pass.
 
     cargo test --release
 
@@ -132,8 +158,8 @@ parses the standard library.
 
 1. ~~The rest of the runtime that the compiler uses~~ (done, above).
 2. ~~The lexer and the parser~~ (done, above).
-3. Environments, disambiguation, modules, the compiler to closures: the
-   tests of `tests/` (`byterun/run_tests.py`).
+3. ~~Environments, disambiguation, modules, the compiler to closures: the
+   tests of `tests/` (`byterun/run_tests.py`)~~ (done, above).
 4. The standard library, then stage 1 identical to the reference build.
 5. The bootstrap (`BOOTSTRAP_INTERPRETER=rustrun`), then trunk and 5.1 to
    5.6.

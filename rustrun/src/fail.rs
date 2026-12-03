@@ -1,5 +1,8 @@
 //! The exceptions the runtime raises (runtime/fail.c), as Rust errors: the
-//! interpreter turns them into OCaml's predefined exceptions.
+//! interpreter turns them into OCaml's predefined exceptions. An exception
+//! raised by OCaml code is `Raise`, with its value.
+
+use crate::value::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fail {
@@ -24,6 +27,8 @@ pub enum Fail {
     /// Not an exception: the program exits with this code (caml_sys_exit),
     /// which no handler can catch.
     Exit(i32),
+    /// An OCaml exception (caml_raise): its value.
+    Raise(Value),
 }
 
 pub type Res<T> = Result<T, Fail>;

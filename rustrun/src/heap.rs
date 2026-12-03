@@ -92,6 +92,13 @@ impl Heap {
         self.set_word_at(v.0 as usize - 8, (hd & !0xFF) | t as u64);
     }
 
+    /// Change the size and tag of a block (for `let rec`, which shrinks a
+    /// dummy block to the size of the value it becomes: nothing looks at
+    /// the words left after it).
+    pub fn set_header(&mut self, v: Value, wosize: usize, t: u8) {
+        self.set_word_at(v.0 as usize - 8, header::make(wosize as u64, t));
+    }
+
     /// Field i of a block, as a value.
     pub fn field(&self, v: Value, i: usize) -> Value {
         debug_assert!(i < self.wosize(v), "field {i} of a block of size {}", self.wosize(v));

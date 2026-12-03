@@ -1,0 +1,502 @@
+//! Loading compilation units: a port of byterun/driver.c (a translation of
+//! camlpyrun/driver.py, see its docstring).
+//!
+//! A program is a list of .ml files, given in link order (each file may
+//! only refer to the files before it). A .mli file without an
+//! implementation (a unit that only defines types) can be given too. Each
+//! file foo.ml is a compilation unit, the module Foo; if a file foo.mli
+//! exists next to it, it is the interface of the unit, which then only
+//! exports what the interface lists. As in OCaml, the code of the units
+//! runs in order, and units are looked up after all other names.
+//!
+//! Programs are linked with the standard library, from the sources of the
+//! OCaml distribution. As ocamlc does, only the units of the standard
+//! library the program uses are linked (see deps.rs), in their link order,
+//! before the program; std_exit.ml is linked last (it runs the at_exit
+//! functions, which flush the output channels).
+//!
+//! The syntax trees are leaked: they live as long as the program, and the
+//! compiled code refers to them (see compile.rs).
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::Path as FsPath;
+use std::rc::Rc;
+
+use crate::ast::*;
+use crate::deps::free_module_names;
+use crate::disambiguate::{set_file_units, set_unit_file};
+use crate::env::*;
+use crate::fail::{Fail, Res};
+use crate::interp::*;
+use crate::modules::*;
+use crate::parser::{ParseError, parse_implementation, parse_interface};
+use crate::value::Value;
+
+/// A source file: its path and text.
+pub struct Source {
+    path: Bytes,
+    text: Vec<u8>,
+}
+
+fn read_file(path: &[u8]) -> Vec<u8> {
+    match std::fs::read(show(path)) {
+        Ok(t) => t,
+        Err(_) => {
+            eprintln!("rustrun: cannot open {}", show(path));
+            std::process::exit(2);
+        }
+    }
+}
+
+fn read_source(path: &[u8]) -> Rc<Source> {
+    Rc::new(Source { path: path.into(), text: read_file(path) })
+}
+
+fn file_exists(path: &[u8]) -> bool {
+    FsPath::new(&show(path)).exists()
+}
+
+fn capitalize(name: &[u8]) -> Bytes {
+    let mut s = name.to_vec();
+    if let Some(c) = s.first_mut() {
+        *c = c.to_ascii_uppercase();
+    }
+    s.into()
+}
+
+fn concat(a: &[u8], b: &[u8]) -> Bytes {
+    [a, b].concat().into()
+}
+
+/// The name of the compilation unit of a source file: foo/bar.ml is Bar.
+fn unit_name(path: &[u8]) -> Bytes {
+    let base = path.rsplit(|&c| c == b'/').next().unwrap_or(path);
+    let name = base.split(|&c| c == b'.').next().unwrap_or(base);
+    capitalize(name)
+}
+
+/// The interface next to a source file: foo.mli for foo.ml.
+fn interface_path(path: &[u8]) -> Bytes {
+    let dot = path.iter().rposition(|&c| c == b'.').filter(|&i| !path[i..].contains(&b'/'));
+    concat(&path[..dot.unwrap_or(path.len())], b".mli")
+}
+
+/// Record the source file of the unit `name`, for the disambiguation of
+/// constructors (see disambiguate.rs).
+fn register_unit(name: &[u8], path: &[u8]) {
+    set_unit_file(name, strip_extension(path));
+}
+
+// -- Parsing ---------------------------------------------------------------------------------
+
+/// The items of a source file (structure, or signature for a .mli) and the
+/// names of the modules it mentions (see deps.rs), computed once.
+pub struct Parsed {
+    strs: &'static [StrItem],
+    sigs: &'static [SigItem],
+    mentioned: Vec<Name>,
+}
+
+thread_local! {
+    static PARSED: RefCell<HashMap<Bytes, Rc<Parsed>>> = RefCell::new(HashMap::new());
+}
+
+fn parse_error(e: ParseError) -> ! {
+    fatal(e.0)
+}
+
+fn parse(s: &Source) -> Rc<Parsed> {
+    if let Some(p) = PARSED.with(|t| t.borrow().get(&s.path).cloned()) {
+        return p;
+    }
+    let p = if s.path.ends_with(b".mli") {
+        let items = parse_interface(&s.text, &s.path).unwrap_or_else(|e| parse_error(e));
+        let sigs: &'static [SigItem] = Box::leak(items.into_boxed_slice());
+        Parsed { strs: &[], sigs, mentioned: free_module_names(&[], sigs) }
+    } else {
+        let items = parse_implementation(&s.text, &s.path).unwrap_or_else(|e| parse_error(e));
+        let strs: &'static [StrItem] = Box::leak(items.into_boxed_slice());
+        Parsed { strs, sigs: &[], mentioned: free_module_names(strs, &[]) }
+    };
+    let p = Rc::new(p);
+    PARSED.with(|t| t.borrow_mut().insert(s.path.clone(), p.clone()));
+    p
+}
+
+// -- The standard library ------------------------------------------------------------------
+
+/// The standard library, from the directory `stdlib/` of the OCaml
+/// sources. As in stdlib/Makefile:
+///
+/// - its units are listed, in link order, in the file StdlibModules;
+/// - foo.ml is the unit Stdlib__Foo, except stdlib.ml (Stdlib) and the
+///   camlinternal*.ml files;
+/// - all units are compiled with Stdlib opened, except stdlib.ml and
+///   camlinternalFormatBasics.ml (-nopervasives);
+/// - stdlib.ml is preprocessed by expand_module_aliases.awk, which turns
+///   `module List = List` into `module List = Stdlib__List`;
+/// - sys.ml is generated by configure from sys.ml.in.
+struct Stdlib {
+    dir: Bytes,
+    basenames: Vec<Bytes>,
+    unit_names: Vec<Bytes>,
+    version: Vec<u8>,
+    sources: HashMap<Bytes, Rc<Source>>,
+}
+
+fn stdlib_unit_name(basename: &[u8]) -> Bytes {
+    if basename == b"stdlib" || basename.starts_with(b"camlinternal") {
+        return capitalize(basename);
+    }
+    concat(b"Stdlib__", &capitalize(basename))
+}
+
+/// Is the unit compiled with Stdlib opened?
+fn opens_stdlib(basename: &[u8]) -> bool {
+    basename != b"stdlib" && basename != b"camlinternalFormatBasics"
+}
+
+fn lines(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    text.split(|&c| c == b'\n')
+}
+
+fn words(line: &[u8]) -> Vec<&[u8]> {
+    line.split(|c| c.is_ascii_whitespace()).filter(|w| !w.is_empty()).collect()
+}
+
+impl Stdlib {
+    fn new(dir: &[u8]) -> Stdlib {
+        let text = read_file(&concat(dir, b"/StdlibModules"));
+        // STDLIB_MODULE_BASENAMES = \ then lines ending with \, then one more
+        let mut basenames = Vec::new();
+        let mut in_list = false;
+        for line in lines(&text) {
+            if !in_list {
+                if line.starts_with(b"STDLIB_MODULE_BASENAMES = \\") {
+                    in_list = true;
+                }
+                continue;
+            }
+            let continued = line.ends_with(b"\\");
+            for w in line.split(|&c| c == b' ' || c == b'\t' || c == b'\\').filter(|w| !w.is_empty()) {
+                basenames.push(Bytes::from(w));
+            }
+            if !continued {
+                break;
+            }
+        }
+        if !in_list {
+            fatal("no STDLIB_MODULE_BASENAMES in StdlibModules");
+        }
+        let unit_names = basenames.iter().map(|b| stdlib_unit_name(b)).collect();
+        let v = read_file(&concat(dir, b"/../VERSION"));
+        let version = v.iter().take_while(|c| !c.is_ascii_whitespace()).copied().collect();
+        Stdlib { dir: dir.into(), basenames, unit_names, version, sources: HashMap::new() }
+    }
+
+    /// sys.ml from sys.ml.in, as configure makes it.
+    fn configure_sys(&self, text: &[u8]) -> Vec<u8> {
+        // the version: MAJOR.MINOR.PATCHLEVEL, then maybe +extra or ~extra
+        let version = &self.version;
+        let end = version.iter().position(|&c| c == b'+' || c == b'~').unwrap_or(version.len());
+        let numbers: Vec<&[u8]> = version[..end].split(|&c| c == b'.').collect();
+        let extra = &version[end..];
+        let release_extra: Vec<u8> = if extra.is_empty() {
+            b"None".to_vec()
+        } else {
+            let kind = if extra[0] == b'+' { "Plus" } else { "Tilde" };
+            format!("Some ({kind}, \"{}\")", show(&extra[1..])).into_bytes()
+        };
+        let substitutions: [(&[u8], &[u8]); 7] = [
+            (b"configure_input", b"stdlib/sys.ml.  Generated from sys.ml.in by configure."),
+            (b"VERSION", version),
+            (b"OCAML_DEVELOPMENT_VERSION", b"false"),
+            (b"OCAML_VERSION_MAJOR", numbers[0]),
+            (b"OCAML_VERSION_MINOR", numbers.get(1).copied().unwrap_or(b"0")),
+            (b"OCAML_VERSION_PATCHLEVEL", numbers.get(2).copied().unwrap_or(b"0")),
+            (b"OCAML_RELEASE_EXTRA", &release_extra),
+        ];
+        // @NAME@ -> its value
+        let mut out = Vec::with_capacity(text.len() + 1024);
+        let mut i = 0;
+        'outer: while i < text.len() {
+            if text[i] == b'@' {
+                for (name, value) in &substitutions {
+                    let m = name.len();
+                    if i + m + 1 < text.len() && &text[i + 1..i + 1 + m] == *name && text[i + 1 + m] == b'@' {
+                        out.extend_from_slice(value);
+                        i += m + 2;
+                        continue 'outer;
+                    }
+                }
+            }
+            out.push(text[i]);
+            i += 1;
+        }
+        out
+    }
+
+    /// The source of a unit of the standard library, preprocessed as by
+    /// the build.
+    fn source(&mut self, basename: &[u8]) -> Rc<Source> {
+        if let Some(s) = self.sources.get(basename) {
+            return s.clone();
+        }
+        let path = concat(&concat(&concat(&self.dir, b"/"), basename), b".ml");
+        let mut text =
+            if basename == b"sys" { self.configure_sys(&read_file(&concat(&path, b".in"))) } else { read_file(&path) };
+        if basename == b"stdlib" {
+            text = expand_module_aliases(&text);
+        }
+        let s = Rc::new(Source { path, text });
+        self.sources.insert(basename.into(), s.clone());
+        s
+    }
+
+    /// The module aliases of stdlib.ml: name -> unit name.
+    fn aliases(&mut self) -> HashMap<Bytes, Bytes> {
+        let s = self.source(b"stdlib");
+        let mut aliases = HashMap::new();
+        for line in lines(&s.text) {
+            let w = words(line);
+            let ident = |x: &[u8]| !x.is_empty() && x.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
+            if w.len() == 4 && w[0] == b"module" && w[2] == b"=" && ident(w[1]) && ident(w[3]) && w[3].starts_with(b"Stdlib__")
+            {
+                aliases.insert(Bytes::from(w[1]), Bytes::from(w[3]));
+            }
+        }
+        aliases
+    }
+}
+
+/// What stdlib/expand_module_aliases.awk does to stdlib.ml (we don't need
+/// the line directive and documentation comments it adds): after the line
+/// (*MODULE_ALIASES*), `module List = List` becomes `module List =
+/// Stdlib__List`.
+fn expand_module_aliases(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() * 2);
+    let mut expanding = false;
+    for (i, line) in lines(text).enumerate() {
+        if i > 0 {
+            out.push(b'\n');
+        }
+        if !expanding {
+            if line.windows(18).any(|w| w == b"(*MODULE_ALIASES*)") {
+                expanding = true;
+            } else {
+                out.extend_from_slice(line);
+            }
+            continue;
+        }
+        let w = words(line);
+        if w.len() >= 4 && w[0] == b"module" {
+            out.extend_from_slice(b"module ");
+            out.extend_from_slice(w[1]);
+            out.extend_from_slice(b" = Stdlib__");
+            out.extend_from_slice(w[3]);
+        } else {
+            out.extend_from_slice(line);
+        }
+    }
+    out
+}
+
+// -- The program ------------------------------------------------------------------------------
+
+/// A program made of the given .ml files, read, nothing run yet.
+pub struct Program {
+    paths: Vec<Bytes>,
+    /// theirs, then std_exit.ml
+    sources: Vec<Rc<Source>>,
+    stdlib: Stdlib,
+    units: Vars,
+}
+
+impl Program {
+    pub fn new(paths: &[Bytes], stdlib_dir: &[u8]) -> Program {
+        let stdlib = Stdlib::new(stdlib_dir);
+        let mut sources: Vec<Rc<Source>> = paths.iter().map(|p| read_source(p)).collect();
+        let text = read_file(&concat(stdlib_dir, b"/std_exit.ml"));
+        sources.push(Rc::new(Source { path: b"std_exit.ml".as_slice().into(), text }));
+        Program { paths: paths.to_vec(), sources, stdlib, units: new_vars(Table::new()) }
+    }
+}
+
+impl Interp {
+    /// The environment in which units are evaluated.
+    fn initial_env(&self, units: &Vars, opens: bool) -> Rc<Env> {
+        let env = self.predefined_env(units);
+        if !opens {
+            return env;
+        }
+        // open Stdlib
+        let Some(stdlib) = units.borrow().get(&key(Ns::Module, b"Stdlib")).and_then(|e| e.module()) else {
+            fatal("the unit Stdlib is not loaded")
+        };
+        let Some(vars) = resolve_module(&stdlib).vars().cloned() else { fatal("Stdlib is not a structure") };
+        new_env(vars, Some(env))
+    }
+
+    /// Run the compilation unit of the source `s` (as the unit `name`, if
+    /// given); return its module.
+    fn load(&mut self, units: &Vars, s: &Source, name: Option<&[u8]>, opens: bool) -> Res<Rc<Module>> {
+        let name: Bytes = name.map_or_else(|| unit_name(&s.path), Bytes::from);
+        if std::env::var_os("RUSTRUN_TRACE").is_some() {
+            eprintln!("[rustrun] loading {} ({})", show(&name), show(&s.path));
+        }
+        let env = self.initial_env(units, opens);
+        let k = key(Ns::Module, &name);
+        if s.path.ends_with(b".mli") {
+            // A unit with only an interface (e.g. type definitions): its
+            // module is computed when first used (it can use units that
+            // come later in the link order).
+            register_unit(&name, &s.path);
+            let m = lazy_interface(Rc::new(Source { path: s.path.clone(), text: s.text.clone() }), env);
+            units.borrow_mut().set(k, Entry::Module(m.clone()));
+            return Ok(m);
+        }
+        let p = parse(s);
+        register_unit(&name, &s.path);
+        set_file_units(&s.path, p.mentioned.clone());
+        let (_, exports) = self.eval_items(p.strs, &env, Some(&name))?;
+        let mut m = Module::structure(exports);
+        let interface = interface_path(&s.path);
+        if file_exists(&interface) {
+            let i = parse(&read_source(&interface));
+            m = coerce(&m, Some(&eval_signature(i.sigs, &env)));
+        }
+        let placeholder = units.borrow().get(&k).and_then(|e| e.module());
+        if let Some(placeholder) = placeholder {
+            if placeholder.is_lazy() {
+                // (see declare_interfaces) for whoever has it already
+                placeholder.resolve_to(m.clone());
+            }
+        }
+        units.borrow_mut().set(k, Entry::Module(m.clone()));
+        let component = |n: &[u8]| match lookup_component(&m, Ns::Value, n) {
+            Entry::Value(v) => v,
+            _ => fatal(format!("{} is not a value", show(n))),
+        };
+        if &*name == b"CamlinternalLazy" {
+            self.force_lazy_block = Some(component(b"force_lazy_block"));
+        }
+        if &*name == b"CamlinternalFormat" {
+            self.fmt_ebb_of_string = Some(component(b"fmt_ebb_of_string"));
+        }
+        Ok(m)
+    }
+
+    /// Make the types of the units of the program (from their .mli)
+    /// available before their code runs: as in OCaml, where a unit can use
+    /// the constructors and fields of a later unit (they are compiled to
+    /// constants), e.g. the compiler's Typeopt opens Lambda. The real
+    /// module replaces this one when the unit is loaded (and this one then
+    /// stands for it).
+    fn declare_interfaces(&mut self, units: &Vars, paths: &[Bytes]) {
+        for path in paths {
+            if !path.ends_with(b".ml") {
+                continue;
+            }
+            let interface = interface_path(path);
+            let name = unit_name(path);
+            register_unit(&name, path);
+            let k = key(Ns::Module, &name);
+            if file_exists(&interface) && !units.borrow().has(&k) {
+                let m = lazy_interface(read_source(&interface), self.initial_env(units, true));
+                units.borrow_mut().set(k, Entry::Module(m));
+            }
+        }
+    }
+
+    /// Load the units of the standard library used by the program made of
+    /// the given sources (transitively), in link order.
+    fn link_stdlib(&mut self, p: &mut Program) -> Res<()> {
+        let aliases = p.stdlib.aliases();
+        let index: HashMap<Bytes, Bytes> =
+            p.stdlib.unit_names.iter().cloned().zip(p.stdlib.basenames.iter().cloned()).collect();
+        let mut needed: Vec<Bytes> = vec![b"Stdlib".as_slice().into()];
+        let mut seen: HashSet<Bytes> = needed.iter().cloned().collect();
+        let mut uses = |mentioned: &[Name], opens: bool, needed: &mut Vec<Bytes>| {
+            let stdlib: Name = b"Stdlib".as_slice().into();
+            for name in mentioned.iter().chain(opens.then_some(&stdlib)) {
+                let name = aliases.get(name).unwrap_or(name);
+                if index.contains_key(name) && seen.insert(name.clone()) {
+                    needed.push(name.clone());
+                }
+            }
+        };
+        for s in &p.sources {
+            uses(&parse(s).mentioned, true, &mut needed);
+        }
+        // (needed grows as it is gone through)
+        let mut k = 0;
+        while k < needed.len() {
+            let basename = index[&needed[k]].clone();
+            let s = p.stdlib.source(&basename);
+            uses(&parse(&s).mentioned, opens_stdlib(&basename), &mut needed);
+            k += 1;
+        }
+        let needed: HashSet<Bytes> = needed.into_iter().collect();
+        for i in 0..p.stdlib.basenames.len() {
+            if needed.contains(&p.stdlib.unit_names[i]) {
+                let basename = p.stdlib.basenames[i].clone();
+                let name = p.stdlib.unit_names[i].clone();
+                let s = p.stdlib.source(&basename);
+                self.load(&p.units, &s, Some(&name), opens_stdlib(&basename))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// As the runtime (caml_fatal_uncaught_exception): use the handler
+    /// registered by Printexc if there is one; otherwise run the at_exit
+    /// functions, then print the exception. Returns the exit status.
+    fn uncaught_exception(&mut self, exn: Value) -> i32 {
+        let handler = self.rt.named_values.get(b"Printexc.handle_uncaught_exception".as_slice()).copied();
+        let r = match handler {
+            Some(h) => self.apply(h, &[exn, Value::FALSE], None).map(|_| ()),
+            None => {
+                let at_exit = self.rt.named_values.get(b"Pervasives.do_at_exit".as_slice()).copied();
+                let r = match at_exit {
+                    Some(f) => self.apply(f, &[Value::UNIT], None).map(|_| ()),
+                    None => Ok(()),
+                };
+                eprintln!("Fatal error: exception {}", show(&self.format_exception(exn)));
+                r
+            }
+        };
+        match r {
+            Err(Fail::Exit(n)) => n,
+            _ => 2,
+        }
+    }
+
+    /// Run the program: the standard library it uses, then its units.
+    /// Returns its exit status.
+    pub fn run_program(&mut self, mut p: Program) -> i32 {
+        let r = (|| -> Res<()> {
+            self.link_stdlib(&mut p)?;
+            let units = p.units.clone();
+            self.declare_interfaces(&units, &p.paths);
+            for s in &p.sources {
+                self.load(&units, s, None, true)?;
+            }
+            Ok(())
+        })();
+        match r {
+            Ok(()) => 0,
+            Err(Fail::Exit(n)) => n,
+            Err(e) => match self.exception_value(e) {
+                Ok(exn) => self.uncaught_exception(exn),
+                Err(Fail::Exit(n)) => n,
+                Err(_) => 2,
+            },
+        }
+    }
+}
+
+/// A unit with only an interface: its module, computed when first used.
+fn lazy_interface(s: Rc<Source>, env: Rc<Env>) -> Rc<Module> {
+    Module::lazy(Box::new(move || interface_module(parse(&s).sigs, &env)))
+}
