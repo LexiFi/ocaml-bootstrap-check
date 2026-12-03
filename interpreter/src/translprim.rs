@@ -17,7 +17,8 @@ use std::rc::Rc;
 
 use crate::ast::Name;
 use crate::runtime::fail::{Fail, Res, bound_error};
-use crate::interp::{CLOSURE_FIELDS, Function, Interp, Predefined, fatal, show};
+use crate::interp::{CLOSURE_FIELDS, Function, Interp, Predefined, fatal};
+use crate::lexer::show;
 use crate::runtime::ints::int_of_float;
 use crate::runtime::{Prim, primitive};
 use crate::runtime::mlvalues::{Value, tag};
@@ -55,10 +56,6 @@ pub struct PrimDesc {
 
 // -- Integers ------------------------------------------------------------------------
 
-fn int(v: Value) -> i64 {
-    v.int()
-}
-
 fn of_int(n: i64) -> Res<Value> {
     Ok(Value::of_int(n))
 }
@@ -66,17 +63,17 @@ fn of_int(n: i64) -> Res<Value> {
 /// Division rounding toward zero, and remainder with the sign of the
 /// dividend, as in C.
 fn divint(_: &mut Interp, a: &[Value]) -> Res<Value> {
-    if int(a[1]) == 0 {
+    if a[1].int() == 0 {
         return Err(Fail::DivisionByZero);
     }
-    of_int(int(a[0]).wrapping_div(int(a[1])))
+    of_int(a[0].int().wrapping_div(a[1].int()))
 }
 
 fn modint(_: &mut Interp, a: &[Value]) -> Res<Value> {
-    if int(a[1]) == 0 {
+    if a[1].int() == 0 {
         return Err(Fail::DivisionByZero);
     }
-    of_int(int(a[0]).wrapping_rem(int(a[1])))
+    of_int(a[0].int().wrapping_rem(a[1].int()))
 }
 
 // -- Floats --------------------------------------------------------------------------
@@ -94,30 +91,30 @@ fn float_fn(it: &mut Interp, a: &[Value], op: fn(f64) -> f64) -> Res<Value> {
 // -- Blocks, strings ------------------------------------------------------------------
 
 fn check_index(size: usize, i: Value) -> Res<()> {
-    if int(i) < 0 || int(i) as u64 >= size as u64 { bound_error() } else { Ok(()) }
+    if i.int() < 0 || i.int() as u64 >= size as u64 { bound_error() } else { Ok(()) }
 }
 
 fn string_unsafe_get(it: &mut Interp, a: &[Value]) -> Res<Value> {
-    of_int(it.rt.heap.bytes(a[0])[int(a[1]) as usize] as i64)
+    of_int(it.rt.heap.bytes(a[0])[a[1].int() as usize] as i64)
 }
 
 fn bytes_unsafe_set(it: &mut Interp, a: &[Value]) -> Res<Value> {
-    it.rt.heap.bytes_mut(a[0])[int(a[1]) as usize] = int(a[2]) as u8;
+    it.rt.heap.bytes_mut(a[0])[a[1].int() as usize] = a[2].int() as u8;
     Ok(Value::UNIT)
 }
 
 fn get_field(it: &mut Interp, a: &[Value]) -> Res<Value> {
-    Ok(it.get_field(a[0], int(a[1]) as usize))
+    Ok(it.get_field(a[0], a[1].int() as usize))
 }
 
 fn set_field(it: &mut Interp, a: &[Value]) -> Res<Value> {
-    it.set_field(a[0], int(a[1]) as usize, a[2]);
+    it.set_field(a[0], a[1].int() as usize, a[2]);
     Ok(Value::UNIT)
 }
 
 fn incr_by(it: &mut Interp, r: Value, d: i64) -> Res<Value> {
     let x = it.field(r, 0);
-    it.rt.heap.set_field(r, 0, Value::of_int(int(x).wrapping_add(d)));
+    it.rt.heap.set_field(r, 0, Value::of_int(x.int().wrapping_add(d)));
     Ok(Value::UNIT)
 }
 
@@ -140,7 +137,7 @@ fn todo(it: &mut Interp, _: &[Value]) -> Res<Value> {
 
 /// [%atomic.loc r.f] is [r; index of f]: the block and the index.
 fn loc(it: &Interp, l: Value) -> (Value, usize) {
-    (it.field(l, 0), int(it.field(l, 1)) as usize)
+    (it.field(l, 0), it.field(l, 1).int() as usize)
 }
 
 fn atomic_exchange_at(it: &mut Interp, b: Value, i: usize, v: Value) -> Res<Value> {
@@ -159,7 +156,7 @@ fn atomic_cas_at(it: &mut Interp, b: Value, i: usize, old: Value, new: Value) ->
 
 fn atomic_fetch_add_at(it: &mut Interp, b: Value, i: usize, d: Value) -> Res<Value> {
     let old = it.field(b, i);
-    it.rt.heap.set_field(b, i, Value::of_int(int(old).wrapping_add(int(d))));
+    it.rt.heap.set_field(b, i, Value::of_int(old.int().wrapping_add(d.int())));
     Ok(old)
 }
 
@@ -185,23 +182,23 @@ fn translated(name: &[u8]) -> Option<(usize, Impl, Special)> {
     use Special::*;
     let (arity, imp, special): (usize, Impl, Special) = match name {
         // Integers (tagged arithmetic wraps around, as in OCaml)
-        b"%addint" => (2, here!(|_, a| of_int(int(a[0]).wrapping_add(int(a[1])))), Ordinary),
-        b"%subint" => (2, here!(|_, a| of_int(int(a[0]).wrapping_sub(int(a[1])))), Ordinary),
-        b"%mulint" => (2, here!(|_, a| of_int(int(a[0]).wrapping_mul(int(a[1])))), Ordinary),
+        b"%addint" => (2, here!(|_, a| of_int(a[0].int().wrapping_add(a[1].int()))), Ordinary),
+        b"%subint" => (2, here!(|_, a| of_int(a[0].int().wrapping_sub(a[1].int()))), Ordinary),
+        b"%mulint" => (2, here!(|_, a| of_int(a[0].int().wrapping_mul(a[1].int()))), Ordinary),
         b"%divint" => (2, Here(divint), Ordinary),
         b"%modint" => (2, Here(modint), Ordinary),
-        b"%negint" => (1, here!(|_, a| of_int(int(a[0]).wrapping_neg())), Ordinary),
+        b"%negint" => (1, here!(|_, a| of_int(a[0].int().wrapping_neg())), Ordinary),
         b"%andint" => (2, here!(|_, a| Ok(Value(a[0].0 & a[1].0))), Ordinary),
         b"%orint" => (2, here!(|_, a| Ok(Value(a[0].0 | a[1].0))), Ordinary),
         b"%xorint" => (2, here!(|_, a| Ok(Value((a[0].0 ^ a[1].0) | 1))), Ordinary),
         // Shifts, on the tagged values, as interp.c does
         b"%lslint" => {
-            (2, here!(|_, a| Ok(Value(((a[0].0 as i64 - 1).wrapping_shl(int(a[1]) as u32).wrapping_add(1)) as u64))), Ordinary)
+            (2, here!(|_, a| Ok(Value(((a[0].0 as i64 - 1).wrapping_shl(a[1].int() as u32).wrapping_add(1)) as u64))), Ordinary)
         }
-        b"%lsrint" => (2, here!(|_, a| Ok(Value(a[0].0.wrapping_shr(int(a[1]) as u32) | 1))), Ordinary),
-        b"%asrint" => (2, here!(|_, a| Ok(Value((a[0].0 as i64).wrapping_shr(int(a[1]) as u32) as u64 | 1))), Ordinary),
-        b"%succint" => (1, here!(|_, a| of_int(int(a[0]).wrapping_add(1))), Ordinary),
-        b"%predint" => (1, here!(|_, a| of_int(int(a[0]).wrapping_sub(1))), Ordinary),
+        b"%lsrint" => (2, here!(|_, a| Ok(Value(a[0].0.wrapping_shr(a[1].int() as u32) | 1))), Ordinary),
+        b"%asrint" => (2, here!(|_, a| Ok(Value((a[0].0 as i64).wrapping_shr(a[1].int() as u32) as u64 | 1))), Ordinary),
+        b"%succint" => (1, here!(|_, a| of_int(a[0].int().wrapping_add(1))), Ordinary),
+        b"%predint" => (1, here!(|_, a| of_int(a[0].int().wrapping_sub(1))), Ordinary),
         // Floats
         b"%addfloat" => (2, here!(|it, a| float_op(it, a, |x, y| x + y)), Ordinary),
         b"%subfloat" => (2, here!(|it, a| float_op(it, a, |x, y| x - y)), Ordinary),
@@ -209,7 +206,7 @@ fn translated(name: &[u8]) -> Option<(usize, Impl, Special)> {
         b"%divfloat" => (2, here!(|it, a| float_op(it, a, |x, y| x / y)), Ordinary),
         b"%negfloat" => (1, here!(|it, a| float_fn(it, a, |x| -x)), Ordinary),
         b"%absfloat" => (1, here!(|it, a| float_fn(it, a, f64::abs)), Ordinary),
-        b"%floatofint" => (1, here!(|it, a| Ok(it.rt.box_double(int(a[0]) as f64))), Ordinary),
+        b"%floatofint" => (1, here!(|it, a| Ok(it.rt.box_double(a[0].int() as f64))), Ordinary),
         b"%intoffloat" => (1, here!(|it, a| of_int(int_of_float(it.rt.double(a[0])))), Ordinary),
         // Comparisons
         b"%equal" => (2, Runtime("caml_equal"), Ordinary),

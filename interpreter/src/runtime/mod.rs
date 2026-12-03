@@ -190,21 +190,14 @@ impl Runtime {
 // -- The table ------------------------------------------------------------------
 
 /// The tables of the modules, as (name, primitive).
-fn tables() -> Vec<&'static [(&'static str, Prim)]> {
-    let mut t = vec![
-        crate::runtime::str::PRIMITIVES,
-        crate::runtime::array::PRIMITIVES,
-        crate::runtime::io::PRIMITIVES,
-        crate::runtime::sys::PRIMITIVES,
-        crate::runtime::lexing::PRIMITIVES,
-        crate::runtime::parsing::PRIMITIVES,
-        crate::runtime::md5::PRIMITIVES,
-        crate::runtime::bigarray::PRIMITIVES,
-    ];
-    t.extend_from_slice(crate::runtime::prims::PRIMITIVES);
-    t.extend_from_slice(crate::runtime::obj::PRIMITIVES);
-    t.extend_from_slice(crate::runtime::stubs::PRIMITIVES);
-    t
+fn tables() -> impl Iterator<Item = &'static (&'static str, Prim)> {
+    use crate::runtime::{array, bigarray, io, lexing, md5, obj, parsing, prims, str, stubs, sys};
+    [str::PRIMITIVES, array::PRIMITIVES, io::PRIMITIVES, sys::PRIMITIVES, lexing::PRIMITIVES,
+     parsing::PRIMITIVES, md5::PRIMITIVES, bigarray::PRIMITIVES, prims::PRIMITIVES,
+     obj::PRIMITIVES, stubs::PRIMITIVES]
+        .into_iter()
+        .flatten()
+        .flat_map(|table| table.iter())
 }
 
 /// The primitive with this name.
@@ -212,7 +205,7 @@ pub fn primitive(name: &str) -> Option<Prim> {
     static TABLE: OnceLock<HashMap<&'static str, Prim>> = OnceLock::new();
     let table = TABLE.get_or_init(|| {
         let mut t = HashMap::new();
-        for &(name, f) in tables().iter().copied().flatten() {
+        for &(name, f) in tables() {
             let previous = t.insert(name, f);
             assert!(previous.is_none(), "primitive {name} defined twice");
         }
@@ -223,7 +216,7 @@ pub fn primitive(name: &str) -> Option<Prim> {
 
 /// The names of all the primitives, sorted.
 pub fn primitive_names() -> Vec<&'static str> {
-    let mut names: Vec<&str> = tables().iter().copied().flatten().map(|&(n, _)| n).collect();
+    let mut names: Vec<&str> = tables().map(|&(n, _)| n).collect();
     names.sort();
     names
 }

@@ -5,28 +5,11 @@
 use interpreter::runtime::{Runtime, primitive};
 use interpreter::runtime::mlvalues::Value;
 
-fn runtime() -> Runtime {
-    Runtime::new(&[b"test".to_vec()], b"test", b"/usr/lib/ocaml")
-}
+mod common;
+use common::{data_text, hex, int, runtime, unhex};
 
 fn call(rt: &mut Runtime, name: &str, args: &[Value]) -> Value {
-    let f = primitive(name).unwrap_or_else(|| panic!("no primitive {name}"));
-    f(rt, args).unwrap_or_else(|e| panic!("{name}: {e:?}"))
-}
-
-fn unhex(s: &str) -> Vec<u8> {
-    if s == "-" {
-        return vec![];
-    }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
-}
-
-fn hex(s: &[u8]) -> String {
-    s.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn int(n: i64) -> Value {
-    Value::of_int(n)
+    common::call(rt, name, args).unwrap_or_else(|e| panic!("{name}: {e:?}"))
 }
 
 fn int_array(rt: &mut Runtime, a: &[i64]) -> Value {
@@ -200,7 +183,7 @@ fn parse(rt: &mut Runtime, tables: Value, start: i64, tokens: &[&str]) -> String
 
 #[test]
 fn oracle_engines() {
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/oracle_engines.txt")).unwrap();
+    let text = data_text("oracle_engines.txt");
     let mut rt = runtime();
     let (mut lex_tables, mut parse_tables, mut start) = (Value::UNIT, Value::UNIT, 0);
     let mut entries = std::collections::HashMap::new();

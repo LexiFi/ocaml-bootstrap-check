@@ -11,7 +11,8 @@ use std::io::{self, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsFd;
 
 use crate::runtime::custom::CustomOps;
-use crate::runtime::fail::{Fail, Res, failwith, strerror};
+use crate::runtime::fail::errno::{self, EBADF, ECONNRESET, EINVAL, EOVERFLOW, EPIPE};
+use crate::runtime::fail::{Fail, Res, failwith};
 use crate::runtime::intern::{self, Reader};
 use crate::runtime::r#extern::{self, Flags};
 use crate::runtime::{Prim, Runtime};
@@ -19,8 +20,6 @@ use crate::runtime::mlvalues::Value;
 
 /// IO_BUFFER_SIZE
 pub const IO_BUFFER_SIZE: usize = 65536;
-
-const EBADF: i32 = 9;
 
 /// A channel (struct channel). The buffer is `buff`, from 0 to `end`;
 /// an in channel has its data from `curr` to `max`, an out channel from 0
@@ -54,7 +53,7 @@ impl Default for Io {
 
 /// caml_sys_io_error(NO_ARG)
 fn io_error<T>(err: io::Error) -> Res<T> {
-    if err.kind() == io::ErrorKind::WouldBlock { Err(Fail::SysBlockedIo) } else { Err(Fail::SysError(strerror(&err))) }
+    if err.kind() == io::ErrorKind::WouldBlock { Err(Fail::SysBlockedIo) } else { Err(err.into()) }
 }
 
 impl Io {
@@ -85,7 +84,7 @@ impl Io {
             .ok()
             .and_then(|i| self.fds.get_mut(i))
             .and_then(Option::as_mut)
-            .ok_or(io::Error::from_raw_os_error(EBADF))
+            .ok_or(errno::error(EBADF))
     }
 
     /// close(2)
@@ -115,6 +114,15 @@ impl Io {
 
     fn lseek(&mut self, fd: i64, pos: SeekFrom) -> io::Result<i64> {
         Ok(self.file(fd)?.seek(pos)? as i64)
+    }
+
+    /// lseek(fd, dest, SEEK_SET), which must land at dest (EINVAL
+    /// otherwise)
+    fn lseek_to(&mut self, fd: i64, dest: i64) -> io::Result<()> {
+        if self.lseek(fd, SeekFrom::Start(dest as u64))? != dest {
+            return Err(errno::error(EINVAL));
+        }
+        Ok(())
     }
 
     // -- Channels ------------------------------------------------------------
@@ -172,23 +180,15 @@ impl Io {
             c.curr = 0;
             c.max = 0;
         }
-        match self.close_fd(fd) {
-            Ok(()) => Ok(()),
-            Err(e) => Err(Fail::SysError(strerror(&e))),
-        }
+        Ok(self.close_fd(fd)?)
     }
 
     /// caml_channel_size
     pub fn channel_size(&mut self, ch: usize) -> Res<i64> {
         let (fd, offset) = (self.channels[ch].fd, self.channels[ch].offset);
-        let r = (|| {
-            let end = self.lseek(fd, SeekFrom::End(0))?;
-            if self.lseek(fd, SeekFrom::Start(offset as u64))? != offset {
-                return Err(io::Error::from_raw_os_error(22));
-            }
-            Ok(end)
-        })();
-        r.map_err(|e| Fail::SysError(strerror(&e)))
+        let end = self.lseek(fd, SeekFrom::End(0))?;
+        self.lseek_to(fd, offset)?;
+        Ok(end)
     }
 
     // -- Output --------------------------------------------------------------
@@ -198,7 +198,7 @@ impl Io {
     fn flush_partial(&mut self, ch: usize, exn_if_closed: bool) -> Res<bool> {
         let fd = self.channels[ch].fd;
         if fd == -1 {
-            return if exn_if_closed { io_error(io::Error::from_raw_os_error(EBADF)) } else { Ok(true) };
+            return if exn_if_closed { io_error(errno::error(EBADF)) } else { Ok(true) };
         }
         let towrite = self.channels[ch].curr;
         if towrite > 0 {
@@ -217,7 +217,7 @@ impl Io {
                 Err(e) => {
                     // A permanent failure: discard the data, so that a
                     // close succeeds
-                    if matches!(e.raw_os_error(), Some(9 | 32 | 104)) {
+                    if matches!(e.raw_os_error(), Some(EBADF | EPIPE | ECONNRESET)) {
                         c.curr = 0;
                     }
                     return io_error(e);
@@ -295,11 +295,7 @@ impl Io {
     pub fn seek_out(&mut self, ch: usize, dest: i64) -> Res<()> {
         self.flush(ch)?;
         let fd = self.channels[ch].fd;
-        match self.lseek(fd, SeekFrom::Start(dest as u64)) {
-            Ok(res) if res == dest => {}
-            Ok(_) => return Err(Fail::SysError(strerror(&io::Error::from_raw_os_error(22)))),
-            Err(e) => return Err(Fail::SysError(strerror(&e))),
-        }
+        self.lseek_to(fd, dest)?;
         self.channels[ch].offset = dest;
         Ok(())
     }
@@ -403,11 +399,7 @@ impl Io {
             return Ok(());
         }
         let fd = c.fd;
-        match self.lseek(fd, SeekFrom::Start(dest as u64)) {
-            Ok(res) if res == dest => {}
-            Ok(_) => return Err(Fail::SysError(strerror(&io::Error::from_raw_os_error(22)))),
-            Err(e) => return Err(Fail::SysError(strerror(&e))),
-        }
+        self.lseek_to(fd, dest)?;
         let c = &mut self.channels[ch];
         c.offset = dest;
         c.curr = 0;
@@ -459,9 +451,6 @@ impl Io {
 
 // -- Primitives -------------------------------------------------------------------------
 
-fn int(v: Value) -> i64 {
-    v.int()
-}
 
 /// The channel of a channel value.
 pub fn chan(rt: &Runtime, v: Value) -> usize {
@@ -483,7 +472,7 @@ fn unit(r: Res<()>) -> Res<Value> {
 /// A file offset that must fit in an OCaml int (EOVERFLOW otherwise).
 fn offset_value(pos: i64) -> Res<Value> {
     if pos > i64::MAX >> 1 {
-        return Err(Fail::SysError(strerror(&io::Error::from_raw_os_error(75))));
+        return Err(errno::error(EOVERFLOW).into());
     }
     Ok(Value::of_int(pos))
 }
@@ -491,7 +480,7 @@ fn offset_value(pos: i64) -> Res<Value> {
 /// caml_ml_output_bytes(chan, buff, start, length)
 fn output_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let ch = chan(rt, a[0]);
-    let (mut pos, mut len) = (int(a[2]) as usize, int(a[3]) as usize);
+    let (mut pos, mut len) = (a[2].int() as usize, a[3].int() as usize);
     while len > 0 {
         let written = rt.io.putblock(ch, &rt.heap.bytes(a[1])[pos..pos + len])?;
         pos += written;
@@ -503,7 +492,7 @@ fn output_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 /// caml_ml_input(chan, buff, start, length): what getblock gives.
 fn input(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let ch = chan(rt, a[0]);
-    let (start, len) = (int(a[2]) as usize, int(a[3]) as usize);
+    let (start, len) = (a[2].int() as usize, a[3].int() as usize);
     let n = rt.io.getblock(ch, &mut rt.heap.bytes_mut(a[1])[start..start + len])?;
     Ok(Value::of_int(n as i64))
 }
@@ -544,23 +533,23 @@ fn output_value(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     unit(rt.io.flush_if_unbuffered(ch))
 }
 
-pub const PRIMITIVES: &[(&str, Prim)] = &[
+pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_ml_open_descriptor_in", |rt, a| {
-        let ch = rt.io.open_descriptor_in(int(a[0]));
+        let ch = rt.io.open_descriptor_in(a[0].int());
         Ok(alloc_channel(rt, ch))
     }),
     ("caml_ml_open_descriptor_out", |rt, a| {
-        let ch = rt.io.open_descriptor_out(int(a[0]));
+        let ch = rt.io.open_descriptor_out(a[0].int());
         Ok(alloc_channel(rt, ch))
     }),
     // (the flags say whether the descriptor is a socket: only Windows
     // cares)
     ("caml_ml_open_descriptor_in_with_flags", |rt, a| {
-        let ch = rt.io.open_descriptor_in(int(a[0]));
+        let ch = rt.io.open_descriptor_in(a[0].int());
         Ok(alloc_channel(rt, ch))
     }),
     ("caml_ml_open_descriptor_out_with_flags", |rt, a| {
-        let ch = rt.io.open_descriptor_out(int(a[0]));
+        let ch = rt.io.open_descriptor_out(a[0].int());
         Ok(alloc_channel(rt, ch))
     }),
     ("caml_ml_set_channel_name", |rt, a| {
@@ -576,7 +565,7 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     ("caml_channel_descriptor", |rt, a| {
         let ch = chan(rt, a[0]);
         match rt.io.channel(ch).fd {
-            -1 => Err(Fail::SysError(strerror(&io::Error::from_raw_os_error(EBADF)))),
+            -1 => Err(errno::error(EBADF).into()),
             fd => Ok(Value::of_int(fd)),
         }
     }),
@@ -610,12 +599,12 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     }),
     ("caml_ml_output_char", |rt, a| {
         let ch = chan(rt, a[0]);
-        rt.io.putch(ch, int(a[1]) as u8)?;
+        rt.io.putch(ch, a[1].int() as u8)?;
         unit(rt.io.flush_if_unbuffered(ch))
     }),
     ("caml_ml_output_int", |rt, a| {
         let ch = chan(rt, a[0]);
-        for b in (int(a[1]) as u32).to_be_bytes() {
+        for b in (a[1].int() as u32).to_be_bytes() {
             rt.io.putch(ch, b)?;
         }
         unit(rt.io.flush_if_unbuffered(ch))
@@ -624,7 +613,7 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     ("caml_ml_output", output_bytes),
     ("caml_ml_seek_out", |rt, a| {
         let ch = chan(rt, a[0]);
-        unit(rt.io.seek_out(ch, int(a[1])))
+        unit(rt.io.seek_out(ch, a[1].int()))
     }),
     ("caml_ml_seek_out_64", |rt, a| {
         let ch = chan(rt, a[0]);
@@ -653,20 +642,20 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     // (vchan, vbuf, vpos, vlen): bytes from and to a bigarray of bytes
     ("caml_ml_input_bigarray", |rt, a| {
         let ch = chan(rt, a[0]);
-        let (pos, len) = (int(a[2]) as usize, int(a[3]) as usize);
+        let (pos, len) = (a[2].int() as usize, a[3].int() as usize);
         let buf = &mut crate::runtime::bigarray::data_mut(&mut rt.heap, a[1])[pos..pos + len];
         Ok(Value::of_int(rt.io.getblock(ch, buf)? as i64))
     }),
     ("caml_ml_output_bigarray", |rt, a| {
         let ch = chan(rt, a[0]);
-        let (pos, len) = (int(a[2]) as usize, int(a[3]) as usize);
+        let (pos, len) = (a[2].int() as usize, a[3].int() as usize);
         let buf = &crate::runtime::bigarray::data(&rt.heap, a[1])[pos..pos + len];
         rt.io.really_putblock(ch, buf)?;
         Ok(Value::UNIT)
     }),
     ("caml_ml_seek_in", |rt, a| {
         let ch = chan(rt, a[0]);
-        unit(rt.io.seek_in(ch, int(a[1])))
+        unit(rt.io.seek_in(ch, a[1].int()))
     }),
     ("caml_ml_seek_in_64", |rt, a| {
         let ch = chan(rt, a[0]);
@@ -692,4 +681,4 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     ("caml_input_value", input_value),
     ("caml_input_value_to_outside_heap", input_value),
     ("caml_output_value", output_value),
-];
+]];

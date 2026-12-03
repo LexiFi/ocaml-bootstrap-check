@@ -11,10 +11,12 @@
 //! that bigarray (one that holds its elements: blocks don't move, and are
 //! never freed) and the byte offset of its own elements there.
 
+use crate::runtime::compare::cmp;
 use crate::runtime::custom::CustomOps;
 use crate::runtime::fail::{Res, bound_error, failwith, invalid_argument};
+use crate::runtime::floats::float_compare;
 use crate::runtime::hash;
-use crate::runtime::alloc::Heap;
+use crate::runtime::alloc::{Heap, load_le, store_le};
 use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::{Value, tag};
 
@@ -47,6 +49,23 @@ fn element_size(kind: u64) -> usize {
 }
 
 /// A view of a bigarray's description.
+/// The i-th word of the custom data of a bigarray (or of its elements).
+fn word(d: &[u8], i: usize) -> u64 {
+    load_le(&d[8 * i..8 * i + 8])
+}
+
+/// The custom data of a bigarray starts with the words flags, number of
+/// dimensions, dimensions, and then (`extra`) the base and offset of a
+/// subarray.
+fn write_header(d: &mut [u8], flags: u64, dims: &[usize], extra: &[u64]) {
+    let words = [flags, dims.len() as u64].into_iter()
+        .chain(dims.iter().map(|&x| x as u64))
+        .chain(extra.iter().copied());
+    for (i, w) in words.enumerate() {
+        store_le(&mut d[8 * i..8 * i + 8], w);
+    }
+}
+
 pub struct Ba {
     pub flags: u64,
     pub dims: Vec<usize>,
@@ -55,9 +74,8 @@ pub struct Ba {
 impl Ba {
     pub fn of_value(heap: &Heap, v: Value) -> Ba {
         let d = heap.custom_data(v);
-        let word = |i: usize| u64::from_le_bytes(d[8 * i..8 * i + 8].try_into().unwrap());
-        let nd = word(1) as usize;
-        Ba { flags: word(0), dims: (0..nd).map(|i| word(2 + i) as usize).collect() }
+        let nd = word(d, 1) as usize;
+        Ba { flags: word(d, 0), dims: (0..nd).map(|i| word(d, 2 + i) as usize).collect() }
     }
 
     pub fn kind(&self) -> u64 {
@@ -105,8 +123,8 @@ fn location(heap: &Heap, v: Value) -> (Value, std::ops::Range<usize>) {
         return (v, start..start + len);
     }
     let d = heap.custom_data(v);
-    let word = |i: usize| u64::from_le_bytes(d[start + 8 * i..start + 8 * i + 8].try_into().unwrap());
-    let (base, offset) = (Value(word(0)), word(1) as usize);
+    let extra = 2 + b.dims.len();
+    let (base, offset) = (Value(word(d, extra)), word(d, extra + 1) as usize);
     let base_start = Ba::of_value(heap, base).data_start() + offset;
     (base, base_start..base_start + len)
 }
@@ -128,13 +146,7 @@ fn alloc_sub(heap: &mut Heap, v: Value, flags: u64, dims: &[usize], offset: usiz
     let (base, range) = location(heap, v);
     let base_offset = range.start - Ba::of_value(heap, base).data_start() + offset;
     let r = heap.alloc_custom(CustomOps::Bigarray, 8 * (2 + dims.len()) + 16);
-    let d = heap.custom_data_mut(r);
-    let mut words = vec![flags | SUBARRAY, dims.len() as u64];
-    words.extend(dims.iter().map(|&x| x as u64));
-    words.extend([base.0, base_offset as u64]);
-    for (i, w) in words.iter().enumerate() {
-        d[8 * i..8 * i + 8].copy_from_slice(&w.to_le_bytes());
-    }
+    write_header(heap.custom_data_mut(r), flags | SUBARRAY, dims, &[base.0, base_offset as u64]);
     r
 }
 
@@ -149,12 +161,7 @@ fn alloc(heap: &mut Heap, flags: u64, dims: &[usize]) -> Res<Value> {
         return Err(crate::runtime::fail::Fail::OutOfMemory);
     };
     let v = heap.alloc_custom(CustomOps::Bigarray, 8 * (2 + dims.len()) + size);
-    let d = heap.custom_data_mut(v);
-    d[0..8].copy_from_slice(&flags.to_le_bytes());
-    d[8..16].copy_from_slice(&(dims.len() as u64).to_le_bytes());
-    for (i, &dim) in dims.iter().enumerate() {
-        d[16 + 8 * i..24 + 8 * i].copy_from_slice(&(dim as u64).to_le_bytes());
-    }
+    write_header(heap.custom_data_mut(v), flags, dims, &[]);
     Ok(v)
 }
 
@@ -163,11 +170,7 @@ fn get_element(rt: &mut Runtime, v: Value, offset: usize) -> Value {
     let kind = Ba::of_value(&rt.heap, v).kind();
     let size = element_size(kind);
     let e = &data(&rt.heap, v)[offset * size..(offset + 1) * size];
-    let le = |n: usize| {
-        let mut b = [0u8; 8];
-        b[..n].copy_from_slice(&e[..n]);
-        u64::from_le_bytes(b)
-    };
+    let le = |n: usize| load_le(&e[..n]);
     match kind {
         FLOAT32 => {
             let d = f32::from_bits(le(4) as u32) as f64;
@@ -264,8 +267,7 @@ fn uint8_get(rt: &mut Runtime, v: Value, i: Value, width: usize) -> Res<u64> {
     if idx < 0 || idx >= b.dims[0] as i64 - (width as i64 - 1) {
         return bound_error();
     }
-    let d = &data(&rt.heap, v)[idx as usize..idx as usize + width];
-    Ok(d.iter().rev().fold(0, |w, &b| (w << 8) | b as u64))
+    Ok(load_le(&data(&rt.heap, v)[idx as usize..idx as usize + width]))
 }
 
 fn uint8_set(rt: &mut Runtime, v: Value, i: Value, width: usize, w: u64) -> Res<Value> {
@@ -274,7 +276,7 @@ fn uint8_set(rt: &mut Runtime, v: Value, i: Value, width: usize, w: u64) -> Res<
     if idx < 0 || idx >= b.dims[0] as i64 - (width as i64 - 1) {
         return bound_error();
     }
-    data_mut(&mut rt.heap, v)[idx as usize..idx as usize + width].copy_from_slice(&w.to_le_bytes()[..width]);
+    store_le(&mut data_mut(&mut rt.heap, v)[idx as usize..idx as usize + width], w);
     Ok(Value::UNIT)
 }
 
@@ -292,51 +294,27 @@ pub fn compare(heap: &Heap, v1: Value, v2: Value) -> i64 {
     }
     for (d1, d2) in b1.dims.iter().zip(&b2.dims) {
         if d1 != d2 {
-            return if d1 < d2 { -1 } else { 1 };
+            return cmp(d1, d2);
         }
     }
     let (p1, p2) = (data(heap, v1), data(heap, v2));
-    fn ints<T: PartialOrd>(p1: &[u8], p2: &[u8], n: usize, conv: impl Fn(&[u8]) -> T) -> i64 {
-        for (a, b) in p1.chunks_exact(n).zip(p2.chunks_exact(n)) {
-            let (e1, e2) = (conv(a), conv(b));
-            if e1 < e2 {
-                return -1;
-            }
-            if e1 > e2 {
-                return 1;
-            }
-        }
-        0
+    /// The first difference of the elements (of n bytes), by `compare`
+    fn elements<T>(p1: &[u8], p2: &[u8], n: usize, conv: impl Fn(&[u8]) -> T, compare: impl Fn(T, T) -> i64) -> i64 {
+        let mut differences = p1.chunks_exact(n).zip(p2.chunks_exact(n)).map(|(a, b)| compare(conv(a), conv(b)));
+        differences.find(|&c| c != 0).unwrap_or(0)
     }
-    fn floats(p1: &[u8], p2: &[u8], n: usize, conv: impl Fn(&[u8]) -> f64) -> i64 {
-        for (a, b) in p1.chunks_exact(n).zip(p2.chunks_exact(n)) {
-            let (e1, e2) = (conv(a), conv(b));
-            if e1 < e2 {
-                return -1;
-            }
-            if e1 > e2 {
-                return 1;
-            }
-            if e1 != e2 {
-                if !e1.is_nan() {
-                    return 1;
-                }
-                if !e2.is_nan() {
-                    return -1;
-                }
-            }
-        }
-        0
+    fn le<const N: usize>(b: &[u8]) -> [u8; N] {
+        b.try_into().unwrap()
     }
     match b1.kind() {
-        FLOAT32 | COMPLEX32 => floats(p1, p2, 4, |b| f32::from_le_bytes(b.try_into().unwrap()) as f64),
-        FLOAT64 | COMPLEX64 => floats(p1, p2, 8, |b| f64::from_le_bytes(b.try_into().unwrap())),
-        UINT8 | CHAR => ints(p1, p2, 1, |b| b[0]),
-        SINT8 => ints(p1, p2, 1, |b| b[0] as i8),
-        UINT16 => ints(p1, p2, 2, |b| u16::from_le_bytes(b.try_into().unwrap())),
-        SINT16 => ints(p1, p2, 2, |b| i16::from_le_bytes(b.try_into().unwrap())),
-        INT32 => ints(p1, p2, 4, |b| i32::from_le_bytes(b.try_into().unwrap())),
-        _ => ints(p1, p2, 8, |b| i64::from_le_bytes(b.try_into().unwrap())),
+        FLOAT32 | COMPLEX32 => elements(p1, p2, 4, |b| f32::from_le_bytes(le(b)) as f64, float_compare),
+        FLOAT64 | COMPLEX64 => elements(p1, p2, 8, |b| f64::from_le_bytes(le(b)), float_compare),
+        UINT8 | CHAR => elements(p1, p2, 1, |b| b[0], cmp),
+        SINT8 => elements(p1, p2, 1, |b| b[0] as i8, cmp),
+        UINT16 => elements(p1, p2, 2, |b| u16::from_le_bytes(le(b)), cmp),
+        SINT16 => elements(p1, p2, 2, |b| i16::from_le_bytes(le(b)), cmp),
+        INT32 => elements(p1, p2, 4, |b| i32::from_le_bytes(le(b)), cmp),
+        _ => elements(p1, p2, 8, |b| i64::from_le_bytes(le(b)), cmp),
     }
 }
 
@@ -346,11 +324,7 @@ pub fn hash(heap: &Heap, v: Value) -> i64 {
     let p = data(heap, v);
     let mut num_elts = b.num_elts();
     let mut h = 0u32;
-    let word = |b: &[u8]| {
-        let mut w = [0u8; 8];
-        w[..b.len()].copy_from_slice(b);
-        u64::from_le_bytes(w)
-    };
+    let word = load_le;
     match b.kind() {
         CHAR | SINT8 | UINT8 => {
             num_elts = num_elts.min(256);
@@ -393,20 +367,22 @@ pub fn hash(heap: &Heap, v: Value) -> i64 {
     h as i64
 }
 
-fn ba_create(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let vdim = a[2];
-    let num_dims = rt.heap.wosize(vdim);
+/// The dimensions in an OCaml array (for the function `name`).
+fn dims_of(rt: &Runtime, v: Value, name: &str) -> Res<Vec<usize>> {
+    let num_dims = rt.heap.wosize(v);
     if num_dims > MAX_NUM_DIMS {
-        return invalid_argument("Bigarray.create: bad number of dimensions");
+        return invalid_argument(format!("Bigarray.{name}: bad number of dimensions"));
     }
-    let mut dims = Vec::new();
-    for i in 0..num_dims {
-        let d = rt.heap.field(vdim, i).int();
-        if d < 0 {
-            return invalid_argument("Bigarray.create: negative dimension");
-        }
-        dims.push(d as usize);
-    }
+    (0..num_dims)
+        .map(|i| match rt.heap.field(v, i).int() {
+            d if d < 0 => invalid_argument(format!("Bigarray.{name}: negative dimension")),
+            d => Ok(d as usize),
+        })
+        .collect()
+}
+
+fn ba_create(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
+    let dims = dims_of(rt, a[2], "create")?;
     let flags = a[0].int() as u64 | ((a[1].int() as u64) << 8);
     alloc(&mut rt.heap, flags, &dims)
 }
@@ -487,24 +463,8 @@ fn ba_slice(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 /// caml_ba_reshape: the same elements, other dimensions.
 fn ba_reshape(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let b = Ba::of_value(&rt.heap, a[0]);
-    let num_dims = rt.heap.wosize(a[1]);
-    if num_dims > MAX_NUM_DIMS {
-        return invalid_argument("Bigarray.reshape: bad number of dimensions");
-    }
-    let mut dims = Vec::new();
-    let mut num_elts: usize = 1;
-    for i in 0..num_dims {
-        let d = rt.heap.field(a[1], i).int();
-        if d < 0 {
-            return invalid_argument("Bigarray.reshape: negative dimension");
-        }
-        match num_elts.checked_mul(d as usize) {
-            Some(n) => num_elts = n,
-            None => return invalid_argument("Bigarray.reshape: size mismatch"),
-        }
-        dims.push(d as usize);
-    }
-    if num_elts != b.num_elts() {
+    let dims = dims_of(rt, a[1], "reshape")?;
+    if dims.iter().try_fold(1usize, |n, &d| n.checked_mul(d)) != Some(b.num_elts()) {
         return invalid_argument("Bigarray.reshape: size mismatch");
     }
     Ok(alloc_sub(&mut rt.heap, a[0], b.flags, &dims, 0))
@@ -527,8 +487,7 @@ fn ba_change_layout(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 fn lxm_next(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     const M: u64 = 0xd1342543de82ef95;
     let st = data(&rt.heap, a[0]);
-    let w = |i: usize| u64::from_le_bytes(st[8 * i..8 * i + 8].try_into().unwrap());
-    let (sa, s, mut q0, mut q1) = (w(0), w(1), w(2), w(3));
+    let (sa, s, mut q0, mut q1) = (word(st, 0), word(st, 1), word(st, 2), word(st, 3));
     // Combining operation, mixing function
     let mut z = s.wrapping_add(q0);
     z = (z ^ (z >> 32)).wrapping_mul(0xdaba0b6eb09322e3);
@@ -542,13 +501,13 @@ fn lxm_next(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     q0 = q0 ^ q1 ^ (q1 << 16);
     q1 = q1.rotate_left(37);
     let st = data_mut(&mut rt.heap, a[0]);
-    st[8..16].copy_from_slice(&s.to_le_bytes());
-    st[16..24].copy_from_slice(&q0.to_le_bytes());
-    st[24..32].copy_from_slice(&q1.to_le_bytes());
+    for (i, w) in [(1, s), (2, q0), (3, q1)] {
+        store_le(&mut st[8 * i..8 * i + 8], w);
+    }
     Ok(rt.heap.copy_int64(z as i64))
 }
 
-pub const PRIMITIVES: &[(&str, Prim)] = &[
+pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_ba_create", ba_create),
     ("caml_ba_get_1", |rt, a| get_n(rt, a[0], &a[1..2])),
     ("caml_ba_get_2", |rt, a| get_n(rt, a[0], &a[1..3])),
@@ -596,4 +555,4 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     ("caml_ba_reshape", ba_reshape),
     ("caml_ba_change_layout", ba_change_layout),
     ("caml_lxm_next", lxm_next),
-];
+]];

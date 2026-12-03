@@ -60,10 +60,32 @@ pub fn sys_io_error<T>(arg: Option<&[u8]>, err: &std::io::Error) -> Res<T> {
 }
 
 /// glibc's strerror for an I/O error (Rust's message adds " (os error N)").
-pub fn strerror(err: &std::io::Error) -> String {
+fn strerror(err: &std::io::Error) -> String {
     let s = err.to_string();
     match s.rfind(" (os error ") {
         Some(i) => s[..i].to_string(),
         None => s,
+    }
+}
+
+/// caml_sys_error(NO_ARG)
+impl From<std::io::Error> for Fail {
+    fn from(err: std::io::Error) -> Fail {
+        Fail::SysError(strerror(&err))
+    }
+}
+
+/// The error numbers the runtime raises itself (Linux's).
+pub mod errno {
+    pub const ENOENT: i32 = 2;
+    pub const EBADF: i32 = 9;
+    pub const ENOTDIR: i32 = 20;
+    pub const EINVAL: i32 = 22;
+    pub const EPIPE: i32 = 32;
+    pub const EOVERFLOW: i32 = 75;
+    pub const ECONNRESET: i32 = 104;
+
+    pub fn error(code: i32) -> std::io::Error {
+        std::io::Error::from_raw_os_error(code)
     }
 }

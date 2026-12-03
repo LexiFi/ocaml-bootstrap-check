@@ -88,9 +88,7 @@ struct Parser<'a> {
 impl Parser<'_> {
     /// Short(tables->field, n)
     fn short(&self, field: usize, n: i64) -> i64 {
-        let s = self.rt.heap.bytes(self.rt.heap.field(self.tables, field));
-        let n = n as usize;
-        i16::from_le_bytes([s[2 * n], s[2 * n + 1]]) as i64
+        self.rt.heap.short(self.rt.heap.field(self.tables, field), n) as i64
     }
 
     fn table_int(&self, field: usize) -> i64 {
@@ -362,11 +360,11 @@ fn parse_engine(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     p.run(a[2].int(), a[3])
 }
 
-pub const PRIMITIVES: &[(&str, Prim)] = &[
+pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_parse_engine", parse_engine),
     ("caml_set_parser_trace", |rt, a| {
         let old = rt.parser_trace;
         rt.parser_trace = a[0] != Value::FALSE;
         Ok(Value::of_bool(old))
     }),
-];
+]];

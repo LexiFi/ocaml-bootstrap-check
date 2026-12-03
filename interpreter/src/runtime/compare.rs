@@ -10,6 +10,11 @@ use crate::runtime::mlvalues::{Value, tag};
 const LESS: i64 = -1;
 const EQUAL: i64 = 0;
 const GREATER: i64 = 1;
+/// -1, 0 or 1, as a < b, a = b or a > b (0 if unordered).
+pub fn cmp<T: PartialOrd>(a: T, b: T) -> i64 {
+    (a > b) as i64 - (a < b) as i64
+}
+
 /// The result when v1 and v2 cannot be compared (NaN, with `total` false).
 const UNORDERED: i64 = i64::MIN;
 

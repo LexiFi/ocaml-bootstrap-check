@@ -174,15 +174,44 @@ pub enum PatDesc {
 
 // -- Type declarations --
 
-/// A constructor: `arity` arguments (0 for a constant constructor),
-/// `record`: the fields of an inline record argument; `arg_types`: for
-/// each argument, the path of its type if it is a type name.
+/// A constructor and its arguments.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConstructorDecl {
     pub name: Name,
-    pub arity: i64,
-    pub record: Option<Vec<FieldDecl>>,
-    pub arg_types: Option<Vec<Option<Path>>>,
+    pub args: ConstructorArgs,
+}
+
+/// The arguments of a constructor: for each, the path of its type if it
+/// is a type name (none for a constant constructor); or the fields of an
+/// inline record.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConstructorArgs {
+    Tuple(Vec<Option<Path>>),
+    Record(Vec<FieldDecl>),
+}
+
+impl ConstructorDecl {
+    /// The number of arguments (of fields, for an inline record).
+    pub fn arity(&self) -> i64 {
+        match &self.args {
+            ConstructorArgs::Tuple(types) => types.len() as i64,
+            ConstructorArgs::Record(fields) => fields.len() as i64,
+        }
+    }
+
+    pub fn record(&self) -> Option<&[FieldDecl]> {
+        match &self.args {
+            ConstructorArgs::Record(fields) => Some(fields),
+            ConstructorArgs::Tuple(_) => None,
+        }
+    }
+
+    pub fn arg_types(&self) -> Option<Vec<Option<Path>>> {
+        match &self.args {
+            ConstructorArgs::Tuple(types) => Some(types.clone()),
+            ConstructorArgs::Record(_) => None,
+        }
+    }
 }
 
 /// A record field; `is_float`: its type is written float.
@@ -214,7 +243,8 @@ pub enum ModExpr {
     MStruct(Vec<StrItem>),
     MPath(Path),
     /// `param` is None for a generative functor `functor () -> body`.
-    MFunctor { param: Option<Name>, mtype: Option<Box<ModType>>, body: Box<ModExpr> },
+    /// `functor (X : S) -> body`, `(_ : S)`; None for `()`.
+    MFunctor { param: Option<(Name, Box<ModType>)>, body: Box<ModExpr> },
     /// `arg` is None for `func()`
     MApply { func: Box<ModExpr>, arg: Option<Box<ModExpr>> },
     MConstraint { mexpr: Box<ModExpr>, mtype: Box<ModType> },
@@ -227,7 +257,8 @@ pub enum ModType {
     MTPath(Path),
     /// `param` is None for `param_type -> result` and `() -> result` (then
     /// param_type is None too).
-    MTFunctor { param: Option<Name>, param_type: Option<Box<ModType>>, result: Box<ModType> },
+    /// As MFunctor; `S -> result` is `(_ : S) -> result`.
+    MTFunctor { param: Option<(Name, Box<ModType>)>, result: Box<ModType> },
     /// `with module M.N = P` (or `:=`, destructive): (path, destructive)
     MTWith { mtype: Box<ModType>, modules: Vec<(Path, bool)> },
     MTTypeOf(Box<ModExpr>),

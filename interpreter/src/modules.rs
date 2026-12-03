@@ -274,17 +274,14 @@ impl Interp {
                 Ok(Module::structure(exports))
             }
             ModExpr::MPath(names) => Ok(module_path(env, names)),
-            ModExpr::MFunctor { param, mtype, body } => {
-                let param_sig = match mtype {
-                    Some(t) => eval_module_type(t, env),
-                    None => None,
-                };
+            ModExpr::MFunctor { param, body } => {
+                let param_sig = param.as_ref().and_then(|(_, t)| eval_module_type(t, env));
                 let body_path = match (path, param) {
-                    (Some(p), Some(x)) => Some([p, b"(", x, b")"].concat().into()),
+                    (Some(p), Some((x, _))) => Some([p, b"(", x, b")"].concat().into()),
                     _ => None,
                 };
                 Ok(Rc::new(Module::Functor(Functor {
-                    param: param.clone(),
+                    param: param.as_ref().map(|(x, _)| x.clone()),
                     param_sig,
                     body,
                     env: env.clone(),
@@ -323,13 +320,10 @@ pub fn eval_module_type(mtype: &'static ModType, env: &Rc<Env>) -> Option<Rc<Mod
     match mtype {
         ModType::MTSig(items) => Some(eval_signature(items, env)),
         ModType::MTPath(names) => env_lookup_in(env, Ns::ModType, &join_path_bytes(names)).module(),
-        ModType::MTFunctor { param, param_type, result } => {
-            let param_sig = match param_type {
-                Some(t) => eval_module_type(t, env),
-                None => None,
-            };
+        ModType::MTFunctor { param, result } => {
+            let param_sig = param.as_ref().and_then(|(_, t)| eval_module_type(t, env));
             let mut env = env.clone();
-            if let (Some(p), Some(sig)) = (param, &param_sig)
+            if let (Some((p, _)), Some(sig)) = (param, &param_sig)
                 && &**p != b"_" && matches!(**sig, Module::Signature(_)) {
                     env = env1(key(Ns::Module, p), Entry::Module(sig.clone()), &env);
                 }
@@ -516,7 +510,7 @@ fn includes_of_paths(items: &[StrItem]) -> bool {
 fn add_constructors(vars: &mut Table, decls: Option<&[ConstructorDecl]>) {
     for decl in decls.into_iter().flatten() {
         vars.set(key(Ns::Constructor, &decl.name), Entry::Null);
-        for f in decl.record.iter().flatten() {
+        for f in decl.record().into_iter().flatten() {
             vars.set(key(Ns::Field, &f.name), Entry::Null);
         }
     }
@@ -546,7 +540,7 @@ pub fn coerce(m: &Rc<Module>, sig: Option<&Rc<Module>>) -> Rc<Module> {
             continue;
         }
         let Some(component) = mvars.get(k) else {
-            fatal(format!("the module has no component {}{}", ns_name_of(ns), crate::interp::show(key_name(k))))
+            fatal(format!("the module has no component {}{}", ns_name_of(ns), crate::lexer::show(key_name(k))))
         };
         if ns == Ns::Module as u8 {
             let Entry::Module(c) = component else { fatal("a module was expected") };

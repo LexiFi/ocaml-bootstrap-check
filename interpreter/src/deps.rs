@@ -62,8 +62,8 @@ pub fn free_module_names(strs: &[StrItem], sigs: &[SigItem]) -> Vec<Name> {
             Node::ModExpr(m) => match m {
                 ModExpr::MStruct(items) => stack.extend(items.iter().map(Node::Str)),
                 ModExpr::MPath(path) => names.add(&path[0]),
-                ModExpr::MFunctor { mtype, body, .. } => {
-                    if let Some(t) = mtype {
+                ModExpr::MFunctor { param, body } => {
+                    if let Some((_, t)) = param {
                         stack.push(Node::ModType(t));
                     }
                     stack.push(Node::ModExpr(body));
@@ -82,9 +82,9 @@ pub fn free_module_names(strs: &[StrItem], sigs: &[SigItem]) -> Vec<Name> {
             },
             Node::ModType(t) => match t {
                 ModType::MTSig(items) => stack.extend(items.iter().map(Node::Sig)),
-                ModType::MTFunctor { param_type, result, .. } => {
-                    if let Some(p) = param_type {
-                        stack.push(Node::ModType(p));
+                ModType::MTFunctor { param, result } => {
+                    if let Some((_, t)) = param {
+                        stack.push(Node::ModType(t));
                     }
                     stack.push(Node::ModType(result));
                 }

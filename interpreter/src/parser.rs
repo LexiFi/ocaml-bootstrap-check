@@ -370,7 +370,7 @@ fn make_unit() -> Expr {
 type TypeParams = Vec<(Name, bool)>;
 
 /// The parameters of a functor: (name, mtype); None for `()`.
-type FunctorParams = Vec<(Option<Name>, Option<ModType>)>;
+type FunctorParams = Vec<Option<(Name, Box<ModType>)>>;
 
 // -- The parser --
 
@@ -491,7 +491,12 @@ impl Parser {
 
     /// Skip attributes `[@...]` (of an expression, a pattern, a type...).
     fn skip_attributes(&mut self) -> Res<()> {
-        while self.kind(0) == Kind::LBRACKETAT {
+        self.skip_all(Kind::LBRACKETAT)
+    }
+
+    /// Skip the balanced groups that start with `opening`.
+    fn skip_all(&mut self, opening: Kind) -> Res<()> {
+        while self.kind(0) == opening {
             self.skip_balanced()?;
         }
         Ok(())
@@ -516,10 +521,7 @@ impl Parser {
 
     /// Skip attributes `[@@...]` (of an item of a structure or signature).
     fn skip_item_attributes(&mut self) -> Res<()> {
-        while self.kind(0) == Kind::LBRACKETATAT {
-            self.skip_balanced()?;
-        }
-        Ok(())
+        self.skip_all(Kind::LBRACKETATAT)
     }
 
     fn parse_ident(&mut self) -> Res<Name> {
@@ -562,13 +564,22 @@ impl Parser {
     /// Structure items, up to the token `end` (not consumed): a whole
     /// implementation file, or the contents of `struct ... end`.
     fn parse_structure(&mut self, end: Kind) -> Res<Vec<StrItem>> {
+        self.parse_items(end, |p, items| {
+            items.push(p.parse_structure_item()?);
+            Ok(())
+        })
+    }
+
+    /// The items of a structure or signature, up to `end`, each parsed by
+    /// `item` (which adds it to the items), with `;;` between them.
+    fn parse_items<T>(&mut self, end: Kind, item: impl Fn(&mut Self, &mut Vec<T>) -> Res<()>) -> Res<Vec<T>> {
         let mut items = vec![];
         loop {
             while self.accepts(Kind::SEMISEMI) {}
             if self.kind(0) == end {
                 return Ok(items);
             }
-            items.push(self.parse_structure_item()?);
+            item(self, &mut items)?;
         }
     }
 
@@ -939,21 +950,42 @@ impl Parser {
         false
     }
 
-    /// Is there a field label `f` or `M.N.f` at offset i?
-    fn at_field_label(&self, mut i: usize) -> bool {
-        while self.kind(i) == Kind::UIDENT && self.kind(i + 1) == Kind::DOT {
-            i += 2;
+    /// The number of tokens of a module prefix `M.N.` at offset i.
+    fn module_prefix_len(&self, i: usize) -> usize {
+        let mut n = 0;
+        while self.kind(i + n) == Kind::UIDENT && self.kind(i + n + 1) == Kind::DOT {
+            n += 2;
         }
-        self.kind(i) == Kind::LIDENT
+        n
+    }
+
+    /// A module prefix `M.N.` (perhaps empty): the names.
+    fn parse_module_prefix(&mut self) -> Vec<Name> {
+        let mut names = vec![];
+        while self.kind(0) == Kind::UIDENT && self.kind(1) == Kind::DOT {
+            names.push(value(&self.advance()));
+            self.advance();
+        }
+        names
+    }
+
+    /// After `M` (in `names`): `.N.P`, the rest of a module path.
+    fn parse_module_path_rest(&mut self, mut names: Vec<Name>) -> Vec<Name> {
+        while self.kind(0) == Kind::DOT && self.kind(1) == Kind::UIDENT {
+            self.advance();
+            names.push(value(&self.advance()));
+        }
+        names
+    }
+
+    /// Is there a field label `f` or `M.N.f` at offset i?
+    fn at_field_label(&self, i: usize) -> bool {
+        self.kind(i + self.module_prefix_len(i)) == Kind::LIDENT
     }
 
     /// `f` or `M.N.f`: the (dotted) name.
     fn parse_field_label(&mut self) -> Res<Name> {
-        let mut names = vec![];
-        while self.kind(0) == Kind::UIDENT {
-            names.push(value(&self.advance()));
-            self.expect(Kind::DOT)?;
-        }
+        let mut names = self.parse_module_prefix();
         names.push(value(&self.expect(Kind::LIDENT)?));
         Ok(dotted(&names))
     }
@@ -1125,10 +1157,7 @@ impl Parser {
     /// After `{`: `f1 = e1; ...}` or `e with f1 = e1; ...}`. A field
     /// without `= e` stands for `f = f` (punning).
     fn parse_record_expr(&mut self) -> Res<Expr> {
-        let mut i = 0;
-        while self.kind(i) == Kind::UIDENT && self.kind(i + 1) == Kind::DOT {
-            i += 2;
-        }
+        let i = self.module_prefix_len(0);
         let after = self.kind(i + 1);
         let mut base = None;
         if !(self.kind(i) == Kind::LIDENT && matches!(after, Kind::EQUAL | Kind::SEMI | Kind::RBRACE | Kind::COLON)) {
@@ -1331,23 +1360,14 @@ impl Parser {
     /// `f = fun p1 ... pn -> e`).
     fn parse_let_binding(&mut self) -> Res<Binding> {
         let pat = self.parse_pattern()?;
-        
-        let binding = if matches!(pat.desc, PatDesc::PVar { .. }) && self.kind(0) != Kind::EQUAL && self.kind(0) != Kind::COLON {
-            let params = self.parse_params()?;
-            let typ = self.parse_optional_type_annotation()?;
-            self.expect(Kind::EQUAL)?;
-            let mut body = self.parse_seq_expr()?;
-            annotate(&mut body, &typ);
-            Binding { pat, expr: make_fun(params, body) }
-        } else {
-            let typ = self.parse_optional_type_annotation()?;
-            self.expect(Kind::EQUAL)?;
-            let mut expr = self.parse_seq_expr()?;
-            annotate(&mut expr, &typ);
-            Binding { pat, expr }
-        };
+        let function = matches!(pat.desc, PatDesc::PVar { .. }) && !matches!(self.kind(0), Kind::EQUAL | Kind::COLON);
+        let params = if function { self.parse_params()? } else { vec![] };
+        let typ = self.parse_optional_type_annotation()?;
+        self.expect(Kind::EQUAL)?;
+        let mut expr = self.parse_seq_expr()?;
+        annotate(&mut expr, &typ);
         self.skip_item_attributes()?;
-        Ok(binding)
+        Ok(Binding { pat, expr: if function { make_fun(params, expr) } else { expr } })
     }
 
     /// `: t`, `: 'a. t`, `: type a. t`, `:> t` or `: t :> u`, if present;
@@ -1439,44 +1459,50 @@ impl Parser {
             pat = Pat { desc: PatDesc::PAlias { pat: Box::new(pat), name: alias }, loc: location(&start) };
             // The alias may be the left operand of a looser operator:
             // `p as x :: l`, `p as x, q`, `p as x | q`.
-            loop {
-                if self.accepts(Kind::COLONCOLON) {
-                    let tail = self.parse_cons_pattern()?;
-                    pat = make_pconstruct(name(b"::"), Some(make_ptuple2(pat, tail, None)), location(&start));
-                } else if self.accepts(Kind::COMMA) {
-                    let mut items = vec![pat];
-                    items.extend(self.parse_tuple_pattern_items()?);
-                    pat = Pat { desc: PatDesc::PTuple(items), loc: location(&start) };
-                } else if self.accepts(Kind::BAR) {
-                    let right = self.parse_tuple_pattern()?;
-                    pat = make_por(pat, right, location(&start));
-                } else {
-                    break;
-                }
-            }
+            let cons = self.cons_pattern_after(pat, &start)?;
+            let tuple = self.tuple_pattern_after(cons, &start)?;
+            pat = self.or_pattern_after(tuple, &start)?;
+        }
+        Ok(pat)
+    }
+
+    /// The patterns of the levels of `|`, `,` and `::`, whose first operand
+    /// (starting at `start`) is `pat`.
+    fn or_pattern_after(&mut self, mut pat: Pat, start: &Token) -> Res<Pat> {
+        while self.accepts(Kind::BAR) {
+            let right = self.parse_tuple_pattern()?;
+            pat = make_por(pat, right, location(start));
+        }
+        Ok(pat)
+    }
+
+    fn tuple_pattern_after(&mut self, pat: Pat, start: &Token) -> Res<Pat> {
+        if self.accepts(Kind::COMMA) {
+            let mut items = vec![pat];
+            items.extend(self.parse_tuple_pattern_items()?);
+            return Ok(Pat { desc: PatDesc::PTuple(items), loc: location(start) });
+        }
+        Ok(pat)
+    }
+
+    fn cons_pattern_after(&mut self, pat: Pat, start: &Token) -> Res<Pat> {
+        if self.accepts(Kind::COLONCOLON) {
+            let tail = self.parse_cons_pattern()?;
+            return Ok(make_pconstruct(name(b"::"), Some(make_ptuple2(pat, tail, None)), location(start)));
         }
         Ok(pat)
     }
 
     fn parse_or_pattern(&mut self) -> Res<Pat> {
         let start = self.peek(0).clone();
-        let mut pat = self.parse_tuple_pattern()?;
-        while self.accepts(Kind::BAR) {
-            let right = self.parse_tuple_pattern()?;
-            pat = make_por(pat, right, location(&start));
-        }
-        Ok(pat)
+        let pat = self.parse_tuple_pattern()?;
+        self.or_pattern_after(pat, &start)
     }
 
     fn parse_tuple_pattern(&mut self) -> Res<Pat> {
         let start = self.peek(0).clone();
         let pat = self.parse_tuple_pattern_component()?;
-        if self.accepts(Kind::COMMA) {
-            let mut items = vec![pat];
-            items.extend(self.parse_tuple_pattern_items()?);
-            return Ok(Pat { desc: PatDesc::PTuple(items), loc: location(&start) });
-        }
-        Ok(pat)
+        self.tuple_pattern_after(pat, &start)
     }
 
     /// The patterns after the first comma of a tuple pattern.
@@ -1509,11 +1535,7 @@ impl Parser {
     fn parse_cons_pattern(&mut self) -> Res<Pat> {
         let start = self.peek(0).clone();
         let pat = self.parse_constructor_pattern()?;
-        if self.accepts(Kind::COLONCOLON) {
-            let tail = self.parse_cons_pattern()?;
-            return Ok(make_pconstruct(name(b"::"), Some(make_ptuple2(pat, tail, None)), location(&start)));
-        }
-        Ok(pat)
+        self.cons_pattern_after(pat, &start)
     }
 
     fn at_constructor_argument(&self) -> bool {
@@ -1552,14 +1574,8 @@ impl Parser {
 
     /// Are we at `M.N.(`, `M.N.{`, `M.N.[` or `M.N.[|` in a pattern?
     fn at_pattern_local_open(&self) -> bool {
-        let mut i = 0;
-        while self.kind(i) == Kind::UIDENT && self.kind(i + 1) == Kind::DOT {
-            if matches!(self.kind(i + 2), Kind::LPAREN | Kind::LBRACE | Kind::LBRACKET | Kind::LBRACKETBAR) {
-                return true;
-            }
-            i += 2;
-        }
-        false
+        let n = self.module_prefix_len(0);
+        n > 0 && matches!(self.kind(n), Kind::LPAREN | Kind::LBRACE | Kind::LBRACKET | Kind::LBRACKETBAR)
     }
 
     fn parse_simple_pattern(&mut self) -> Res<Pat> {
@@ -1572,11 +1588,7 @@ impl Parser {
             Kind::UIDENT => {
                 self.pos -= 1;
                 if self.at_pattern_local_open() {
-                    let mut names = vec![];
-                    while self.kind(0) == Kind::UIDENT {
-                        names.push(value(&self.advance()));
-                        self.expect(Kind::DOT)?;
-                    }
+                    let names = self.parse_module_prefix();
                     let p = self.parse_simple_pattern()?;
                     let desc = PatDesc::PLocalOpen { mexpr: Box::new(ModExpr::MPath(path(names))), pat: Box::new(p) };
                     return Ok(pat(desc, loc));
@@ -1985,12 +1997,8 @@ impl Parser {
 
     /// `C` or `M.N.C`: the name, with dots.
     fn parse_constructor_path(&mut self) -> Res<Name> {
-        let mut names = vec![value(&self.expect(Kind::UIDENT)?)];
-        while self.kind(0) == Kind::DOT && self.kind(1) == Kind::UIDENT {
-            self.advance();
-            names.push(value(&self.advance()));
-        }
-        Ok(dotted(&names))
+        let first = value(&self.expect(Kind::UIDENT)?);
+        Ok(dotted(&self.parse_module_path_rest(vec![first])))
     }
 
     /// One type parameter: variance, then `'a` or `_`.
@@ -2080,33 +2088,26 @@ impl Parser {
             }
         };
         self.skip_attributes()?;
-        let mut decl = ConstructorDecl { name, arity: 0, record: None, arg_types: None };
+        let mut args = ConstructorArgs::Tuple(vec![]);
         if self.accepts(Kind::OF) {
-            self.parse_constructor_arguments(&mut decl)?;
+            args = self.parse_constructor_arguments()?;
         } else if self.accepts(Kind::COLON) {
             // GADT syntax: C : [ 'a. ] args -> result, or C : result
             self.skip_type_binder();
-            self.parse_constructor_arguments(&mut decl)?;
+            let before_arrow = self.parse_constructor_arguments()?;
             if self.accepts(Kind::MINUSGREATER) {
                 self.parse_core_type()?;
-            } else {
-                // it was the result type
-                decl.arity = 0;
-                decl.record = None;
+                args = before_arrow;
             }
         }
         self.skip_attributes()?;
-        Ok(decl)
+        Ok(ConstructorDecl { name, args })
     }
 
-    /// `t1 * ... * tn` or `{ fields }`: sets the arity (and record) of
-    /// decl.
-    fn parse_constructor_arguments(&mut self, decl: &mut ConstructorDecl) -> Res<()> {
+    /// `t1 * ... * tn` or `{ fields }`.
+    fn parse_constructor_arguments(&mut self) -> Res<ConstructorArgs> {
         if self.kind(0) == Kind::LBRACE {
-            let record = self.parse_record_declaration()?;
-            decl.arity = record.len() as i64;
-            decl.record = Some(record);
-            return Ok(());
+            return Ok(ConstructorArgs::Record(self.parse_record_declaration()?));
         }
         let mut arg_types = vec![];
         loop {
@@ -2117,9 +2118,7 @@ impl Parser {
                 break;
             }
         }
-        decl.arity = arg_types.len() as i64;
-        decl.arg_types = Some(arg_types);
-        Ok(())
+        Ok(ConstructorArgs::Tuple(arg_types))
     }
 
     /// `{ [mutable] f1 : t1; ... }`: the fields.
@@ -2170,20 +2169,20 @@ impl Parser {
         Ok(functor_expr(params, mexpr))
     }
 
-    /// `(X : S)`, `(_ : S)` or `()`, any number: (name, mtype) for each;
+    /// `(X : S)`, `(_ : S)` or `()`, any number: (name, mtype) for each,
     /// None for `()`.
     fn parse_functor_params(&mut self) -> Res<FunctorParams> {
         let mut params = vec![];
         while self.kind(0) == Kind::LPAREN {
             self.advance();
             if self.accepts(Kind::RPAREN) {
-                params.push((None, None));
+                params.push(None);
                 continue;
             }
             let name = if self.accepts(Kind::UNDERSCORE) { name(b"_") } else { value(&self.expect(Kind::UIDENT)?) };
             self.expect(Kind::COLON)?;
             let mtype = self.parse_module_type()?;
-            params.push((Some(name), Some(mtype)));
+            params.push(Some((name, Box::new(mtype))));
             self.expect(Kind::RPAREN)?;
         }
         Ok(params)
@@ -2199,14 +2198,7 @@ impl Parser {
                 self.expect(Kind::END)?;
                 ModExpr::MStruct(items)
             }
-            Kind::UIDENT => {
-                let mut names = vec![value(&tok)];
-                while self.kind(0) == Kind::DOT && self.kind(1) == Kind::UIDENT {
-                    self.advance();
-                    names.push(value(&self.advance()));
-                }
-                ModExpr::MPath(path(names))
-            }
+            Kind::UIDENT => ModExpr::MPath(path(self.parse_module_path_rest(vec![value(&tok)]))),
             Kind::FUNCTOR => {
                 self.skip_attributes()?;
                 let params = self.parse_functor_params()?;
@@ -2226,13 +2218,7 @@ impl Parser {
                     self.expect(Kind::RPAREN)?;
                     ModExpr::MUnpack(Box::new(e))
                 } else {
-                    let mut mexpr = self.parse_module_expr()?;
-                    if self.accepts(Kind::COLON) {
-                        let mtype = self.parse_module_type()?;
-                        mexpr = ModExpr::MConstraint { mexpr: Box::new(mexpr), mtype: Box::new(mtype) };
-                    }
-                    self.expect(Kind::RPAREN)?;
-                    mexpr
+                    self.parse_parenthesized_module_expr()?
                 }
             }
             _ => {
@@ -2243,19 +2229,21 @@ impl Parser {
         // functor applications: F(X)(Y), F()
         while self.kind(0) == Kind::LPAREN {
             self.advance();
-            let mut arg = None;
-            if !self.accepts(Kind::RPAREN) {
-                let mut a = self.parse_module_expr()?;
-                if self.accepts(Kind::COLON) {
-                    let mtype = self.parse_module_type()?;
-                    a = ModExpr::MConstraint { mexpr: Box::new(a), mtype: Box::new(mtype) };
-                }
-                self.expect(Kind::RPAREN)?;
-                arg = Some(Box::new(a));
-            }
+            let arg = if self.accepts(Kind::RPAREN) { None } else { Some(Box::new(self.parse_parenthesized_module_expr()?)) };
             mexpr = ModExpr::MApply { func: Box::new(mexpr), arg };
         }
         self.skip_attributes()?;
+        Ok(mexpr)
+    }
+
+    /// After `(`: `mexpr)` or `mexpr : mtype)`.
+    fn parse_parenthesized_module_expr(&mut self) -> Res<ModExpr> {
+        let mut mexpr = self.parse_module_expr()?;
+        if self.accepts(Kind::COLON) {
+            let mtype = self.parse_module_type()?;
+            mexpr = ModExpr::MConstraint { mexpr: Box::new(mexpr), mtype: Box::new(mtype) };
+        }
+        self.expect(Kind::RPAREN)?;
         Ok(mexpr)
     }
 
@@ -2270,16 +2258,11 @@ impl Parser {
     /// `functor (X : S) -> mt`, `(X : S) -> mt`, `mt -> mt`, `mt with ...`,
     /// `sig ... end`, `S`, `module type of mexpr`.
     fn parse_module_type(&mut self) -> Res<ModType> {
-        if self.accepts(Kind::FUNCTOR) {
-            let params = self.parse_functor_params()?;
-            self.expect(Kind::MINUSGREATER)?;
-            let result = self.parse_module_type()?;
-            return Ok(functor_type(params, result));
-        }
-        if self.kind(0) == Kind::LPAREN
-            && (self.kind(1) == Kind::RPAREN
-                || ((self.kind(1) == Kind::UIDENT || self.kind(1) == Kind::UNDERSCORE) && self.kind(2) == Kind::COLON))
-        {
+        let at_params = |p: &Self| {
+            p.kind(0) == Kind::LPAREN
+                && (p.kind(1) == Kind::RPAREN || (matches!(p.kind(1), Kind::UIDENT | Kind::UNDERSCORE) && p.kind(2) == Kind::COLON))
+        };
+        if self.accepts(Kind::FUNCTOR) || at_params(self) {
             let params = self.parse_functor_params()?;
             self.expect(Kind::MINUSGREATER)?;
             let result = self.parse_module_type()?;
@@ -2288,7 +2271,7 @@ impl Parser {
         let mtype = self.parse_module_type_with()?;
         if self.accepts(Kind::MINUSGREATER) {
             let result = self.parse_module_type()?;
-            return Ok(ModType::MTFunctor { param: None, param_type: Some(Box::new(mtype)), result: Box::new(result) });
+            return Ok(ModType::MTFunctor { param: Some((name(b"_"), Box::new(mtype))), result: Box::new(result) });
         }
         Ok(mtype)
     }
@@ -2380,14 +2363,7 @@ impl Parser {
 
     /// Signature items up to the token `end` (not consumed).
     fn parse_signature(&mut self, end: Kind) -> Res<Vec<SigItem>> {
-        let mut items = vec![];
-        loop {
-            while self.accepts(Kind::SEMISEMI) {}
-            if self.kind(0) == end {
-                return Ok(items);
-            }
-            self.parse_signature_item(&mut items)?;
-        }
+        self.parse_items(end, Self::parse_signature_item)
     }
 
     /// A signature item, added to `items` (several for `module rec`, none
@@ -2547,16 +2523,16 @@ fn split_exception_cases(cases: Vec<Case>) -> (Vec<Case>, Option<Vec<Case>>) {
 
 /// `functor (X1 : S1) ... (Xn : Sn) -> body`, from the parameters.
 fn functor_expr(params: FunctorParams, mut body: ModExpr) -> ModExpr {
-    for (param, mtype) in params.into_iter().rev() {
-        body = ModExpr::MFunctor { param, mtype: mtype.map(Box::new), body: Box::new(body) };
+    for param in params.into_iter().rev() {
+        body = ModExpr::MFunctor { param, body: Box::new(body) };
     }
     body
 }
 
 /// The module type `functor (X1 : S1) ... (Xn : Sn) -> result`.
 fn functor_type(params: FunctorParams, mut result: ModType) -> ModType {
-    for (param, param_type) in params.into_iter().rev() {
-        result = ModType::MTFunctor { param, param_type: param_type.map(Box::new), result: Box::new(result) };
+    for param in params.into_iter().rev() {
+        result = ModType::MTFunctor { param, result: Box::new(result) };
     }
     result
 }
@@ -2682,64 +2658,13 @@ fn unary_operator(k: Kind, arg: Expr) -> Expr {
 
 // -- Literals --
 
-/// The runtime's parse_intnat (runtime/ints.c): optional
-/// sign, optional 0x/0o/0b/0u prefix, digits and underscores. Decimal
-/// numbers must fit in a signed `nbits`-bit integer; the others in an
-/// unsigned one.
+/// The runtime's parse_intnat (runtime/ints.c): optional sign, optional
+/// 0x/0o/0b/0u prefix, digits and underscores. Decimal numbers must fit in
+/// a signed `nbits`-bit integer; the others in an unsigned one, which
+/// wraps.
 fn parse_intnat(s: &[u8], nbits: u32) -> Option<i64> {
-    let at = |i: usize| s.get(i).copied().unwrap_or(0);
-    let mut i = 0;
-    let mut negative = false;
-    if at(i) == b'-' {
-        negative = true;
-        i = 1;
-    } else if at(i) == b'+' {
-        i = 1;
-    }
-    let mut base = 10;
-    let mut is_signed = true;
-    if at(i) == b'0' && at(i + 1) != 0 && b"xXoObBuU".contains(&at(i + 1)) {
-        base = match at(i + 1) | 0x20 {
-            b'x' => 16,
-            b'o' => 8,
-            b'b' => 2,
-            _ => 10,
-        };
-        is_signed = false;
-        i += 2;
-    }
-    // The first character must be a digit; then digits or underscores.
-    if at(i) == 0 || at(i) == b'_' {
-        return None;
-    }
-    let mut res: u64 = 0;
-    for &c in &s[i..] {
-        if c == b'_' {
-            continue;
-        }
-        let d = match c {
-            b'0'..=b'9' => (c - b'0') as u64,
-            _ if (c | 0x20).is_ascii_lowercase() => ((c | 0x20) - b'a' + 10) as u64,
-            _ => 99,
-        };
-        if d >= base {
-            return None;
-        }
-        // over 64 bits
-        if res > (u64::MAX - d) / base {
-            return None;
-        }
-        res = res * base + d;
-    }
-    if is_signed {
-        let limit = 1u64 << (nbits - 1);
-        if res > limit || (!negative && res == limit) {
-            return None;
-        }
-    } else if nbits < 64 && res >= 1u64 << nbits {
-        return None;
-    }
-    Some(wrap(if negative { res.wrapping_neg() } else { res }, nbits))
+    let n = crate::runtime::ints::parse_intnat(s, nbits, "").ok()?;
+    Some(wrap(n as u64, nbits))
 }
 
 /// The value of an integer literal, as the compiler computes it (Misc.
@@ -2963,7 +2888,9 @@ fn annotate_pattern(p: &mut Pat, path: &Option<Path>) {
 }
 
 /// If the tokens of a type are `[params] M.N.t` (and nothing else), the
-/// path of the type constructor ("M", "N", "t").
+/// path of the type constructor ("M", "N", "t"). (Not the type_head of the
+/// type, which is also that of `(a * b) t`: this decides which types the
+/// disambiguation of constructors and fields knows.)
 fn type_name(tokens: &[Token]) -> Option<Path> {
     let last = tokens.last()?;
     if last.kind != Kind::LIDENT {

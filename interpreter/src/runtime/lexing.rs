@@ -42,16 +42,12 @@ struct Engine<'a> {
 impl Engine<'_> {
     /// Short(tbl->field, n)
     fn short(&self, field: usize, n: i64) -> i64 {
-        let s = self.rt.heap.bytes(self.rt.heap.field(self.tbl, field));
-        let n = n as usize;
-        i16::from_le_bytes([s[2 * n], s[2 * n + 1]]) as i64
+        self.rt.heap.short(self.rt.heap.field(self.tbl, field), n) as i64
     }
 
     /// UShort(tbl->field, n)
     fn ushort(&self, field: usize, n: i64) -> usize {
-        let s = self.rt.heap.bytes(self.rt.heap.field(self.tbl, field));
-        let n = n as usize;
-        u16::from_le_bytes([s[2 * n], s[2 * n + 1]]) as usize
+        self.rt.heap.short(self.rt.heap.field(self.tbl, field), n) as u16 as usize
     }
 
     fn get(&self, field: usize) -> Value {
@@ -175,7 +171,7 @@ fn lex_engine(rt: &mut Runtime, a: &[Value], new: bool) -> Res<Value> {
     Engine { rt, tbl: a[0], lexbuf: a[2] }.run_engine(a[1].int(), new)
 }
 
-pub const PRIMITIVES: &[(&str, Prim)] = &[
+pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_lex_engine", |rt, a| lex_engine(rt, a, false)),
     ("caml_new_lex_engine", |rt, a| lex_engine(rt, a, true)),
-];
+]];

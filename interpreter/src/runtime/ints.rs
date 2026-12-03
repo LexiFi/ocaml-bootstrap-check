@@ -75,7 +75,7 @@ fn parse_magnitude(s: &[u8], errmsg: &str) -> Res<(u64, i64, bool)> {
 }
 
 /// parse_intnat: an integer of nbits bits (63, 32 or 64), as an i64.
-fn parse_intnat(s: &[u8], nbits: u32, errmsg: &str) -> Res<i64> {
+pub(crate) fn parse_intnat(s: &[u8], nbits: u32, errmsg: &str) -> Res<i64> {
     let (res, sign, signed) = parse_magnitude(s, errmsg)?;
     if signed {
         // -2^(nbits-1) to 2^(nbits-1) - 1

@@ -2,14 +2,12 @@
 //! (compare.c, hash.c), marshalling to strings (extern.c, intern.c), the
 //! boxed integers (ints.c) and floats (floats.c).
 
+use crate::runtime::alloc::Heap;
 use crate::runtime::fail::{Fail, Res, failwith};
 use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::Value;
 use crate::runtime::{compare, ffi, floats, hash, ints, intern, printf, r#extern};
 
-fn int(v: Value) -> i64 {
-    v.int()
-}
 
 fn bool(b: bool) -> Res<Value> {
     Ok(Value::of_bool(b))
@@ -22,7 +20,7 @@ fn string(rt: &mut Runtime, s: &[u8]) -> Res<Value> {
 // -- Comparison, hashing ------------------------------------------------------------
 
 fn cmp<T: PartialOrd>(a: T, b: T) -> Value {
-    Value::of_int((a > b) as i64 - (a < b) as i64)
+    Value::of_int(compare::cmp(a, b))
 }
 
 const COMPARE: &[(&str, Prim)] = &[
@@ -33,14 +31,14 @@ const COMPARE: &[(&str, Prim)] = &[
     ("caml_lessequal", |rt, a| bool(compare::lessequal(&rt.heap, a[0], a[1])?)),
     ("caml_greaterthan", |rt, a| bool(compare::greaterthan(&rt.heap, a[0], a[1])?)),
     ("caml_greaterequal", |rt, a| bool(compare::greaterequal(&rt.heap, a[0], a[1])?)),
-    ("caml_int_compare", |_, a| Ok(cmp(int(a[0]), int(a[1])))),
+    ("caml_int_compare", |_, a| Ok(cmp(a[0].int(), a[1].int()))),
     // (OCaml >= 5.6) on the 64 bits of the value, tagged (clz), or of the
     // integer, with the bit above it set (ctz) or shifted out (popcount)
     ("caml_int_clz", |_, a| Ok(Value::of_int(a[0].0.leading_zeros() as i64))),
-    ("caml_int_ctz", |_, a| Ok(Value::of_int((int(a[0]) as u64 | 1 << 63).trailing_zeros() as i64))),
-    ("caml_int_popcount", |_, a| Ok(Value::of_int(((int(a[0]) as u64) << 1).count_ones() as i64))),
-    ("caml_hash", |rt, a| Ok(Value::of_int(hash::hash(&rt.heap, int(a[0]), int(a[1]), int(a[2]), a[3])))),
-    ("caml_string_hash", |rt, a| Ok(Value::of_int(hash::string_hash(int(a[0]), rt.heap.bytes(a[1]))))),
+    ("caml_int_ctz", |_, a| Ok(Value::of_int((a[0].int() as u64 | 1 << 63).trailing_zeros() as i64))),
+    ("caml_int_popcount", |_, a| Ok(Value::of_int(((a[0].int() as u64) << 1).count_ones() as i64))),
+    ("caml_hash", |rt, a| Ok(Value::of_int(hash::hash(&rt.heap, a[0].int(), a[1].int(), a[2].int(), a[3])))),
+    ("caml_string_hash", |rt, a| Ok(Value::of_int(hash::string_hash(a[0].int(), rt.heap.bytes(a[1]))))),
 ];
 
 // -- Marshalling to and from strings ----------------------------------------------
@@ -53,7 +51,7 @@ fn output_value_to_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 
 /// caml_output_value_to_buffer(buf, ofs, len, v, flags)
 fn output_value_to_buffer(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let (ofs, len) = (int(a[1]) as usize, int(a[2]) as usize);
+    let (ofs, len) = (a[1].int() as usize, a[2].int() as usize);
     let flags = r#extern::Flags::of_list(&rt.heap, a[4]);
     let s = r#extern::output_value_to_bytes(&rt.heap, a[3], flags)?;
     if s.len() > len {
@@ -65,7 +63,7 @@ fn output_value_to_buffer(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 
 fn input_value_from_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let s = rt.bytes_of(a[0]);
-    intern::input_val_from_bytes(&mut rt.heap, &s, int(a[1]) as usize)
+    intern::input_val_from_bytes(&mut rt.heap, &s, a[1].int() as usize)
 }
 
 /// caml_marshal_data_size(buff, ofs): the size of the data after the 16
@@ -74,7 +72,7 @@ fn marshal_data_size(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     // (Marshal.data_size checked that there are 16 bytes: the C reads the
     // header's lengths from them, and maybe the next bytes, which it does
     // not check; here they are zeros)
-    let mut s = rt.heap.bytes(a[0]).get(int(a[1]) as usize..).unwrap_or(&[]).to_vec();
+    let mut s = rt.heap.bytes(a[0]).get(a[1].int() as usize..).unwrap_or(&[]).to_vec();
     s.resize(s.len().max(32), 0);
     let h = intern::parse_header(&mut intern::Reader::new(&s), "Marshal.data_size")?;
     let total = (h.header_len as u64).checked_add(h.data_len).filter(|&t| t <= (i64::MAX >> 1) as u64 + 20);
@@ -103,71 +101,52 @@ fn divisor<T: Default + PartialEq>(d: T) -> Res<T> {
 
 const INTS: &[(&str, Prim)] = &[
     ("caml_format_int", |rt, a| {
-        let s = ints::format_int(rt.heap.bytes(a[0]), int(a[1]))?;
+        let s = ints::format_int(rt.heap.bytes(a[0]), a[1].int())?;
         string(rt, &s)
     }),
     ("caml_int_of_string", |rt, a| Ok(Value::of_int(ints::int_of_string(rt.heap.bytes(a[0]))?))),
 ];
+
+/// An operation on a boxed integer (read by `get`, boxed by `copy`).
+fn unop<T>(rt: &mut Runtime, x: Value, get: fn(&Heap, Value) -> T, copy: fn(&mut Heap, T) -> Value, f: impl Fn(T) -> T) -> Res<Value> {
+    let r = f(get(&rt.heap, x));
+    Ok(copy(&mut rt.heap, r))
+}
+
+fn binop<T>(rt: &mut Runtime, a: &[Value], get: fn(&Heap, Value) -> T, copy: fn(&mut Heap, T) -> Value, f: impl Fn(T, T) -> Res<T>) -> Res<Value> {
+    let r = f(get(&rt.heap, a[0]), get(&rt.heap, a[1]))?;
+    Ok(copy(&mut rt.heap, r))
+}
 
 /// The primitives of Int32, Int64 and Nativeint: the same operations on
 /// each, on custom blocks.
 macro_rules! boxed_int {
     ($name:ident, $p:literal, $t:ty, $get:ident, $copy:ident, $of_float:path, $format:path, $of_string:path) => {
         const $name: &[(&str, Prim)] = &[
-            (concat!($p, "_neg"), |rt, a| {
-                let r = rt.heap.$get(a[0]).wrapping_neg();
-                Ok(rt.heap.$copy(r))
-            }),
-            (concat!($p, "_add"), |rt, a| {
-                let r = rt.heap.$get(a[0]).wrapping_add(rt.heap.$get(a[1]));
-                Ok(rt.heap.$copy(r))
-            }),
-            (concat!($p, "_sub"), |rt, a| {
-                let r = rt.heap.$get(a[0]).wrapping_sub(rt.heap.$get(a[1]));
-                Ok(rt.heap.$copy(r))
-            }),
-            (concat!($p, "_mul"), |rt, a| {
-                let r = rt.heap.$get(a[0]).wrapping_mul(rt.heap.$get(a[1]));
-                Ok(rt.heap.$copy(r))
-            }),
-            (concat!($p, "_div"), |rt, a| {
-                let r = rt.heap.$get(a[0]).wrapping_div(divisor(rt.heap.$get(a[1]))?);
-                Ok(rt.heap.$copy(r))
-            }),
-            (concat!($p, "_mod"), |rt, a| {
-                let r = rt.heap.$get(a[0]).wrapping_rem(divisor(rt.heap.$get(a[1]))?);
-                Ok(rt.heap.$copy(r))
-            }),
-            (concat!($p, "_and"), |rt, a| {
-                let r = rt.heap.$get(a[0]) & rt.heap.$get(a[1]);
-                Ok(rt.heap.$copy(r))
-            }),
-            (concat!($p, "_or"), |rt, a| {
-                let r = rt.heap.$get(a[0]) | rt.heap.$get(a[1]);
-                Ok(rt.heap.$copy(r))
-            }),
-            (concat!($p, "_xor"), |rt, a| {
-                let r = rt.heap.$get(a[0]) ^ rt.heap.$get(a[1]);
-                Ok(rt.heap.$copy(r))
-            }),
+            (concat!($p, "_neg"), |rt, a| unop(rt, a[0], Heap::$get, Heap::$copy, |x: $t| x.wrapping_neg())),
+            (concat!($p, "_add"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_add(y)))),
+            (concat!($p, "_sub"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_sub(y)))),
+            (concat!($p, "_mul"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_mul(y)))),
+            (concat!($p, "_div"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_div(divisor(y)?)))),
+            (concat!($p, "_mod"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_rem(divisor(y)?)))),
+            (concat!($p, "_and"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x & y))),
+            (concat!($p, "_or"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x | y))),
+            (concat!($p, "_xor"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x ^ y))),
             // (the count masked, as x86-64's shifts do)
             (concat!($p, "_shift_left"), |rt, a| {
-                let r = rt.heap.$get(a[0]).wrapping_shl(int(a[1]) as u32);
-                Ok(rt.heap.$copy(r))
+                let n = a[1].int() as u32;
+                unop(rt, a[0], Heap::$get, Heap::$copy, |x: $t| x.wrapping_shl(n))
             }),
             (concat!($p, "_shift_right"), |rt, a| {
-                let r = rt.heap.$get(a[0]).wrapping_shr(int(a[1]) as u32);
-                Ok(rt.heap.$copy(r))
+                let n = a[1].int() as u32;
+                unop(rt, a[0], Heap::$get, Heap::$copy, |x: $t| x.wrapping_shr(n))
             }),
             (concat!($p, "_shift_right_unsigned"), |rt, a| {
-                let r = (rt.heap.$get(a[0]) as <$t as Unsigned>::U).wrapping_shr(int(a[1]) as u32) as $t;
-                Ok(rt.heap.$copy(r))
+                let n = a[1].int() as u32;
+                unop(rt, a[0], Heap::$get, Heap::$copy, |x: $t| (x as <$t as Unsigned>::U).wrapping_shr(n) as $t)
             }),
-            (concat!($p, "_bswap"), |rt, a| {
-                let r = rt.heap.$get(a[0]).swap_bytes();
-                Ok(rt.heap.$copy(r))
-            }),
-            (concat!($p, "_of_int"), |rt, a| Ok(rt.heap.$copy(int(a[0]) as $t))),
+            (concat!($p, "_bswap"), |rt, a| unop(rt, a[0], Heap::$get, Heap::$copy, |x: $t| x.swap_bytes())),
+            (concat!($p, "_of_int"), |rt, a| Ok(rt.heap.$copy(a[0].int() as $t))),
             (concat!($p, "_to_int"), |rt, a| Ok(Value::of_int(rt.heap.$get(a[0]) as i64))),
             (concat!($p, "_of_float"), |rt, a| {
                 let r = $of_float(rt.double(a[0])) as $t;
@@ -200,36 +179,9 @@ impl Unsigned for i64 {
     type U = u64;
 }
 
-boxed_int!(
-    INT32,
-    "caml_int32",
-    i32,
-    int32_val,
-    copy_int32,
-    ints::int32_of_float,
-    ints::int32_format,
-    ints::int32_of_string
-);
-boxed_int!(
-    INT64,
-    "caml_int64",
-    i64,
-    int64_val,
-    copy_int64,
-    ints::int64_of_float,
-    ints::int64_format,
-    ints::int64_of_string
-);
-boxed_int!(
-    NATIVEINT,
-    "caml_nativeint",
-    i64,
-    nativeint_val,
-    copy_nativeint,
-    ints::int64_of_float,
-    ints::nativeint_format,
-    ints::nativeint_of_string
-);
+boxed_int!(INT32, "caml_int32", i32, int32_val, copy_int32, ints::int32_of_float, ints::int32_format, ints::int32_of_string);
+boxed_int!(INT64, "caml_int64", i64, int64_val, copy_int64, ints::int64_of_float, ints::int64_format, ints::int64_of_string);
+boxed_int!(NATIVEINT, "caml_nativeint", i64, nativeint_val, copy_nativeint, ints::int64_of_float, ints::nativeint_format, ints::nativeint_of_string);
 
 const INT_CONVERSIONS: &[(&str, Prim)] = &[
     ("caml_int32_bits_of_float", |rt, a| {
@@ -274,7 +226,7 @@ const INT_CONVERSIONS: &[(&str, Prim)] = &[
     }),
     // (Bswap16: of an int, its low 16 bits)
     ("caml_bswap16", |_, a| {
-        let x = int(a[0]);
+        let x = a[0].int();
         Ok(Value::of_int(((x & 0x00FF) << 8) | ((x & 0xFF00) >> 8)))
     }),
 ];
@@ -319,14 +271,14 @@ const FLOATS: &[(&str, Prim)] = &[
         string(rt, &s)
     }),
     ("caml_hexstring_of_float", |rt, a| {
-        let s = floats::hexstring_of_float(rt.double(a[0]), int(a[1]), int(a[2]) as u8);
+        let s = floats::hexstring_of_float(rt.double(a[0]), a[1].int(), a[2].int() as u8);
         string(rt, s.as_bytes())
     }),
     ("caml_float_of_string", |rt, a| {
         let d = floats::float_of_string(rt.heap.bytes(a[0]))?;
         Ok(rt.box_double(d))
     }),
-    ("caml_float_of_int", |rt, a| Ok(rt.box_double(int(a[0]) as f64))),
+    ("caml_float_of_int", |rt, a| Ok(rt.box_double(a[0].int() as f64))),
     ("caml_int_of_float", |rt, a| Ok(Value::of_int(ints::int_of_float(rt.double(a[0]))))),
     float1!("caml_neg_float", |x| -x),
     float1!("caml_abs_float", f64::abs),
@@ -384,7 +336,7 @@ const FLOATS: &[(&str, Prim)] = &[
     }),
     ("caml_ldexp_float", |rt, a| {
         // (the exponent as Int_val gives it: its low 32 bits)
-        let n = int(a[1]) as i32;
+        let n = a[1].int() as i32;
         let r = floats::ldexp(rt.double(a[0]), n);
         Ok(rt.box_double(r))
     }),

@@ -20,7 +20,8 @@ use std::rc::Rc;
 
 use crate::ast::{Bytes, ConstructorDecl, FieldDecl, Name, Path, TypeDecl};
 use crate::runtime::hash::hash_variant;
-use crate::interp::{Interp, PREDEFINED_ARITIES, PREDEFINED_NAMES, fatal, show};
+use crate::interp::{Interp, PREDEFINED_ARITIES, PREDEFINED_NAMES, fatal};
+use crate::lexer::show;
 use crate::modules::{Module, resolve_module};
 use crate::runtime::mlvalues::Value;
 
@@ -562,7 +563,7 @@ fn new_record_type(decls: &[FieldDecl], offset: usize, unboxed: bool) -> RecordT
 /// declaration `decl`, if it has one. Its fields are added to `vars`. (In
 /// OCaml, the fields of an inline record are not in scope; resolving `r.x` then needs type information.)
 fn inline_record(decl: &ConstructorDecl, offset: usize, vars: &mut Table, unboxed: bool) -> Option<Rc<RecordType>> {
-    let fields = decl.record.as_ref()?;
+    let fields = decl.record()?;
     let r = Rc::new(new_record_type(fields, offset, unboxed));
     for name in &r.names {
         let f = Field { record: r.clone(), index: r.index(name) };
@@ -605,24 +606,24 @@ pub fn declare_types(decls: &[TypeDecl], env: &Rc<Env>, path: Option<&[u8]>) -> 
         if let Some(cs) = &decl.constructors {
             let (mut constant_tag, mut block_tag) = (0, 0);
             for c in cs {
-                let tag = if c.arity == 0 {
+                let tag = if c.arity() == 0 {
                     constant_tag += 1;
                     constant_tag - 1
                 } else {
                     block_tag += 1;
                     block_tag - 1
                 };
-                let unboxed = decl.unboxed && cs.len() == 1 && c.arity == 1;
+                let unboxed = decl.unboxed && cs.len() == 1 && c.arity() == 1;
                 let record = inline_record(c, 0, &mut new.vars.borrow_mut(), unboxed);
                 let x = Rc::new(Constructor {
                     name: c.name.clone(),
                     tag,
-                    arity: c.arity,
+                    arity: c.arity(),
                     record,
                     slot: None,
                     unboxed,
                     type_info: Some(info.clone()),
-                    arg_types: c.arg_types.clone(),
+                    arg_types: c.arg_types(),
                     env: Some(new.clone()),
                     origin: if decl.file.is_empty() { None } else { Some(strip_extension(&decl.file)) },
                 });
@@ -678,7 +679,7 @@ impl Interp {
             let c = Rc::new(Constructor {
                 name: decl.name.clone(),
                 tag: 0,
-                arity: decl.arity,
+                arity: decl.arity(),
                 record,
                 slot: Some(slot),
                 unboxed: false,

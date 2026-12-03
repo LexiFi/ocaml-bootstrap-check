@@ -54,6 +54,7 @@ use std::fmt::Display;
 use std::rc::Rc;
 
 use crate::ast::{Bytes, Loc, Name};
+pub use crate::lexer::show;
 use crate::env::{Env, RecordType};
 use crate::runtime::fail::Fail;
 use crate::modules::Module;
@@ -80,11 +81,6 @@ pub fn fatal_at(loc: Option<&Loc>, msg: impl Display) -> ! {
         Some(l) => fatal(format!("{}:{}:{}: {msg}", show(&l.file), l.line, l.col)),
         None => fatal(msg),
     }
-}
-
-/// Bytes as text (names, paths).
-pub fn show(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).into_owned()
 }
 
 // -- Exceptions ------------------------------------------------------------------

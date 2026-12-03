@@ -10,18 +10,8 @@ use interpreter::runtime::intern::input_val_from_bytes;
 use interpreter::runtime::r#extern::{Flags, output_value_to_bytes};
 use interpreter::runtime::mlvalues::{Value, closinfo, tag};
 
-fn data(name: &str) -> Vec<u8> {
-    let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|c| format!("{c:02x}")).collect()
-}
-
-fn unhex(s: &str) -> Vec<u8> {
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
-}
+mod common;
+use common::{data, data_text, hex, unhex};
 
 /// The values of oracle.bin, and the cyclic ones.
 fn oracle_values(heap: &mut Heap) -> (Vec<Value>, Vec<Value>) {
@@ -53,7 +43,7 @@ fn result(r: Result<i64, Fail>) -> String {
 fn oracle() {
     let mut heap = Heap::new();
     let (values, cyclic) = oracle_values(&mut heap);
-    let text = String::from_utf8(data("oracle.txt")).unwrap();
+    let text = data_text("oracle.txt");
     let mut checked = 0;
     let sharing = Flags::default();
     let no_sharing = Flags { no_sharing: true, ..Flags::default() };

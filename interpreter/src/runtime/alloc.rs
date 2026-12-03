@@ -12,6 +12,16 @@
 use crate::runtime::custom::CustomOps;
 use crate::runtime::mlvalues::{Value, header, tag};
 
+/// The little-endian unsigned integer in b (8 bytes at most).
+pub fn load_le(b: &[u8]) -> u64 {
+    b.iter().rev().fold(0, |w, &b| (w << 8) | b as u64)
+}
+
+/// Write the low bytes of w in b, little-endian (8 bytes at most).
+pub fn store_le(b: &mut [u8], w: u64) {
+    b.copy_from_slice(&w.to_le_bytes()[..b.len()]);
+}
+
 pub struct Heap {
     mem: Vec<u8>,
     next_oo_id: i64,
@@ -91,11 +101,14 @@ impl Heap {
         self.set_word_at(v.0 as usize - 8, (hd & !0xFF) | t as u64);
     }
 
-    /// Change the size and tag of a block (for `let rec`, which shrinks a
-    /// dummy block to the size of the value it becomes: nothing looks at
-    /// the words left after it).
-    pub fn set_header(&mut self, v: Value, wosize: usize, t: u8) {
-        self.set_word_at(v.0 as usize - 8, header::make(wosize as u64, t));
+    /// Make `dummy` a copy of the block v, its tag and fields
+    /// (caml_update_dummy). It can be larger than v (`let rec`): it is
+    /// shrunk, and nothing looks at the words left after it.
+    pub fn overwrite(&mut self, dummy: Value, v: Value) {
+        let (n, t) = (self.wosize(v), self.tag(v));
+        assert!(n <= self.wosize(dummy));
+        self.mem.copy_within(v.0 as usize..v.0 as usize + 8 * n, dummy.0 as usize);
+        self.set_word_at(dummy.0 as usize - 8, header::make(n as u64, t));
     }
 
     /// Field i of a block, as a value.
@@ -165,6 +178,12 @@ impl Heap {
         size - 1 - self.mem[v.0 as usize + size - 1] as usize
     }
 
+    /// The n-th 16-bit signed integer of the string v (the tables of
+    /// ocamlyacc and ocamllex: Short in C).
+    pub fn short(&self, v: Value, n: i64) -> i16 {
+        load_le(&self.bytes(v)[2 * n as usize..][..2]) as u16 as i16
+    }
+
     pub fn bytes(&self, v: Value) -> &[u8] {
         let a = v.0 as usize;
         &self.mem[a..a + self.string_length(v)]
@@ -228,10 +247,15 @@ impl Heap {
         i32::from_le_bytes(self.custom_data(v)[..4].try_into().unwrap())
     }
 
-    pub fn copy_int64(&mut self, i: i64) -> Value {
-        let v = self.alloc_custom(CustomOps::Int64, 8);
+    /// A custom block holding a 64-bit integer.
+    fn copy_word(&mut self, ops: CustomOps, i: i64) -> Value {
+        let v = self.alloc_custom(ops, 8);
         self.set_raw_field(v, 1, i as u64);
         v
+    }
+
+    pub fn copy_int64(&mut self, i: i64) -> Value {
+        self.copy_word(CustomOps::Int64, i)
     }
 
     pub fn int64_val(&self, v: Value) -> i64 {
@@ -239,13 +263,11 @@ impl Heap {
     }
 
     pub fn copy_nativeint(&mut self, i: i64) -> Value {
-        let v = self.alloc_custom(CustomOps::Nativeint, 8);
-        self.set_raw_field(v, 1, i as u64);
-        v
+        self.copy_word(CustomOps::Nativeint, i)
     }
 
     pub fn nativeint_val(&self, v: Value) -> i64 {
-        self.raw_field(v, 1) as i64
+        self.int64_val(v)
     }
 
     // -- Objects -------------------------------------------------------------

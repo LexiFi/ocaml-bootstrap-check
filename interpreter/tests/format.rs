@@ -4,13 +4,8 @@
 use interpreter::runtime::fail::{Fail, Res};
 use interpreter::runtime::{floats, ints, printf};
 
-fn unhex(s: &str) -> Vec<u8> {
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
-}
-
-fn hex(s: &[u8]) -> String {
-    s.iter().map(|b| format!("{b:02x}")).collect()
-}
+mod common;
+use common::{data_text, hex, unhex};
 
 fn float(s: &str) -> f64 {
     f64::from_bits(u64::from_str_radix(s, 16).unwrap())
@@ -36,7 +31,7 @@ fn hexed(r: Res<Vec<u8>>) -> Res<String> {
 
 #[test]
 fn oracle_format() {
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/oracle_format.txt")).unwrap();
+    let text = data_text("oracle_format.txt");
     let (mut checked, mut failed) = (0, 0);
     for line in text.lines() {
         let f: Vec<&str> = line.split(' ').collect();

@@ -11,9 +11,6 @@ use crate::runtime::fail::{Res, invalid_argument};
 use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::{Value, closinfo, tag};
 
-fn int(v: Value) -> i64 {
-    v.int()
-}
 
 /// obj_tag: the tag of a block, 1000 for an integer.
 pub fn obj_tag(rt: &Runtime, v: Value) -> i64 {
@@ -22,7 +19,7 @@ pub fn obj_tag(rt: &Runtime, v: Value) -> i64 {
 
 /// caml_obj_block(tag, size)
 fn obj_block(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let (t, sz) = (int(a[0]), int(a[1]) as usize);
+    let (t, sz) = (a[0].int(), a[1].int() as usize);
     let t = t as u8;
     match t {
         tag::CLOSURE => {
@@ -120,7 +117,7 @@ const EPHE_DATA: usize = 1;
 const EPHE_FIRST_KEY: usize = 2;
 
 fn ephe_create(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let size = int(a[0]).wrapping_add(2);
+    let size = a[0].int().wrapping_add(2);
     if size < EPHE_FIRST_KEY as i64 || size as u64 > crate::runtime::mlvalues::header::MAX_WOSIZE {
         return invalid_argument("Weak.create");
     }
@@ -133,7 +130,7 @@ fn ephe_create(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 
 /// The offset of key n, if in e.
 fn key(rt: &Runtime, e: Value, n: Value, what: &str) -> Res<usize> {
-    let offset = int(n).wrapping_add(EPHE_FIRST_KEY as i64);
+    let offset = n.int().wrapping_add(EPHE_FIRST_KEY as i64);
     if offset < EPHE_FIRST_KEY as i64 || offset as u64 >= rt.heap.wosize(e) as u64 {
         return invalid_argument(what);
     }
@@ -165,9 +162,9 @@ fn copy_value(rt: &mut Runtime, v: Value) -> Value {
 
 fn ephe_blit_key(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let (es, ed) = (a[0], a[2]);
-    let os = int(a[1]).wrapping_add(EPHE_FIRST_KEY as i64);
-    let od = int(a[3]).wrapping_add(EPHE_FIRST_KEY as i64);
-    let len = int(a[4]);
+    let os = a[1].int().wrapping_add(EPHE_FIRST_KEY as i64);
+    let od = a[3].int().wrapping_add(EPHE_FIRST_KEY as i64);
+    let len = a[4].int();
     let fits = |o: i64, e: Value| o >= EPHE_FIRST_KEY as i64 && (o as u64).wrapping_add(len as u64) <= rt.heap.wosize(e) as u64;
     if !fits(os, es) || !fits(od, ed) {
         return invalid_argument("Weak.blit");
@@ -251,23 +248,23 @@ const ATOMIC: &[(&str, Prim)] = &[
         Ok(v)
     }),
     ("caml_atomic_load", |rt, a| Ok(rt.heap.field(a[0], 0))),
-    ("caml_atomic_load_field", |rt, a| Ok(rt.heap.field(a[0], int(a[1]) as usize))),
+    ("caml_atomic_load_field", |rt, a| Ok(rt.heap.field(a[0], a[1].int() as usize))),
     ("caml_atomic_exchange", |rt, a| {
         let old = rt.heap.field(a[0], 0);
         rt.heap.set_field(a[0], 0, a[1]);
         Ok(old)
     }),
     ("caml_atomic_exchange_field", |rt, a| {
-        let i = int(a[1]) as usize;
+        let i = a[1].int() as usize;
         let old = rt.heap.field(a[0], i);
         rt.heap.set_field(a[0], i, a[2]);
         Ok(old)
     }),
     ("caml_atomic_cas", |rt, a| Ok(cas(rt, a[0], 0, a[1], a[2]))),
-    ("caml_atomic_cas_field", |rt, a| Ok(cas(rt, a[0], int(a[1]) as usize, a[2], a[3]))),
-    ("caml_obj_compare_and_swap", |rt, a| Ok(cas(rt, a[0], int(a[1]) as usize, a[2], a[3]))),
+    ("caml_atomic_cas_field", |rt, a| Ok(cas(rt, a[0], a[1].int() as usize, a[2], a[3]))),
+    ("caml_obj_compare_and_swap", |rt, a| Ok(cas(rt, a[0], a[1].int() as usize, a[2], a[3]))),
     ("caml_atomic_fetch_add", |rt, a| Ok(fetch_add(rt, a[0], 0, a[1]))),
-    ("caml_atomic_fetch_add_field", |rt, a| Ok(fetch_add(rt, a[0], int(a[1]) as usize, a[2]))),
+    ("caml_atomic_fetch_add_field", |rt, a| Ok(fetch_add(rt, a[0], a[1].int() as usize, a[2]))),
 ];
 
 /// Compare and swap: physical equality.
@@ -290,16 +287,16 @@ const OBJ: &[(&str, Prim)] = &[
     ("caml_obj_tag", |rt, a| Ok(Value::of_int(obj_tag(rt, a[0])))),
     // (a field's bits as a native integer)
     ("caml_obj_raw_field", |rt, a| {
-        let w = rt.heap.raw_field(a[0], int(a[1]) as usize);
+        let w = rt.heap.raw_field(a[0], a[1].int() as usize);
         Ok(rt.heap.copy_nativeint(w as i64))
     }),
     ("caml_obj_set_raw_field", |rt, a| {
         let w = rt.heap.nativeint_val(a[2]) as u64;
-        rt.heap.set_raw_field(a[0], int(a[1]) as usize, w);
+        rt.heap.set_raw_field(a[0], a[1].int() as usize, w);
         Ok(Value::UNIT)
     }),
     ("caml_obj_block", obj_block),
-    ("caml_obj_with_tag", |rt, a| Ok(obj_with_tag(rt, int(a[0]) as u8, a[1]))),
+    ("caml_obj_with_tag", |rt, a| Ok(obj_with_tag(rt, a[0].int() as u8, a[1]))),
     ("caml_obj_dup", |rt, a| {
         let t = rt.heap.tag(a[0]);
         Ok(obj_with_tag(rt, t, a[0]))

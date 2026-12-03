@@ -3,6 +3,7 @@
 //! CustomOps, and the operations are its methods. Those of Int32, Int64
 //! and Nativeint are runtime/ints.c's, those of channels io.c's.
 
+use crate::runtime::compare::cmp;
 use crate::runtime::fail::{Res, failwith};
 use crate::runtime::alloc::Heap;
 use crate::runtime::intern::Reader;
@@ -69,9 +70,6 @@ impl CustomOps {
 
     /// Compare two blocks with these operations (the `compare` operation).
     pub fn compare(self, heap: &Heap, v1: Value, v2: Value) -> i64 {
-        fn cmp<T: PartialOrd>(a: T, b: T) -> i64 {
-            (a > b) as i64 - (a < b) as i64
-        }
         match self {
             CustomOps::Int32 => cmp(heap.int32_val(v1), heap.int32_val(v2)),
             CustomOps::Int64 => cmp(heap.int64_val(v1), heap.int64_val(v2)),

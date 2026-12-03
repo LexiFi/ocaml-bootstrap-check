@@ -9,24 +9,18 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
-use crate::runtime::fail::{Fail, Res, invalid_argument, strerror, sys_io_error};
+use crate::runtime::fail::errno::{self, EINVAL, ENOENT, ENOTDIR};
+use crate::runtime::fail::{Fail, Res, invalid_argument, sys_io_error};
 use crate::runtime::io::chan;
 use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::{Value, header};
 
-fn int(v: Value) -> i64 {
-    v.int()
-}
-
-const ENOENT: i32 = 2;
-const ENOTDIR: i32 = 20;
-const EINVAL: i32 = 22;
 
 /// A path, if it has no NUL (caml_sys_check_path: ENOENT otherwise).
 fn path(rt: &Runtime, v: Value) -> Res<Vec<u8>> {
     let p = rt.bytes_of(v);
     if p.contains(&0) {
-        return sys_io_error(Some(&p), &io::Error::from_raw_os_error(ENOENT));
+        return sys_io_error(Some(&p), &errno::error(ENOENT));
     }
     Ok(p)
 }
@@ -35,10 +29,6 @@ fn os(p: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(p))
 }
 
-/// caml_sys_error(NO_ARG)
-fn sys_error_noarg<T>(e: &io::Error) -> Res<T> {
-    Err(Fail::SysError(strerror(e)))
-}
 
 /// caml_sys_open(path, flags, perm). The flags, in the order of
 /// Stdlib.open_flag: rdonly, wronly, append, creat, trunc, excl, binary,
@@ -47,10 +37,10 @@ fn sys_open(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let p = path(rt, a[0])?;
     let mut flags = [false; 9];
     for f in rt.list_elements(a[1]) {
-        flags[int(f) as usize] = true;
+        flags[f.int() as usize] = true;
     }
     let [_rdonly, wronly, append, creat, trunc, excl, _binary, _text, nonblock] = flags;
-    let mode = int(a[2]) as u32;
+    let mode = a[2].int() as u32;
     // (O_RDONLY is 0: with O_WRONLY, O_WRONLY)
     let r = if wronly {
         let mut o = OpenOptions::new();
@@ -92,7 +82,7 @@ fn open_readonly(p: &[u8], creat: bool, excl: bool, trunc: bool, mode: u32) -> i
 /// stat(2): the metadata, following links.
 fn stat(p: &[u8]) -> io::Result<fs::Metadata> {
     if p.contains(&0) {
-        return Err(io::Error::from_raw_os_error(ENOENT));
+        return Err(errno::error(ENOENT));
     }
     fs::metadata(os(p))
 }
@@ -127,7 +117,7 @@ fn getenv(rt: &Runtime, v: Value) -> Option<Vec<u8>> {
 fn system_command(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let cmd = rt.bytes_of(a[0]);
     if cmd.contains(&0) {
-        return sys_io_error(Some(&cmd), &io::Error::from_raw_os_error(EINVAL));
+        return sys_io_error(Some(&cmd), &errno::error(EINVAL));
     }
     match std::process::Command::new("/bin/sh").arg("-c").arg(OsStr::from_bytes(&cmd)).status() {
         Ok(status) => Ok(Value::of_int(status.code().unwrap_or(255) as i64)),
@@ -194,7 +184,7 @@ const NSIG: i64 = 65;
 /// caml_install_signal_handler(signal, action): records the action (no
 /// signal is ever handled), returns the previous one.
 fn install_signal_handler(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let sig = convert_signal_number(int(a[0]) as i32 as i64);
+    let sig = convert_signal_number(a[0].int() as i32 as i64);
     if sig <= 0 || sig >= NSIG {
         return invalid_argument("Sys.signal: unavailable signal");
     }
@@ -202,12 +192,12 @@ fn install_signal_handler(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     Ok(old)
 }
 
-pub const PRIMITIVES: &[(&str, Prim)] = &[
-    ("caml_sys_exit", |_, a| Err(Fail::Exit(int(a[0]) as i32))),
+pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
+    ("caml_sys_exit", |_, a| Err(Fail::Exit(a[0].int() as i32))),
     ("caml_sys_open", sys_open),
-    ("caml_sys_close", |rt, a| match rt.io.close_fd(int(a[0])) {
+    ("caml_sys_close", |rt, a| match rt.io.close_fd(a[0].int()) {
         Ok(()) => Ok(Value::UNIT),
-        Err(e) => sys_error_noarg(&e),
+        Err(e) => Err(e.into()),
     }),
     ("caml_sys_file_exists", |rt, a| Ok(Value::of_bool(stat(rt.heap.bytes(a[0])).is_ok()))),
     // (OCaml >= 5.6) false if the path does not lead to a file
@@ -226,18 +216,18 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
         let (old, new) = (path(rt, a[0])?, path(rt, a[1])?);
         match fs::rename(os(&old), os(&new)) {
             Ok(()) => Ok(Value::UNIT),
-            Err(e) => sys_error_noarg(&e),
+            Err(e) => Err(e.into()),
         }
     }),
     ("caml_sys_chdir", |rt, a| path_op(rt, a[0], |p| std::env::set_current_dir(p))),
     ("caml_sys_mkdir", |rt, a| {
-        let perm = int(a[1]) as u32;
+        let perm = a[1].int() as u32;
         path_op(rt, a[0], |p| fs::DirBuilder::new().mode(perm).create(p))
     }),
     ("caml_sys_rmdir", |rt, a| path_op(rt, a[0], |p| fs::remove_dir(p))),
     ("caml_sys_getcwd", |rt, _| match std::env::current_dir() {
         Ok(d) => Ok(rt.string(d.as_os_str().as_bytes())),
-        Err(e) => sys_error_noarg(&e),
+        Err(e) => Err(e.into()),
     }),
     ("caml_sys_read_directory", |rt, a| {
         let p = path(rt, a[0])?;
@@ -317,9 +307,9 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     }),
     ("caml_xdg_defaults", |_, _| Ok(Value::of_int(0))),
     ("caml_sys_temp_dir_name", |rt, _| Ok(rt.string(b""))),
-    ("caml_sys_convert_signal_number", |_, a| Ok(Value::of_int(convert_signal_number(int(a[0]) as i32 as i64)))),
+    ("caml_sys_convert_signal_number", |_, a| Ok(Value::of_int(convert_signal_number(a[0].int() as i32 as i64)))),
     ("caml_sys_rev_convert_signal_number", |_, a| {
-        Ok(Value::of_int(rev_convert_signal_number(int(a[0]) as i32 as i64)))
+        Ok(Value::of_int(rev_convert_signal_number(a[0].int() as i32 as i64)))
     }),
     ("caml_install_signal_handler", install_signal_handler),
-];
+]];

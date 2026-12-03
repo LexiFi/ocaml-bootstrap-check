@@ -296,7 +296,7 @@ fn blake2_string(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     Ok(rt.string(&ctx.finish(hashlen)))
 }
 
-pub const PRIMITIVES: &[(&str, Prim)] = &[
+pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_md5_string", md5_string),
     ("caml_md5_bytes", md5_string),
     ("caml_md5_chan", md5_chan),
@@ -318,4 +318,4 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     }),
     ("caml_blake2_string", blake2_string),
     ("caml_blake2_bytes", blake2_string),
-];
+]];

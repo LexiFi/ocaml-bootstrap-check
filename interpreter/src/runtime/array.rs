@@ -7,13 +7,10 @@ use crate::runtime::fail::{Res, bound_error, invalid_argument};
 use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::{Value, header, tag};
 
-fn int(v: Value) -> i64 {
-    v.int()
-}
 
 /// The index i in the array a, if it is in a.
 fn index(rt: &Runtime, a: Value, i: Value) -> Res<usize> {
-    let i = int(i);
+    let i = i.int();
     if i < 0 || i as u64 >= rt.heap.wosize(a) as u64 { bound_error() } else { Ok(i as usize) }
 }
 
@@ -54,32 +51,9 @@ fn array_set(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     if rt.is_float_array(a[0]) { floatarray_set(rt, a) } else { set_addr(rt, a) }
 }
 
-/// The unsafe accesses: the index is not checked by OCaml, but it is here
-/// (by the heap's bounds, then by the debug assertions).
-fn unsafe_get(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let i = int(a[1]) as usize;
-    if rt.is_float_array(a[0]) {
-        let d = rt.heap.double_field(a[0], i);
-        Ok(rt.box_double(d))
-    } else {
-        Ok(rt.heap.field(a[0], i))
-    }
-}
-
-fn unsafe_set(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let i = int(a[1]) as usize;
-    if rt.is_float_array(a[0]) {
-        let d = rt.double(a[2]);
-        rt.heap.set_double_field(a[0], i, d);
-    } else {
-        rt.heap.set_field(a[0], i, a[2]);
-    }
-    Ok(Value::UNIT)
-}
-
 /// caml_floatarray_create: of len floats (0.0 here, unspecified in C).
 fn floatarray_create(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let n = size(int(a[0]), "Float.Array.create")?;
+    let n = size(a[0].int(), "Float.Array.create")?;
     Ok(rt.heap.alloc(n, if n == 0 { 0 } else { tag::DOUBLE_ARRAY }))
 }
 
@@ -96,7 +70,7 @@ fn floatarray_make(rt: &mut Runtime, len: i64, init: f64) -> Res<Value> {
 }
 
 fn uniform_array_make(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let n = size(int(a[0]), "Array.make")?;
+    let n = size(a[0].int(), "Array.make")?;
     let v = rt.heap.alloc(n, 0);
     for i in 0..n {
         rt.heap.set_field(v, i, a[1]);
@@ -108,7 +82,7 @@ fn uniform_array_make(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 fn array_make(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     if a[1].is_block() && rt.heap.tag(a[1]) == tag::DOUBLE {
         let d = rt.double(a[1]);
-        floatarray_make(rt, int(a[0]), d)
+        floatarray_make(rt, a[0].int(), d)
     } else {
         uniform_array_make(rt, a)
     }
@@ -137,9 +111,9 @@ fn array_of_uniform_array(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 /// caml_array_blit(a1, ofs1, a2, ofs2, n), and the float and uniform ones:
 /// the same copy of words (memmove), as the heap is not collected.
 fn array_blit(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let n = int(a[4]) as usize;
+    let n = a[4].int() as usize;
     if n > 0 {
-        rt.heap.blit_fields(a[0], int(a[1]) as usize, a[2], int(a[3]) as usize, n);
+        rt.heap.blit_fields(a[0], a[1].int() as usize, a[2], a[3].int() as usize, n);
     }
     Ok(Value::UNIT)
 }
@@ -171,7 +145,7 @@ fn gather(rt: &mut Runtime, slices: &[(Value, usize, usize)], float: Option<bool
 }
 
 fn sub(rt: &mut Runtime, a: &[Value], float: Option<bool>) -> Res<Value> {
-    gather(rt, &[(a[0], int(a[1]) as usize, int(a[2]) as usize)], float)
+    gather(rt, &[(a[0], a[1].int() as usize, a[2].int() as usize)], float)
 }
 
 fn append(rt: &mut Runtime, a: &[Value], float: Option<bool>) -> Res<Value> {
@@ -191,7 +165,7 @@ fn array_fill(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 }
 
 fn floatarray_fill(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let (ofs, len) = (int(a[1]) as usize, int(a[2]) as usize);
+    let (ofs, len) = (a[1].int() as usize, a[2].int() as usize);
     let d = rt.double(a[3]);
     for i in ofs..ofs + len {
         rt.heap.set_double_field(a[0], i, d);
@@ -200,7 +174,7 @@ fn floatarray_fill(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 }
 
 fn uniform_array_fill(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let (ofs, len) = (int(a[1]) as usize, int(a[2]) as usize);
+    let (ofs, len) = (a[1].int() as usize, a[2].int() as usize);
     for i in ofs..ofs + len {
         rt.heap.set_field(a[0], i, a[3]);
     }
@@ -211,7 +185,7 @@ fn uniform_array_fill(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 
 /// caml_alloc_dummy(size): a block to fill later with caml_update_dummy.
 fn alloc_dummy(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    Ok(rt.heap.alloc(int(a[0]) as usize, 0))
+    Ok(rt.heap.alloc(a[0].int() as usize, 0))
 }
 
 /// caml_update_dummy(dummy, newval): dummy becomes a copy of newval.
@@ -221,10 +195,7 @@ fn update_dummy(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
         // An atom: so is newval
         return Ok(Value::UNIT);
     }
-    let t = rt.heap.tag(newval);
-    rt.heap.set_tag(dummy, t);
-    let n = rt.heap.wosize(newval);
-    rt.heap.blit_fields(newval, 0, dummy, 0, n);
+    rt.heap.overwrite(dummy, newval);
     Ok(Value::UNIT)
 }
 
@@ -241,27 +212,28 @@ fn update_dummy_lazy(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     }
 }
 
-pub const PRIMITIVES: &[(&str, Prim)] = &[
+pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_array_get_addr", get_addr),
     ("caml_floatarray_get", floatarray_get),
     ("caml_array_get", array_get),
     ("caml_array_set_addr", set_addr),
     ("caml_floatarray_set", floatarray_set),
     ("caml_array_set", array_set),
-    ("caml_floatarray_unsafe_get", unsafe_get),
-    ("caml_array_unsafe_get", unsafe_get),
-    ("caml_floatarray_unsafe_set", unsafe_set),
-    ("caml_array_unsafe_set", unsafe_set),
+    // (the unsafe accesses: the index is checked all the same)
+    ("caml_floatarray_unsafe_get", floatarray_get),
+    ("caml_array_unsafe_get", array_get),
+    ("caml_floatarray_unsafe_set", floatarray_set),
+    ("caml_array_unsafe_set", array_set),
     ("caml_floatarray_create", floatarray_create),
     ("caml_array_create_float", floatarray_create),
     ("caml_make_float_vect", floatarray_create),
     ("caml_floatarray_make", |rt, a| {
         let d = rt.double(a[1]);
-        floatarray_make(rt, int(a[0]), d)
+        floatarray_make(rt, a[0].int(), d)
     }),
     ("caml_floatarray_make_unboxed", |rt, a| {
         let d = rt.double(a[1]);
-        floatarray_make(rt, int(a[0]), d)
+        floatarray_make(rt, a[0].int(), d)
     }),
     ("caml_uniform_array_make", uniform_array_make),
     ("caml_array_make", array_make),
@@ -290,4 +262,4 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     ("caml_alloc_dummy_lazy", |rt, _| Ok(rt.heap.alloc(1, 0))),
     ("caml_update_dummy", update_dummy),
     ("caml_update_dummy_lazy", update_dummy_lazy),
-];
+]];

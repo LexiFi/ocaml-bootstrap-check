@@ -6,29 +6,8 @@ use interpreter::runtime::fail::{Fail, Res};
 use interpreter::runtime::{Runtime, primitive, primitive_names};
 use interpreter::runtime::mlvalues::Value;
 
-fn runtime() -> Runtime {
-    Runtime::new(&[b"test".to_vec()], b"test", b"/usr/lib/ocaml")
-}
-
-fn call(rt: &mut Runtime, name: &str, args: &[Value]) -> Res<Value> {
-    let f = primitive(name).unwrap_or_else(|| panic!("no primitive {name}"));
-    f(rt, args)
-}
-
-fn unhex(s: &str) -> Vec<u8> {
-    if s == "-" {
-        return vec![];
-    }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
-}
-
-fn hex(s: &[u8]) -> String {
-    s.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn int(n: i64) -> Value {
-    Value::of_int(n)
-}
+mod common;
+use common::{call, data_text, hex, int, runtime, unhex};
 
 #[test]
 fn table() {
@@ -41,7 +20,7 @@ fn table() {
 
 #[test]
 fn oracle_prims() {
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/oracle_prims.txt")).unwrap();
+    let text = data_text("oracle_prims.txt");
     let mut rt = runtime();
     let (mut checked, mut failed) = (0, 0);
     for line in text.lines() {

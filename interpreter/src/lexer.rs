@@ -243,6 +243,9 @@ struct Lexer<'a> {
     line: i64,
     /// position of the beginning of the line
     bol: usize,
+    /// Where the token being lexed starts: position, line, beginning of
+    /// the line.
+    token_start: (usize, i64, usize),
     /// In a comment, strings are read only to be skipped, and escapes out
     /// of range are not errors (see char_for_code).
     in_comment: bool,
@@ -434,7 +437,9 @@ impl<'a> Lexer<'a> {
 
     // -- Tokens --
 
-    fn make_token(&self, kind: Kind, start: usize, line: i64, bol: usize) -> Token {
+    /// The token from token_start to self.pos.
+    fn make_token(&self, kind: Kind) -> Token {
+        let (start, line, bol) = self.token_start;
         Token {
             kind,
             text: None,
@@ -448,17 +453,17 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// A token whose value is the text from `start` to `end`.
-    fn text_token(&mut self, kind: Kind, start: usize, end: usize, line: i64, bol: usize) -> Token {
+    /// The token ending at `end`, whose value is the text from `from`.
+    fn text_token(&mut self, kind: Kind, from: usize, end: usize) -> Token {
         self.pos = end;
-        let mut t = self.make_token(kind, start, line, bol);
-        t.text = Some(self.text[start..end].into());
+        let mut t = self.make_token(kind);
+        t.text = Some(self.text[from..end].into());
         t
     }
 
     // -- Numbers --
 
-    fn lex_number(&mut self, start: usize, line: i64, bol: usize) -> Res<Token> {
+    fn lex_number(&mut self, start: usize) -> Res<Token> {
         // (a number starts with a digit: INT_LITERAL always matches)
         let end_int = self.match_int(start).unwrap();
         let end_float = self.match_float(start).unwrap();
@@ -474,9 +479,9 @@ impl<'a> Lexer<'a> {
             return self.error_at(self.pos, format!("invalid literal {}", show(&self.text[start..end2])));
         }
         let lit_end = if has_modifier { end - 1 } else { end };
-        let mut t = self.text_token(kind, start, lit_end, line, bol);
         self.pos = end;
-        t.end_col = end as i64 - bol as i64;
+        let mut t = self.make_token(kind);
+        t.text = Some(self.text[start..lit_end].into());
         t.modifier = if has_modifier { self.text[end - 1] } else { 0 };
         Ok(t)
     }
@@ -553,7 +558,7 @@ impl<'a> Lexer<'a> {
         Some(end)
     }
 
-    fn lex_symbol(&mut self, start: usize, line: i64, bol: usize) -> Res<Token> {
+    fn lex_symbol(&mut self, start: usize) -> Res<Token> {
         // The symbol patterns, in the order of lexer.mll; the longest match wins, the first one listed wins
         // ties: (end, kind, value start, value end, raw label)
         let mut best: Option<(usize, Kind, usize, usize, bool)> = None;
@@ -593,13 +598,13 @@ impl<'a> Lexer<'a> {
                 Fixed::StarRParen => {
                     // "*)" outside a comment: a warning, then lexed as STAR
                     self.pos = start + 1;
-                    Ok(self.make_token(Kind::STAR, start, line, bol))
+                    Ok(self.make_token(Kind::STAR))
                 }
                 // "!="
-                Fixed::Token(Kind::INFIXOP0) => Ok(self.text_token(Kind::INFIXOP0, start, fixed_end, line, bol)),
+                Fixed::Token(Kind::INFIXOP0) => Ok(self.text_token(Kind::INFIXOP0, start, fixed_end)),
                 Fixed::Token(kind) => {
                     self.pos = fixed_end;
-                    Ok(self.make_token(kind, start, line, bol))
+                    Ok(self.make_token(kind))
                 }
             };
         }
@@ -617,10 +622,9 @@ impl<'a> Lexer<'a> {
                     .error_at(self.pos, format!("{} is a keyword, it cannot be used as label name", show(name)));
             }
         }
-        let mut t = self.text_token(kind, vs, ve, line, bol);
         self.pos = best_end;
-        t.col = start as i64 - bol as i64;
-        t.end_col = best_end as i64 - bol as i64;
+        let mut t = self.make_token(kind);
+        t.text = Some(self.text[vs..ve].into());
         Ok(t)
     }
 
@@ -674,30 +678,33 @@ impl<'a> Lexer<'a> {
         if p < self.len() && d != b'\\' && d != b'\'' {
             c = d;
             end = Some(p + 1);
-        } else if d == b'\\' {
-            let e = self.at(p + 1);
-            if e != 0 && b"\\'\"ntbr ".contains(&e) {
-                c = char_for_backslash(e);
-                end = Some(p + 2);
-            } else if self.all_of(p + 1, 3, is_digit) {
-                if self.at(p + 4) == b'\'' {
-                    c = self.char_for_code(self.digits_value(p + 1, 3, 10), self.excerpt(p + 1, 3))?;
-                }
-                end = Some(p + 4);
-            } else if e == b'o' && self.all_of(p + 2, 3, is_octal) {
-                if self.at(p + 5) == b'\'' {
-                    let escape = [b"o", self.excerpt(p + 2, 3)].concat();
-                    c = self.char_for_code(self.digits_value(p + 2, 3, 8), &escape)?;
-                }
-                end = Some(p + 5);
-            } else if e == b'x' && self.all_of(p + 2, 2, is_hex) {
-                c = self.digits_value(p + 2, 2, 16) as u8;
-                end = Some(p + 4);
+        } else if let Some((e, code)) = self.match_escape(p) {
+            if self.at(e) == b'\'' {
+                c = self.char_for_code(code, &self.text[p + 1..e])?;
             }
+            end = Some(e);
         }
         match end {
             Some(end) if self.at(end) == b'\'' => Ok(Some((end + 1, c))),
             _ => Ok(None),
+        }
+    }
+
+    /// An escape at pos (a backslash): \\ \' \" \n \t \b \r \space, \ddd,
+    /// \oOOO or \xHH: its end and the code of the character (perhaps over
+    /// 255: see char_for_code).
+    fn match_escape(&self, pos: usize) -> Option<(usize, u32)> {
+        let e = self.at(pos + 1);
+        if e != 0 && b"\\'\"ntbr ".contains(&e) {
+            Some((pos + 2, char_for_backslash(e) as u32))
+        } else if self.all_of(pos + 1, 3, is_digit) {
+            Some((pos + 4, self.digits_value(pos + 1, 3, 10)))
+        } else if e == b'o' && self.all_of(pos + 2, 3, is_octal) {
+            Some((pos + 5, self.digits_value(pos + 2, 3, 8)))
+        } else if e == b'x' && self.all_of(pos + 2, 2, is_hex) {
+            Some((pos + 4, self.digits_value(pos + 2, 2, 16)))
+        } else {
+            None
         }
     }
 
@@ -726,28 +733,16 @@ impl<'a> Lexer<'a> {
             }
             if c == b'\\' {
                 let e = self.at(pos + 1);
-                let nl = if e == b'\r' || e == b'\n' { self.match_newline(pos + 1) } else { None };
-                if let Some(nl) = nl {
+                if let Some(nl) = self.match_newline(pos + 1) {
                     // \ newline blanks: nothing
                     self.newline(nl);
                     self.pos = nl;
                     while self.at(self.pos) == b' ' || self.at(self.pos) == b'\t' {
                         self.pos += 1;
                     }
-                } else if e != 0 && b"\\'\"ntbr ".contains(&e) {
-                    b.push(char_for_backslash(e));
-                    self.pos = pos + 2;
-                } else if self.all_of(pos + 1, 3, is_digit) {
-                    self.pos = pos + 4;
-                    let escape = self.excerpt(pos + 1, 3).to_vec();
-                    b.push(self.char_for_code(self.digits_value(pos + 1, 3, 10), &escape)?);
-                } else if e == b'o' && self.all_of(pos + 2, 3, is_octal) {
-                    self.pos = pos + 5;
-                    let escape = [b"o", self.excerpt(pos + 2, 3)].concat();
-                    b.push(self.char_for_code(self.digits_value(pos + 2, 3, 8), &escape)?);
-                } else if e == b'x' && self.all_of(pos + 2, 2, is_hex) {
-                    self.pos = pos + 4;
-                    b.push(self.digits_value(pos + 2, 2, 16) as u8);
+                } else if let Some((end, code)) = self.match_escape(pos) {
+                    self.pos = end;
+                    b.push(self.char_for_code(code, &self.text[pos + 1..end])?);
                 } else if e == b'u' && self.at(pos + 2) == b'{' && is_hex(self.at(pos + 3)) {
                     let mut end = pos + 3;
                     while is_hex(self.at(end)) {
@@ -776,18 +771,10 @@ impl<'a> Lexer<'a> {
                     b.extend_from_slice(self.excerpt(pos, 2));
                     self.pos = pos + 2;
                 }
-            } else if c == b'\n' || c == b'\r' {
-                match self.match_newline(pos) {
-                    None => {
-                        b.push(c);
-                        self.pos = pos + 1;
-                    }
-                    Some(nl) => {
-                        self.add_newline(&mut b, pos, nl);
-                        self.pos = nl;
-                        self.newline(nl);
-                    }
-                }
+            } else if let Some(nl) = self.match_newline(pos) {
+                self.add_newline(&mut b, pos, nl);
+                self.pos = nl;
+                self.newline(nl);
             } else {
                 b.push(c);
                 self.pos = pos + 1;
@@ -817,8 +804,7 @@ impl<'a> Lexer<'a> {
         let mut b = vec![];
         let mut pos = start;
         while pos < end {
-            let nl = if self.at(pos) == b'\r' || self.at(pos) == b'\n' { self.match_newline(pos) } else { None };
-            match nl {
+            match self.match_newline(pos) {
                 Some(nl) if nl <= end => {
                     self.add_newline(&mut b, pos, nl);
                     self.newline(nl);
@@ -946,14 +932,9 @@ impl<'a> Lexer<'a> {
                         None => pos + 1,
                     };
                 }
-            } else if c == b'\n' || c == b'\r' {
-                match self.match_newline(pos) {
-                    Some(end) => {
-                        self.pos = end;
-                        self.newline(end);
-                    }
-                    None => self.pos = pos + 1,
-                }
+            } else if let Some(end) = self.match_newline(pos) {
+                self.pos = end;
+                self.newline(end);
             } else if starts_identifier(c) {
                 // Identifiers may contain quotes: "don't" is one identifier.
                 self.pos = self.match_ident(pos).unwrap();
@@ -1022,8 +1003,7 @@ impl<'a> Lexer<'a> {
 
     fn lex_token(&mut self) -> Res<Token> {
         let start = self.pos;
-        let line = self.line;
-        let bol = self.bol;
+        self.token_start = (start, self.line, self.bol);
         let c = self.at(start);
 
         if starts_identifier(c) {
@@ -1031,23 +1011,23 @@ impl<'a> Lexer<'a> {
                 // The identifier rule could only match "let"/"and" here,
                 // which is shorter, so the operator wins.
                 let kind = if c == b'l' { Kind::LETOP } else { Kind::ANDOP };
-                return Ok(self.text_token(kind, start, end, line, bol));
+                return Ok(self.text_token(kind, start, end));
             }
             let end = self.match_ident(start).unwrap();
             let name = &self.text[start..end];
             if name == b"_" {
                 self.pos = end;
-                return Ok(self.make_token(Kind::UNDERSCORE, start, line, bol));
+                return Ok(self.make_token(Kind::UNDERSCORE));
             }
             if is_capitalized(name) {
-                return Ok(self.text_token(Kind::UIDENT, start, end, line, bol));
+                return Ok(self.text_token(Kind::UIDENT, start, end));
             }
             if let Some(k) = keyword(name) {
                 self.pos = end;
-                return Ok(self.make_token(k, start, line, bol));
+                return Ok(self.make_token(k));
             }
             let kind = keyword_operator(name).unwrap_or(Kind::LIDENT);
-            return Ok(self.text_token(kind, start, end, line, bol));
+            return Ok(self.text_token(kind, start, end));
         }
 
         if c == b'\\' {
@@ -1062,19 +1042,17 @@ impl<'a> Lexer<'a> {
                     format!("{} cannot be used as a raw identifier", show(&self.text[start + 2..end])),
                 );
             }
-            let mut t = self.text_token(Kind::LIDENT, start + 2, end, line, bol);
-            t.col = start as i64 - bol as i64;
-            return Ok(t);
+            return Ok(self.text_token(Kind::LIDENT, start + 2, end));
         }
 
         if is_digit(c) {
-            return self.lex_number(start, line, bol);
+            return self.lex_number(start);
         }
 
         if c == b'"' {
             self.pos = start + 1;
             let s = self.read_string()?;
-            let mut t = self.make_token(Kind::STRING, start, line, bol);
+            let mut t = self.make_token(Kind::STRING);
             t.text = Some(s.into());
             return Ok(t);
         }
@@ -1082,7 +1060,7 @@ impl<'a> Lexer<'a> {
         if c == b'\'' {
             if let Some((end, ch)) = self.match_char(start)? {
                 self.pos = end;
-                let mut t = self.make_token(Kind::CHAR, start, line, bol);
+                let mut t = self.make_token(Kind::CHAR);
                 t.text = Some([ch].into());
                 return Ok(t);
             }
@@ -1097,7 +1075,7 @@ impl<'a> Lexer<'a> {
                 return self.error_at(self.pos, "illegal empty character literal ''".into());
             }
             self.pos = start + 1;
-            return Ok(self.make_token(Kind::QUOTE, start, line, bol));
+            return Ok(self.make_token(Kind::QUOTE));
         }
 
         if c == b'{' {
@@ -1105,7 +1083,7 @@ impl<'a> Lexer<'a> {
                 self.check_delim(delim)?;
                 self.pos = end;
                 let s = self.read_quoted_string(delim)?;
-                let mut t = self.make_token(kind, start, line, bol);
+                let mut t = self.make_token(kind);
                 t.ext = Some(ext.into());
                 t.text = Some(s.into());
                 t.delim = Some(delim.into());
@@ -1115,14 +1093,14 @@ impl<'a> Lexer<'a> {
                 self.check_delim(delim)?;
                 self.pos = end;
                 let s = self.read_quoted_string(delim)?;
-                let mut t = self.make_token(Kind::STRING, start, line, bol);
+                let mut t = self.make_token(Kind::STRING);
                 t.text = Some(s.into());
                 t.delim = Some(delim.into());
                 return Ok(t);
             }
         }
 
-        self.lex_symbol(start, line, bol)
+        self.lex_symbol(start)
     }
 
     /// The next token, skipping blanks and comments.
@@ -1130,7 +1108,8 @@ impl<'a> Lexer<'a> {
         loop {
             let pos = self.pos;
             if pos >= self.len() {
-                return Ok(self.make_token(Kind::EOF, pos, self.line, self.bol));
+                self.token_start = (pos, self.line, self.bol);
+                return Ok(self.make_token(Kind::EOF));
             }
             let c = self.at(pos);
             if is_blank(c) {
@@ -1266,7 +1245,7 @@ fn is_capitalized(name: &[u8]) -> bool {
 /// The tokens of `text`, ending with EOF. `file` is the name used in
 /// locations.
 pub fn tokenize(text: &[u8], file: &Bytes) -> Result<Vec<Token>, LexError> {
-    let mut lx = Lexer { text, file: file.clone(), pos: 0, line: 1, bol: 0, in_comment: false };
+    let mut lx = Lexer { text, file: file.clone(), pos: 0, line: 1, bol: 0, token_start: (0, 1, 0), in_comment: false };
     let mut tokens = vec![];
     loop {
         let t = lx.next_token()?;

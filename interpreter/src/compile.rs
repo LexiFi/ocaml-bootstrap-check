@@ -2717,16 +2717,10 @@ impl Interp {
             let dummy = self.stack[f + slot];
             let v = self.run(code, f)?;
             if v.is_block() {
-                let size = self.block_size(v);
-                if size > DUMMY_SIZE {
+                if self.block_size(v) > DUMMY_SIZE {
                     fatal("let rec: a value too large");
                 }
-                for k in 0..size {
-                    let w = self.rt.heap.raw_field(v, k);
-                    self.rt.heap.set_raw_field(dummy, k, w);
-                }
-                let t = self.tag(v);
-                self.rt.heap.set_header(dummy, size, t);
+                self.rt.heap.overwrite(dummy, v);
             } else {
                 self.set_slot(f, *slot, v);
                 replaced = true;

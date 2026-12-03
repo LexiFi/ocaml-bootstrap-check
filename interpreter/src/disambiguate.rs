@@ -61,7 +61,8 @@ use std::rc::Rc;
 
 use crate::ast::{Bytes, Expr, Loc, Name, Pat, PatDesc};
 use crate::env::*;
-use crate::interp::{fatal, fatal_at, show};
+use crate::interp::{fatal, fatal_at};
+use crate::lexer::show;
 
 /// The number of arguments a constructor is written with (see
 /// written_arity), when unknown.
