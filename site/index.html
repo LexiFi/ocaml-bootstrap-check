@@ -167,23 +167,56 @@
 
   <details class="how" id="how">
     <summary>How this works</summary>
-    <p>OCaml's repository contains its bootstrap compiler as bytecode
-    (<code>boot/ocamlc</code>, <code>boot/ocamllex</code>), made by
-    <code>make bootstrap</code>. Its sources are in the same repository, but
-    rebuilding them needs&hellip; an OCaml compiler.</p>
-    <p>This page rebuilds them without one. <a href="https://github.com/__REPOSITORY__">Its
-    checker</a> has an interpreter of OCaml written in Rust: it runs the compiler's own
-    sources to compile the standard library and the compiler
-    (stage&nbsp;1), which then bootstraps itself with OCaml's Makefile
-    (<code>make coreboot</code>, stage&nbsp;2). The result is compared, byte for
-    byte, with the binaries of the last commit that changed
-    <code>boot/ocamlc</code> on each branch: trunk and the 5.x branches
-    (from 5.1).
-    The checked-in binaries are never run.</p>
-    <p>What is trusted: the Rust compiler (for the interpreter), Python (for
-    the scripts that drive the build), the C compiler (for the runtime,
-    <code>ocamlrun</code>), the sources, and the machine doing the check
-    (GitHub Actions). <strong>Verified</strong>: rebuilt and identical.
+    <p><strong>The bootstrap.</strong> OCaml's compiler is written in OCaml.
+    To build it from scratch, its repository contains a compiled compiler,
+    as bytecode: <code>boot/ocamlc</code> (and <code>boot/ocamllex</code>).
+    Every build of OCaml starts by running it, and from time to time
+    <code>make bootstrap</code> replaces it with a new one, built with
+    the previous one. Each OCaml compiler thus descends from a chain of
+    binaries that goes back decades; the sources are there to read, but the
+    binaries that start the chain are not something anyone can read.</p>
+    <p><strong>Trusting trust.</strong> In his Turing Award lecture,
+    <a href="https://doi.org/10.1145/358198.358210">&ldquo;Reflections on
+    Trusting Trust&rdquo;</a> (1984), Ken Thompson showed why this matters: a
+    compiler binary can be made to insert a backdoor into the programs it
+    compiles, and to insert this same trick into any compiler it compiles
+    from clean sources. The sources stay clean, so reading them reveals
+    nothing, and rebuilding from them with the compromised binary carries
+    the attack on. <code>boot/ocamlc</code> is exactly such a binary: it
+    compiles every OCaml compiler built from the sources.</p>
+    <p><strong>Diverse double-compiling.</strong> David A. Wheeler
+    proposed a countermeasure,
+    <a href="https://dwheeler.com/trusting-trust/">diverse
+    double-compiling</a>: compile the compiler's sources with a second,
+    independent compiler, then compile them again with the result. If this
+    gives exactly the original binary, bit for bit, then the binary is what
+    its sources say it is, unless the second compiler was compromised too,
+    and in a matching way.</p>
+    <p><strong>What this page does.</strong> Here the second compiler is an
+    <a href="https://github.com/__REPOSITORY__">interpreter of OCaml written
+    independently, in Rust</a>: no OCaml binary is involved in building it
+    (its runtime is a hand-written port of OCaml's C runtime). It runs the
+    compiler's own sources to compile the standard library and the
+    compiler (stage&nbsp;1); that compiler then bootstraps itself with
+    OCaml's Makefile (<code>make coreboot</code>, stage&nbsp;2). The result is
+    compared, byte for byte, with the binaries of the last commit that
+    changed <code>boot/ocamlc</code> on each branch: trunk and the 5.x
+    branches (from 5.1). The checked-in binaries are never run.</p>
+    <p><strong>Why this helps.</strong> When the binaries are identical,
+    whatever <code>boot/ocamlc</code> does follows from its sources, where
+    it can be reviewed. A hidden backdoor would need an attacker to have
+    compromised both OCaml and this independent interpreter, consistently,
+    so that both produce the same bytes: a much taller order than
+    compromising one binary. The interpreter does not need to be trusted
+    absolutely, only to be independent. (This is in the spirit of
+    <a href="https://bootstrappable.org/">bootstrappable builds</a>.)</p>
+    <p><strong>What is still trusted:</strong> the Rust compiler (for the
+    interpreter), the C compiler (for OCaml's runtime, <code>ocamlrun</code>,
+    which runs stage&nbsp;2, built from its C sources), Python (for the
+    scripts that drive the build), the OCaml sources themselves, and the
+    machine doing the check (GitHub Actions). An attack hidden in those
+    tools would have to know about both OCaml and this interpreter.</p>
+    <p><strong>Verified</strong>: rebuilt and identical.
     <strong>Mismatch</strong>: rebuilt and different. <strong>Not
     verified</strong>: the checker could not get through these sources
     (it supports what OCaml uses up to a point, and new versions may need
