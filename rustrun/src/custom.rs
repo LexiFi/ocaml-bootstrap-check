@@ -1,7 +1,7 @@
 //! Custom blocks (runtime/caml/custom.h): blocks of tag Custom_tag whose
 //! field 0 points to their operations in C. Here it holds the number of a
 //! CustomOps, and the operations are its methods. Those of Int32, Int64
-//! and Nativeint are runtime/ints.c's.
+//! and Nativeint are runtime/ints.c's, those of channels io.c's.
 
 use crate::fail::{Res, failwith};
 use crate::heap::Heap;
@@ -13,6 +13,11 @@ pub enum CustomOps {
     Int32 = 1,
     Int64 = 2,
     Nativeint = 3,
+    /// An in or out channel: its data is the channel's number in the
+    /// runtime (in the C, a pointer to it)
+    Channel = 4,
+    /// A bigarray (bigarray.rs)
+    Bigarray = 5,
 }
 
 impl CustomOps {
@@ -21,6 +26,8 @@ impl CustomOps {
             1 => CustomOps::Int32,
             2 => CustomOps::Int64,
             3 => CustomOps::Nativeint,
+            4 => CustomOps::Channel,
+            5 => CustomOps::Bigarray,
             _ => panic!("not a custom block: {w}"),
         }
     }
@@ -30,24 +37,34 @@ impl CustomOps {
             CustomOps::Int32 => "_i",
             CustomOps::Int64 => "_j",
             CustomOps::Nativeint => "_n",
+            CustomOps::Channel => "_chan",
+            CustomOps::Bigarray => "_bigarr02",
         }
     }
 
     /// The operations with this identifier (caml_find_custom_operations).
     pub fn find(identifier: &[u8]) -> Option<CustomOps> {
+        // (channels cannot be read back: they are not registered)
         [CustomOps::Int32, CustomOps::Int64, CustomOps::Nativeint]
             .into_iter()
             .find(|ops| ops.identifier().as_bytes() == identifier)
     }
 
-    /// The sizes of the data on 32 and 64 bits, if fixed (all of them are,
-    /// here: they are marshalled with CODE_CUSTOM_FIXED).
+    /// The sizes of the data on 32 and 64 bits, if fixed (those of the
+    /// numbers are: they are marshalled with CODE_CUSTOM_FIXED).
     pub fn fixed_length(self) -> Option<(u64, u64)> {
         match self {
             CustomOps::Int32 => Some((4, 4)),
             CustomOps::Int64 => Some((8, 8)),
             CustomOps::Nativeint => Some((4, 8)),
+            CustomOps::Channel | CustomOps::Bigarray => None,
         }
+    }
+
+    /// Whether the blocks can be marshalled (a `serialize` operation;
+    /// bigarrays have one in OCaml, not yet in rustrun).
+    pub fn serializable(self) -> bool {
+        !matches!(self, CustomOps::Channel | CustomOps::Bigarray)
     }
 
     /// Compare two blocks with these operations (the `compare` operation).
@@ -59,6 +76,9 @@ impl CustomOps {
             CustomOps::Int32 => cmp(heap.int32_val(v1), heap.int32_val(v2)),
             CustomOps::Int64 => cmp(heap.int64_val(v1), heap.int64_val(v2)),
             CustomOps::Nativeint => cmp(heap.nativeint_val(v1), heap.nativeint_val(v2)),
+            // (the C compares the pointers to the channels)
+            CustomOps::Channel => cmp(heap.raw_field(v1, 1), heap.raw_field(v2, 1)),
+            CustomOps::Bigarray => crate::bigarray::compare(heap, v1, v2),
         }
     }
 
@@ -76,6 +96,8 @@ impl CustomOps {
                 let n = heap.nativeint_val(v);
                 (n >> 32) ^ (n >> 63) ^ n
             }
+            CustomOps::Channel => heap.raw_field(v, 1) as i64,
+            CustomOps::Bigarray => crate::bigarray::hash(heap, v),
         }
     }
 
@@ -102,6 +124,7 @@ impl CustomOps {
                 }
                 (4, 8)
             }
+            CustomOps::Channel | CustomOps::Bigarray => unreachable!("not serializable"),
         }
     }
 
@@ -128,6 +151,7 @@ impl CustomOps {
                 heap.set_raw_field(v, 1, l as u64);
                 Ok(8)
             }
+            CustomOps::Channel | CustomOps::Bigarray => unreachable!("not serializable"),
         }
     }
 }

@@ -170,6 +170,22 @@ impl Heap {
         &mut self.mem[a..a + len]
     }
 
+    /// Copies n bytes of the string src from so to the string dst from do
+    /// (memmove: they may overlap).
+    pub fn blit_bytes(&mut self, src: Value, so: usize, dst: Value, d_o: usize, n: usize) {
+        assert!(so + n <= self.string_length(src) && d_o + n <= self.string_length(dst));
+        let (s, d) = (src.0 as usize + so, dst.0 as usize + d_o);
+        self.mem.copy_within(s..s + n, d);
+    }
+
+    /// Copies n fields of the block src from so to the block dst from do
+    /// (memmove: they may overlap).
+    pub fn blit_fields(&mut self, src: Value, so: usize, dst: Value, d_o: usize, n: usize) {
+        assert!(so + n <= self.wosize(src) && d_o + n <= self.wosize(dst));
+        let (s, d) = (src.0 as usize + 8 * so, dst.0 as usize + 8 * d_o);
+        self.mem.copy_within(s..s + 8 * n, d);
+    }
+
     // -- Custom blocks -------------------------------------------------------
 
     /// A custom block with `bsize` bytes of data (caml_alloc_custom): field

@@ -9,6 +9,21 @@ pub enum Fail {
     InvalidArgument(String),
     /// Out_of_memory (caml_raise_out_of_memory)
     OutOfMemory,
+    /// Stack_overflow (caml_raise_stack_overflow)
+    StackOverflow,
+    /// Not_found (caml_raise_not_found)
+    NotFound,
+    /// End_of_file (caml_raise_end_of_file)
+    EndOfFile,
+    /// Division_by_zero (caml_raise_zero_divide)
+    DivisionByZero,
+    /// Sys_error msg (caml_sys_error)
+    SysError(String),
+    /// Sys_blocked_io (caml_raise_sys_blocked_io)
+    SysBlockedIo,
+    /// Not an exception: the program exits with this code (caml_sys_exit),
+    /// which no handler can catch.
+    Exit(i32),
 }
 
 pub type Res<T> = Result<T, Fail>;
@@ -19,4 +34,31 @@ pub fn failwith<T>(msg: impl Into<String>) -> Res<T> {
 
 pub fn invalid_argument<T>(msg: impl Into<String>) -> Res<T> {
     Err(Fail::InvalidArgument(msg.into()))
+}
+
+/// caml_array_bound_error
+pub fn bound_error<T>() -> Res<T> {
+    invalid_argument("index out of bounds")
+}
+
+pub fn sys_error<T>(msg: impl Into<String>) -> Res<T> {
+    Err(Fail::SysError(msg.into()))
+}
+
+/// caml_sys_error: "arg: error" (or the error alone), as strerror says it.
+pub fn sys_io_error<T>(arg: Option<&[u8]>, err: &std::io::Error) -> Res<T> {
+    let msg = strerror(err);
+    match arg {
+        Some(a) => sys_error(format!("{}: {msg}", String::from_utf8_lossy(a))),
+        None => sys_error(msg),
+    }
+}
+
+/// glibc's strerror for an I/O error (Rust's message adds " (os error N)").
+pub fn strerror(err: &std::io::Error) -> String {
+    let s = err.to_string();
+    match s.rfind(" (os error ") {
+        Some(i) => s[..i].to_string(),
+        None => s,
+    }
 }

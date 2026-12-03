@@ -296,6 +296,31 @@ pub fn frexp(x: f64) -> (f64, i32) {
     (m, biased - 0x3FE)
 }
 
+/// glibc's cbrt (sysdeps/ieee754/dbl-64/s_cbrt.c): a polynomial, then a
+/// step of Halley's method. (Rust's own is correctly rounded, glibc's is
+/// not always: they differ by an ulp at times.)
+pub fn cbrt(x: f64) -> f64 {
+    const CBRT2: f64 = 1.2599210498948731648; // 2^(1/3)
+    const SQR_CBRT2: f64 = 1.5874010519681994748; // 2^(2/3)
+    const FACTOR: [f64; 5] = [1.0 / SQR_CBRT2, 1.0 / CBRT2, 1.0, CBRT2, SQR_CBRT2];
+    // x = xm 2^xe, xm in [0.5, 1)
+    let (xm, xe) = frexp(x.abs());
+    if x == 0.0 || !x.is_finite() {
+        return x + x;
+    }
+    let u = 0.354895765043919860
+        + (1.50819193781584896
+            + (-2.11499494167371287
+                + (2.44693122563534430
+                    + (-1.83469277483613086 + (0.784932344976639262 - 0.145263899385486377 * xm) * xm) * xm)
+                    * xm)
+                * xm)
+            * xm;
+    let t2 = u * u * u;
+    let ym = u * (t2 + 2.0 * xm) / (2.0 * t2 + xm) * FACTOR[(2 + xe % 3) as usize];
+    ldexp(if x > 0.0 { ym } else { -ym }, xe / 3)
+}
+
 /// Float.modf: the fractional and integral parts, with the sign of x.
 pub fn modf(x: f64) -> (f64, f64) {
     if x.is_infinite() {

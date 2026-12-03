@@ -358,6 +358,9 @@ impl State<'_> {
                         continue 'write;
                     }
                     tag::CUSTOM => {
+                        if !self.heap.custom_ops(v).serializable() {
+                            return invalid_argument("output_value: abstract value (Custom)");
+                        }
                         let (sz_32, sz_64) = self.extern_custom(v);
                         self.size_32 += 2 + ((sz_32 + 3) >> 2); // header + ops + data
                         self.size_64 += 2 + ((sz_64 + 7) >> 3);
@@ -418,7 +421,7 @@ impl State<'_> {
 }
 
 /// The header and the data of the marshalled v (extern_value).
-fn extern_value(heap: &Heap, v: Value, mut flags: Flags) -> Res<(Vec<u8>, Vec<u8>)> {
+pub fn extern_value(heap: &Heap, v: Value, mut flags: Flags) -> Res<(Vec<u8>, Vec<u8>)> {
     // Compression is off: OCaml without zstd
     flags.compressed = false;
     let mut s = State {

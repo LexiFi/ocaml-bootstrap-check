@@ -491,8 +491,9 @@ fn well_formed_closure(heap: &Heap, v: Value) -> bool {
     i - 1 == envofs
 }
 
-/// Reads the marshalled data that `r` starts with (its header parsed).
-fn intern(heap: &mut Heap, data: &[u8], h: &MarshalHeader, fun_name: &str) -> Res<Value> {
+/// Reads the marshalled data `data`, whose header was `h` (the end of
+/// caml_input_val and of caml_input_val_from_bytes).
+pub fn intern(heap: &mut Heap, data: &[u8], h: &MarshalHeader, fun_name: &str) -> Res<Value> {
     if h.compressed {
         return failwith2(fun_name, "compressed object, cannot decompress");
     }

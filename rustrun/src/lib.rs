@@ -16,12 +16,26 @@
 //!   hash.rs     Hashtbl.hash (runtime/hash.c)
 //!   output.rs   output_value (runtime/extern.c)
 //!   input.rs    input_value (runtime/intern.c)
+//!   runtime.rs  the runtime's state, the table of primitives
+//!   prims.rs    the primitives on values and numbers
+//!   strings.rs  strings and bytes (runtime/str.c)
+//!   arrays.rs   arrays (runtime/array.c)
+//!   obj.rs      Obj, lazy values, weak arrays (runtime/obj.c, weak.c)
+//!   io.rs       channels (runtime/io.c)
+//!   sys.rs      Sys (runtime/sys.c)
+//!   lexing.rs   ocamllex's automaton (runtime/lexing.c)
+//!   parsing.rs  ocamlyacc's automaton (runtime/parsing.c)
+//!   md5.rs      Digest (runtime/md5.c, blake2.c)
+//!   bigarray.rs bigarrays, for Random (runtime/bigarray.c, prng.c)
+//!   stubs.rs    the GC, domains, backtraces...: not much of them
 //!   printf.rs   C's printf, for one integer or float conversion (glibc's)
 //!   ints.rs     int_of_string, Printf's %d... (runtime/ints.c)
 //!   floats.rs   float_of_string, Printf's %f %e %g %h (runtime/floats.c)
 
 #![forbid(unsafe_code)]
 
+pub mod arrays;
+pub mod bigarray;
 pub mod compare;
 pub mod custom;
 pub mod fail;
@@ -29,7 +43,17 @@ pub mod floats;
 pub mod hash;
 pub mod heap;
 pub mod input;
+pub mod io;
+pub mod lexing;
+pub mod md5;
+pub mod obj;
 pub mod ints;
 pub mod output;
+pub mod parsing;
 pub mod printf;
+pub mod prims;
+pub mod runtime;
+pub mod strings;
+pub mod stubs;
+pub mod sys;
 pub mod value;

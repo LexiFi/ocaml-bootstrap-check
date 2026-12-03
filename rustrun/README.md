@@ -42,6 +42,30 @@ floats, which is correctly rounded as glibc's is.
 Compressed marshalled data is not supported, as by an OCaml built without
 zstd (which the bootstrap configures).
 
+Around this core, the rest of the runtime's primitives, each a function
+`fn(&mut Runtime, &[Value]) -> Res<Value>` in a table by name
+(`src/runtime.rs`, `primitive`):
+
+| File | Port of | |
+|---|---|---|
+| `src/prims.rs` | `compare.c`, `extern.c`, `ints.c`, `floats.c`... | the primitives of the core |
+| `src/strings.rs` | `str.c` | strings and bytes |
+| `src/arrays.rs` | `array.c` | arrays, float arrays, recursive definitions' dummies |
+| `src/obj.rs` | `obj.c`, `lazy.c`, `weak.c`, `atomic.c` | `Obj`, lazy values, weak arrays and ephemerons (never cleared) |
+| `src/io.rs` | `io.c` | channels, with the C's buffers |
+| `src/sys.rs` | `sys.c`, `signals.c` | files, `Sys`, the environment |
+| `src/lexing.rs` | `lexing.c` | the engines of `ocamllex`'s lexers |
+| `src/parsing.rs` | `parsing.c` | the pushdown automaton of `ocamlyacc`'s parsers |
+| `src/md5.rs` | `md5.c`, `blake2.c` | `Digest` |
+| `src/bigarray.rs` | `bigarray.c`, `prng.c` | `Bigarray` (no slices), `Random`'s generator |
+| `src/stubs.rs` | | the garbage collector, domains, mutexes, backtraces... as one domain without a GC has them |
+
+`cargo run --bin primitives` lists them: all those of `boot/ocamlc` and
+`boot/ocamllex` but `caml_ml_gc_ramp_up`, which calls an OCaml function
+and so belongs to the interpreter. Not supported: effects, the bytecode
+toplevel, Dynlink, `Condition.wait`, `erf` and `erfc`, and marshalling
+bigarrays.
+
 ## Tests
 
     cargo test --release
@@ -61,7 +85,15 @@ precision and length, floats (at the bounds, and random bits) in 45
 formats and in hexadecimal, conversions of floats to integers, `frexp`,
 `modf`, `Float.succ`, and `int_of_string`, `Int32.of_string`... and
 `float_of_string` on 161 strings, ill-formed ones included: 19,455
-results, all identical. And
+results, all identical. `tests/oracle_prims.ml` does it for MD5,
+BLAKE2, `Random`'s generator and the float functions (4,792 results;
+`asinh`, `acosh` and `atanh` are Rust's own and may differ from glibc's in
+the last bit). `tests/oracle_engines.ml` generates a lexer and a parser
+with `ocamllex` and `ocamlyacc` (`tests/engines/`), runs OCaml's engines
+on them step by step, the lexer on 23 inputs and the parser on 15 token
+sequences (errors and recoveries, stacks that grow), and records each
+step: rustrun's engines take the same steps. `tests/primitives.rs` also
+writes, reads and seeks in a file through channels. And
 
     cargo run --release --bin marshal_roundtrip FILE...
 
@@ -73,9 +105,7 @@ in half a second.
 
 ## Plan
 
-1. The rest of the runtime that the compiler uses: strings and bytes,
-   arrays, channels, `Sys`, the lexing and parsing engines,
-   `Obj`, lazy values, MD5. Each tested against the real OCaml, as above.
+1. ~~The rest of the runtime that the compiler uses~~ (done, above).
 2. The lexer and the parser, checked against camlpyrun's syntax-tree dumps
    (`byterun/compare_parser.py`).
 3. Environments, disambiguation, modules, the compiler to closures: the
