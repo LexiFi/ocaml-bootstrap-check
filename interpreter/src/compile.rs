@@ -671,14 +671,21 @@ pub struct ConstructMatcher {
     annot: Option<Path>,
     siblings: Option<Rc<Hint>>,
     has_arg: bool,
-    /// the argument
+    /// the argument (a Matcher::Tuple for C (p1, ..., pn), whose items
+    /// are then the n arguments; a Matcher::Record for an inline record)
     whole: Option<Matcher>,
     whole_typed: bool,
-    /// the argument, if a record
-    record: Option<Vec<FieldMatcher>>,
-    /// the argument, if a tuple
-    items: Option<Vec<(Matcher, bool)>>,
-    arg_is_any: bool,
+    /// for a tuple: whether each item is typed
+    items_typed: Vec<bool>,
+}
+
+impl ConstructMatcher {
+    fn record(&self) -> Option<&[FieldMatcher]> {
+        match &self.whole {
+            Some(Matcher::Record(r)) => Some(&r.fields),
+            _ => None,
+        }
+    }
 }
 
 pub struct RecordPattern {
@@ -1381,20 +1388,14 @@ impl Interp {
                     has_arg: arg.is_some(),
                     whole: None,
                     whole_typed: false,
-                    record: None,
-                    items: None,
-                    arg_is_any: false,
+                    items_typed: vec![],
                 };
                 if let Some(a) = arg {
+                    // (compiled once: its variables have one slot each)
                     m.whole = Some(self.compile_pattern(a, ps));
                     m.whole_typed = typed_pattern(a);
-                    match &a.desc {
-                        PatDesc::PRecord(fields) => m.record = Some(self.record_matchers(fields, ps)),
-                        PatDesc::PTuple(items) => {
-                            m.items = Some(items.iter().map(|p| (self.compile_pattern(p, ps), typed_pattern(p))).collect())
-                        }
-                        PatDesc::PAny => m.arg_is_any = true,
-                        _ => {}
+                    if let PatDesc::PTuple(items) = &a.desc {
+                        m.items_typed = items.iter().map(typed_pattern).collect();
                     }
                 }
                 Matcher::Construct(Box::new(m))
@@ -3109,7 +3110,7 @@ impl Interp {
             v = self.string_to_format(v, &c)?;
         }
         if c.unboxed {
-            if let (Some(record), Some(fields)) = (&c.record, &m.record) {
+            if let (Some(record), Some(fields)) = (&c.record, m.record()) {
                 return self.match_record(fields, v, f, env, record);
             }
             return match &m.whole {
@@ -3141,7 +3142,7 @@ impl Interp {
             return Ok(true);
         }
         if let Some(record) = &c.record {
-            if let Some(fields) = &m.record {
+            if let Some(fields) = m.record() {
                 if record.size() != self.block_size(v) {
                     fatal_at(
                         m.loc.as_ref(),
@@ -3163,14 +3164,13 @@ impl Interp {
             let at = if m.whole_typed { argument_type(&c, 0) } else { None };
             return self.matches(m.whole.as_ref().unwrap(), x, f, env, at.as_ref());
         }
-        if m.arg_is_any {
-            return Ok(true); // C _ for any number of args
-        }
-        let Some(items) = m.items.as_ref().filter(|items| items.len() == c.arity as usize) else {
-            fatal(format!("constructor {} expects {} arguments", show(&c.name), c.arity))
+        let items = match &m.whole {
+            Some(Matcher::Any) => return Ok(true), // C _ for any number of args
+            Some(Matcher::Tuple(items)) if items.len() == c.arity as usize => items,
+            _ => fatal(format!("constructor {} expects {} arguments", show(&c.name), c.arity)),
         };
-        for (i, (item, typed)) in items.iter().enumerate() {
-            let at = if *typed { argument_type(&c, i) } else { None };
+        for (i, item) in items.iter().enumerate() {
+            let at = if m.items_typed[i] { argument_type(&c, i) } else { None };
             let x = self.get_field(v, offset + i);
             if !self.matches(item, x, f, env, at.as_ref())? {
                 return Ok(false);

@@ -4,7 +4,7 @@ bootstrap compiler of the OCaml repository (boot/ocamlc, boot/ocamllex).
 
     python3 bootstrap/stage2.py [-j N]
 
-Exit status: 0 if identical, 1 if different, 2 if the build failed.
+Exit status: 0 if the build succeeded (verify.py then compares).
 
 In bootstrap/_build/stage2, a copy of bootstrap/_build/stage1 (see
 stage1.py: ocamlc and ocamllex built by the interpreted ocamlc), with the
@@ -13,13 +13,12 @@ boot/ocamlrun, built from C), runs `make coreboot`, the first part of
 `make bootstrap`: the compiler rebuilds itself (with the fixed
 configuration of bootstrap compilers) and the library, is promoted to
 boot/ (without debug information), rebuilds itself again, and the
-Makefile checks that this is a fixpoint (`make compare`). Then this
-script compares boot/ocamlc and boot/ocamllex with those of ocaml/boot/: if
-they are identical, the bootstrap binaries of the OCaml repository are
-reproduced from the sources, without using them.
+Makefile checks that this is a fixpoint (`make compare`). If the
+resulting boot/ocamlc and boot/ocamllex are identical to those of
+ocaml/boot/ (verify.py compares them), the bootstrap binaries of the
+OCaml repository are reproduced from the sources, without using them.
 """
 
-import filecmp
 import os
 import shutil
 import subprocess
@@ -27,7 +26,6 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OCAML = os.path.join(ROOT, "ocaml")
 STAGE1 = os.path.join(ROOT, "bootstrap", "_build", "stage1")
 STAGE2 = os.path.join(ROOT, "bootstrap", "_build", "stage2")
 
@@ -41,7 +39,7 @@ def main(argv):
     jobs = int(argv[2]) if argv[1:2] == ["-j"] else 8
     if not os.path.exists(os.path.join(STAGE1, "lex", "ocamllex")):
         print("build stage 1 first: python3 bootstrap/stage1.py")
-        return 2
+        return 1
     if os.path.exists(STAGE2):
         shutil.rmtree(STAGE2)
     shutil.copytree(STAGE1, STAGE2, symlinks=True)
@@ -50,20 +48,8 @@ def main(argv):
         shutil.copy(os.path.join(STAGE1, built),
                     os.path.join(STAGE2, "boot", tool))
     start = time.time()
-    if run(["make", "-j%d" % jobs, "coreboot"]) != 0:
-        return 2
+    status = run(["make", "-j%d" % jobs, "coreboot"])
     print("(%.0f s)" % (time.time() - start))
-    status = 0
-    for tool in ("ocamlc", "ocamllex"):
-        ours = os.path.join(STAGE2, "boot", tool)
-        theirs = os.path.join(OCAML, "boot", tool)
-        if filecmp.cmp(ours, theirs, shallow=False):
-            print("boot/%s: identical to the one of the OCaml repository"
-                  % tool)
-        else:
-            print("boot/%s: DIFFERENT from the one of the OCaml repository"
-                  % tool)
-            status = 1
     return status
 
 

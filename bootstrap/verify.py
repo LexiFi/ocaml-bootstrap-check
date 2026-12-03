@@ -130,14 +130,10 @@ def verify(jobs, log):
     for name, command, cwd in steps(jobs):
         status, duration, tail = run_step(name, command, cwd, log)
         result["steps"][name] = round(duration)
-        if name == "stage2" and status in (0, 1):
-            break
         if status != 0:
             result.update(state="unverified", failed_step=name,
                           error="\n".join(tail))
             break
-    else:
-        raise AssertionError("stage2 did not run")
     # The version inside boot/ocamlc, if not that of the sources (stage1.py
     # then builds with it; see bootstrap/bootversion.py)
     version = bootversion.version_of(os.path.join(OCAML, "boot", "ocamlc"))

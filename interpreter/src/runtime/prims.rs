@@ -71,14 +71,12 @@ fn input_value_from_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 /// caml_marshal_data_size(buff, ofs): the size of the data after the 16
 /// bytes that Marshal.header_size says the header has.
 fn marshal_data_size(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let s = rt.heap.bytes(a[0]);
-    let mut r = intern::Reader::new(s.get(int(a[1]) as usize..).unwrap_or(&[]));
-    let h = intern::parse_header(&mut r, "Marshal.data_size").map_err(|e| match e {
-        // (the C reads past the end without checking; the result is the
-        // same as a bad object)
-        Fail::Failure(m) if m.contains("truncated") => Fail::Failure("Marshal.data_size: bad object".into()),
-        e => e,
-    })?;
+    // (Marshal.data_size checked that there are 16 bytes: the C reads the
+    // header's lengths from them, and maybe the next bytes, which it does
+    // not check; here they are zeros)
+    let mut s = rt.heap.bytes(a[0]).get(int(a[1]) as usize..).unwrap_or(&[]).to_vec();
+    s.resize(s.len().max(32), 0);
+    let h = intern::parse_header(&mut intern::Reader::new(&s), "Marshal.data_size")?;
     let total = (h.header_len as u64).checked_add(h.data_len).filter(|&t| t <= (i64::MAX >> 1) as u64 + 20);
     match total {
         Some(t) => Ok(Value::of_int(t as i64 - 16)),
