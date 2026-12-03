@@ -34,6 +34,11 @@ const COMPARE: &[(&str, Prim)] = &[
     ("caml_greaterthan", |rt, a| bool(compare::greaterthan(&rt.heap, a[0], a[1])?)),
     ("caml_greaterequal", |rt, a| bool(compare::greaterequal(&rt.heap, a[0], a[1])?)),
     ("caml_int_compare", |_, a| Ok(cmp(int(a[0]), int(a[1])))),
+    // (OCaml >= 5.6) on the 64 bits of the value, tagged (clz), or of the
+    // integer, with the bit above it set (ctz) or shifted out (popcount)
+    ("caml_int_clz", |_, a| Ok(Value::of_int(a[0].0.leading_zeros() as i64))),
+    ("caml_int_ctz", |_, a| Ok(Value::of_int((int(a[0]) as u64 | 1 << 63).trailing_zeros() as i64))),
+    ("caml_int_popcount", |_, a| Ok(Value::of_int(((int(a[0]) as u64) << 1).count_ones() as i64))),
     ("caml_hash", |rt, a| Ok(Value::of_int(hash::hash(&rt.heap, int(a[0]), int(a[1]), int(a[2]), a[3])))),
     ("caml_string_hash", |rt, a| Ok(Value::of_int(hash::string_hash(int(a[0]), rt.heap.bytes(a[1]))))),
 ];

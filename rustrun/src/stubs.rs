@@ -83,7 +83,13 @@ const GC: &[(&str, Prim)] = &[
     ("caml_memprof_is_sampling", falsity),
     ("caml_process_pending_actions_with_root", |_, a| Ok(a[0])),
     ("caml_ensure_stack_capacity", unit),
-    // (Gc.ramp_up calls an OCaml function: the interpreter's to do)
+    // (Gc.ramp_up calls an OCaml function: the interpreter's to do; the
+    // compiler does not use it)
+    ("caml_runtime_hashtbl_randomize", |rt, _| {
+        rt.hashtbl_randomized = true;
+        Ok(Value::UNIT)
+    }),
+    ("caml_runtime_hashtbl_is_randomized", |rt, _| Ok(Value::of_bool(rt.hashtbl_randomized))),
     ("caml_ml_gc_ramp_down", unit),
 ];
 

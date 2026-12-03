@@ -38,6 +38,13 @@ camlpyrun to C linked with OCaml's runtime (see
 only tool to trust, and the check takes 2 to 3 minutes. Compiling
 `parsing/parser.ml` needs about 6 GB of memory.
 
+With `--interpreter rustrun`, the interpreter is rustrun, a translation
+of byterun to safe Rust, with a runtime of its own (see
+[`rustrun/README.md`](rustrun/README.md)): the tools to trust are then
+the Rust compiler and the C compiler (for `ocamlrun`, which runs stage
+2), and the interpreter is memory-safe. The check takes about 4 minutes
+(cargo must be installed).
+
 ## Status page
 
 [![OCaml bootstrap](https://img.shields.io/endpoint?url=https://nojb.github.io/ocaml-bootstrap-check/badge.json)](https://nojb.github.io/ocaml-bootstrap-check/)

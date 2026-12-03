@@ -19,6 +19,7 @@ fn int(v: Value) -> i64 {
 }
 
 const ENOENT: i32 = 2;
+const ENOTDIR: i32 = 20;
 const EINVAL: i32 = 22;
 
 /// A path, if it has no NUL (caml_sys_check_path: ENOENT otherwise).
@@ -209,6 +210,15 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
         Err(e) => sys_error_noarg(&e),
     }),
     ("caml_sys_file_exists", |rt, a| Ok(Value::of_bool(stat(rt.heap.bytes(a[0])).is_ok()))),
+    // (OCaml >= 5.6) false if the path does not lead to a file
+    ("caml_sys_filepath_exists", |rt, a| {
+        let p = rt.bytes_of(a[0]);
+        match stat(&p) {
+            Ok(_) => Ok(Value::TRUE),
+            Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(ENOTDIR) => Ok(Value::FALSE),
+            Err(e) => sys_io_error(Some(&p), &e),
+        }
+    }),
     ("caml_sys_is_directory", |rt, a| file_kind(rt, a, |m| m.is_dir())),
     ("caml_sys_is_regular_file", |rt, a| file_kind(rt, a, |m| m.is_file())),
     ("caml_sys_remove", |rt, a| path_op(rt, a[0], |p| fs::remove_file(p))),

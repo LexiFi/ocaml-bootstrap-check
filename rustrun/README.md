@@ -175,5 +175,7 @@ initialises the compiler afresh, in about half a second.
    tests of `tests/` (`byterun/run_tests.py`)~~ (done, above).
 4. ~~The standard library, then stage 1 identical to the reference
    build~~ (done: below).
-5. The bootstrap (`BOOTSTRAP_INTERPRETER=rustrun`), then trunk and 5.1 to
-   5.6.
+5. ~~The bootstrap (`BOOTSTRAP_INTERPRETER=rustrun`), then trunk and 5.1
+   to 5.6~~ (done: `python3 bootstrap/verify.py --interpreter rustrun`
+   verifies the last bootstrap of trunk and of each branch from 5.1 to
+   5.6, in about 4 minutes each).

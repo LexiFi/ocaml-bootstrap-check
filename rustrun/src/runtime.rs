@@ -35,6 +35,9 @@ pub struct Runtime {
     pub parser_trace: bool,
     /// Sys.enable_runtime_warnings
     pub runtime_warnings: bool,
+    /// Hashtbl.randomize (OCaml >= 5.6: caml_runtime_hashtbl_randomize;
+    /// OCAMLRUNPARAM's R is not read)
+    pub hashtbl_randomized: bool,
     /// Sys.signal: the action of each signal (none is ever handled)
     pub signal_actions: HashMap<i64, Value>,
     /// Domain.DLS: the domain-local state
@@ -54,6 +57,7 @@ impl Runtime {
             record_backtrace: false,
             parser_trace: false,
             runtime_warnings: false,
+            hashtbl_randomized: false,
             signal_actions: HashMap::new(),
             dls_root: Value::UNIT,
         };

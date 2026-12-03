@@ -1,7 +1,8 @@
 """Verify OCaml's bootstrap binaries: rebuild boot/ocamlc and boot/ocamllex
 from the sources, with camlpyrun (never running them), and compare.
 
-    python3 bootstrap/verify.py [-j N] [--interpreter camlpyrun|byterun]
+    python3 bootstrap/verify.py [-j N]
+                                [--interpreter camlpyrun|byterun|rustrun]
                                 [--json FILE] [--log FILE]
 
 ocaml/ must be a git checkout of the commit to check: one where boot/ is
@@ -13,6 +14,8 @@ after that, until the next bootstrap). The steps, from scratch:
               are needed: runtime/primitives (a list), yacc/ocamlyacc
   byterun     with --interpreter byterun: build byterun (C, byterun/),
               with the runtime library of these sources
+  rustrun     with --interpreter rustrun: build rustrun (Rust, rustrun/,
+              with cargo: on the PATH, or in ~/.cargo/bin)
   ocamllex    bootstrap ocamllex from its sources (bootstrap/ocamllex.py)
   prepare     generate the sources that the build generates
               (bootstrap/ocamlc.py prepare)
@@ -75,6 +78,11 @@ def steps(jobs):
     """(name, command, directory) of each step."""
     python = sys.executable
     byterun = []
+    if interpreter.name() == "rustrun":
+        cargo = shutil.which("cargo") or os.path.expanduser(
+            "~/.cargo/bin/cargo")
+        byterun = [("rustrun", [cargo, "build", "--release", "--quiet"],
+                    os.path.join(ROOT, "rustrun"))]
     if interpreter.name() == "byterun":
         byterun = [("byterun", [
             "sh", "-c", "make -j%d runtime/libcamlrun.a runtime/prims.o && "
