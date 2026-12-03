@@ -1,10 +1,9 @@
 # Deploys the status page of OCaml's bootstrap (see bootstrap-status.yml)
-# when it changes. The checks only publish data (status.json,
-# history.json, badges, logs/), which the page loads; this is the only
-# workflow that changes the page (index.html, from site/index.html). The
-# data on gh-pages is kept (tools/bootstrap_status.py render). Nothing is
-# checked, so this takes a minute, and it does not wait for a check in
-# progress.
+# when it changes. The checks only publish data (status.json, badges,
+# logs/), which the page loads; this is the only workflow that changes the
+# page (index.html, from site/index.html). The data on gh-pages is kept
+# (tools/bootstrap_status.py render). Nothing is checked, so this takes a
+# minute, and it does not wait for a check in progress.
 
 name: Bootstrap status page
 

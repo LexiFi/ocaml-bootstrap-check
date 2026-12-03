@@ -22,9 +22,9 @@ that could not verify it, or --force); `matrix`, the branches to check (those wi
             [--run-url URL] [--repository R]
 
 Makes the site in --out from the published one (--site): status.json,
-history.json, badges/BRANCH.json (for shields.io), logs/. The page,
-index.html, is that of --site (it loads status.json and history.json):
-only `render` changes it. FILE: the plan (above).
+badges/BRANCH.json (for shields.io), logs/ (those of the current
+results). The page, index.html, is that of --site (it loads
+status.json): only `render` changes it. FILE: the plan (above).
 With --checking, the branches of the plan to check are being checked
 (--upstream: the clone, for their commits).
 Otherwise, the results are in DIR/BRANCH/result.json and verify.log
@@ -42,8 +42,7 @@ changing the data (see .github/workflows/bootstrap-site.yml).
 
 status.json is {"branches": {BRANCH: STATUS}, "updated": DATE}, where
 STATUS is what verify.py writes (state, commit...) with `ref` and
-`branch` (the head of the branch and when it was looked at); history.json
-is a list of results, the most recent first, each with its `ref`.
+`branch` (the head of the branch and when it was looked at).
 """
 
 import datetime
@@ -108,14 +107,12 @@ def supported(ref):
 
 
 def load_status(site):
-    """status.json and history.json of the site."""
+    """status.json of the site."""
     status = load(os.path.join(site, "status.json"), {"branches": {}})
-    history = load(os.path.join(site, "history.json"), [])
     # (branches no longer looked at)
     status["branches"] = {ref: s for ref, s in status["branches"].items()
                           if supported(ref)}
-    history = [h for h in history if supported(h.get("ref"))]
-    return status, history
+    return status
 
 
 def plan(upstream, site, refs=None, commit=None, force=False):
@@ -165,14 +162,9 @@ def checking_status(upstream, commit, previous, run_url):
     return status
 
 
-HISTORY_KEYS = ("ref", "state", "commit", "commit_date", "commit_subject",
-                "boot", "finished", "log", "run_url", "failed_step",
-                "version_from_binary")
-
-
 def publish(site, out, plan_file, upstream=None, checking=False,
             results=None, run_url=None, repository=None):
-    status, history = load_status(site)
+    status = load_status(site)
     entries = load(plan_file, None)
     if entries is None:
         raise SystemExit("no plan in %s" % plan_file)
@@ -202,11 +194,6 @@ def publish(site, out, plan_file, upstream=None, checking=False,
                 result["log"] = "logs/" + name
             result["run_url"] = run_url
             s = result
-            s["ref"] = ref
-            history = [h for h in history
-                       if (h.get("ref"), h.get("commit")) != (ref, commit)]
-            history.insert(0, {k: s.get(k) for k in HISTORY_KEYS
-                               if s.get(k) is not None})
         s["ref"] = ref
         s["branch"] = {"name": ref, "commit": entry["head"],
                        "checked": now()}
@@ -214,7 +201,7 @@ def publish(site, out, plan_file, upstream=None, checking=False,
     status["branches"] = {ref: status["branches"][ref] for ref in
                           sorted(status["branches"], key=branch_key)}
     status["updated"] = now()
-    write(out, status, history)
+    write(out, status)
     keep_page(site, out, repository)
 
 
@@ -222,9 +209,9 @@ def render(site, out, repository=None):
     """The site in --out: that of --site, with the page and the badges
     made again (by this version of the template and of this script), the
     data unchanged."""
-    status, history = load_status(site)
+    status = load_status(site)
     start(site, out)
-    write(out, status, history)
+    write(out, status)
     write_page(out, repository)
 
 
@@ -240,16 +227,19 @@ def start(site, out):
                         os.path.join(out, "logs", name))
 
 
-def write(out, status, history):
-    """The data: status.json, history.json, the badges."""
+def write(out, status):
+    """The data: status.json, the badges; and only the logs of the current
+    results."""
     with open(os.path.join(out, "status.json"), "w") as f:
         json.dump(status, f, indent=2)
-    with open(os.path.join(out, "history.json"), "w") as f:
-        json.dump(history, f, indent=2)
     for ref, s in status["branches"].items():
         message, color = BADGE.get(s.get("state"), ("unknown", "lightgrey"))
         with open(os.path.join(out, "badges", ref + ".json"), "w") as f:
             json.dump(badge("OCaml %s bootstrap" % ref, message, color), f)
+    logs = {s.get("log") for s in status["branches"].values()}
+    for name in os.listdir(os.path.join(out, "logs")):
+        if "logs/" + name not in logs:
+            os.remove(os.path.join(out, "logs", name))
     # (GitHub Pages: no Jekyll processing)
     open(os.path.join(out, ".nojekyll"), "w").close()
 

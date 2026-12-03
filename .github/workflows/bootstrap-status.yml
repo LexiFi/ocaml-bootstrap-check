@@ -8,10 +8,9 @@
 # boot/ocamlc is not the one checked already (or whose check could not be
 # made by an older version of this checker), a job checks it (a few
 # minutes), in parallel. Then a single job publishes all the results: the
-# data only (status.json, history.json, badges, logs), which the page
-# loads; the page itself is deployed by bootstrap-site.yml. The site is a
-# single commit on gh-pages, force-pushed (its history.json keeps the
-# results).
+# data only (status.json, badges, logs), which the page loads; the page
+# itself is deployed by bootstrap-site.yml. The site is a single commit on
+# gh-pages, force-pushed: it has the current results only.
 #
 # Setup (once): Settings > Pages > Build and deployment: "Deploy from a
 # branch", branch gh-pages, folder / (after the first run made it). The
