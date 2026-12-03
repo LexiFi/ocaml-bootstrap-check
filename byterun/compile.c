@@ -9,17 +9,19 @@
    evaluated. Patterns are compiled the same way (`compile_pattern`) into
    matchers.
 
-   Variables. Each call of a function has a frame: an array whose slot 0 is
-   the frame of the function that created the closure (its parent), and
-   the other slots the values of the variables bound in the function
-   (parameters, `let`, `match`, `for`...): each binding of a variable in
-   the source has its own slot, known when compiling (struct scope,
-   struct frame_scope). A variable of an enclosing function is found
-   through the parents. Closures capture the frame they are created in; a
-   loop body that creates closures has a frame per iteration, so that each
-   closure sees the variables of its own iteration. A frame that no
-   closure can capture (its function creates none) is freed when the
-   function returns.
+   Variables. Each call of a function has a frame: an array on the C
+   stack whose slot 0 is the closure being run, and the other slots the
+   values of the variables bound in the function (parameters, `let`,
+   `match`, `for`...): each binding of a variable in the source has its
+   own slot, known when compiling (struct scope, struct frame_scope).
+   Closures are flat: they copy, when they are made, the values of the
+   variables of enclosing functions that the function uses (and the
+   functions inside it), and the code reads them from the fields of the
+   closure (struct getter). As variables are immutable, the copy is the
+   variable; a closure made in a loop has the values of its iteration.
+   Unlike camlpyrun, which captures frames, nothing refers to a frame
+   once its call returns. `let rec` fills the closures again once all the
+   values of the group are made (run_let_rec).
 
    What is not a local variable (the components of structures,
    constructors, types, modules) is looked up in an environment (struct
@@ -35,8 +37,9 @@
    Tail calls: an application in tail position (`tail`: the body of a
    function, and the branches, bodies and second parts of what is in tail
    position) does not call the function: it returns TAIL_CALL, with the
-   function and its frame in tail_code and tail_frame, and whatever runs
-   the body of a function (`run`) loops until it gets a value.
+   function, its closure and its arguments in `tail`, and whatever runs
+   the body of a function (`run`) loops until it gets a value, with a new
+   frame each time.
 
    Exceptions are OCaml's: raised with caml_raise, caught with TRY (see
    runtime.h).
@@ -96,41 +99,30 @@ static value sentinels[4] = {
 
 /* -- Frames ------------------------------------------------------------------ */
 
-/* A frame: slot 0 is its parent, the frame of the function's definition
-   (or of the function or loop it is in, for the frames of loops and
-   modules); slots 1... are the variables. Before slot 0, a hidden word
-   says whether the frame is captured: by a closure (or a lazy value)
-   made in it, or in a frame of which it is an ancestor. A frame that is
-   not is freed when its function returns (see run). */
-#define FRAME_CAPTURED(f) ((f)[-1])
-
-static value *new_frame(int size, value *parent)
-{
-  value *f = calloc(size + 1, sizeof(value));
-  if (f == NULL) fatal("out of memory");
-  f++;
-  f[0] = (value) parent;
-  return f;
-}
-
-static void mark_captured(value *f)
-{
-  while (f != NULL && !FRAME_CAPTURED(f)) {
-    FRAME_CAPTURED(f) = 1;
-    f = (value *) f[0];
-  }
-}
-
-#define PARENT(f) ((value *) (f)[0])
+/* A frame: the variables of a call of a function (or of an expression at
+   the level of a structure), in slots 1...; slot 0 is the closure being
+   run (0 at the level of a structure), whose fields hold the values of
+   the variables of enclosing functions that it uses (see closure). A
+   frame is an array local to the C function that runs the code (run,
+   eval_expr, eval_let): nothing refers to it once the call returns, as
+   closures copy the values they use. */
+#define FRAME_CLOSURE(f) ((f)[0])
 
 /* -- Scopes (when compiling) ------------------------------------------------- */
 
-/* The frame of a function (or of a structure-level expression, or of a
-   loop body), when compiling: its parent and the number of its slots
-   (slot 0: the parent frame). */
+/* The frame of a function (or of an expression at the level of a
+   structure), when compiling: the frame of the enclosing function, the
+   number of its slots (slot 0: the closure), and the variables of
+   enclosing frames that the function uses: the values its closures
+   capture, by frame and slot, in the order of the fields of the closure.
+   `closed` once the code that makes its closures is compiled: no
+   variable can be captured after that. */
 struct frame_scope {
   struct frame_scope *parent;
   int size;
+  struct pointers captured_frames;
+  struct pointers captured_slots;       /* (slots as pointers) */
+  int closed;
 };
 
 static int alloc_slot(struct frame_scope *frame)
@@ -188,8 +180,8 @@ static struct scope *with_env(struct scope *sc, int slot, int opened)
                    slot, sc);
 }
 
-/* The scope of code that runs in a new frame (a function, a loop body),
-   whose parent is the current one. */
+/* The scope of the body of a function, which runs in a new frame, inside
+   the current one. */
 static struct scope *new_frame_scope(struct scope *sc)
 {
   struct frame_scope *frame = NEW(struct frame_scope);
@@ -208,26 +200,46 @@ static struct scope *toplevel_scope(void)
   return new_scope(frame, ENV, NULL, slot, frame, slot, NULL);
 }
 
-/* Where a slot is, from code running in a frame: `depth` parents up. */
+/* Where the value of a variable (or an environment) is, from code running
+   in a frame: in slot `index` of the frame, or, if `captured`, the value
+   number `index` captured by its closure. */
 struct getter {
-  int depth, slot;
+  int captured, index;
 };
+
+/* The number of the value of slot `slot` of the frame `target` among
+   those captured by the closures of `frame` (a function inside target):
+   added if it is new. */
+static int capture(struct frame_scope *frame, struct frame_scope *target,
+                   int slot)
+{
+  for (int i = 0; i < frame->captured_frames.length; i++)
+    if (frame->captured_frames.items[i] == target
+        && (long) frame->captured_slots.items[i] == slot)
+      return i;
+  if (frame->closed)
+    fatal("internal error: a variable captured after the closures that "
+          "capture it were compiled");
+  push(&frame->captured_frames, target);
+  push(&frame->captured_slots, (void *) (long) slot);
+  return frame->captured_frames.length - 1;
+}
 
 static struct getter getter(struct frame_scope *frame,
                             struct frame_scope *target, int slot)
 {
   struct getter g = {0, slot};
-  while (frame != target) {
-    frame = frame->parent;
-    g.depth++;
+  if (frame != target) {
+    g.captured = 1;
+    g.index = capture(frame, target, slot);
   }
   return g;
 }
 
 static value get(value *f, struct getter g)
 {
-  for (int i = 0; i < g.depth; i++) f = PARENT(f);
-  return f[g.slot];
+  return g.captured ? Field(FRAME_CLOSURE(f), CLOSURE_FIELDS + g.index)
+                    : f[g.index];
 }
 
 static struct getter env_getter(struct scope *sc)
@@ -368,19 +380,6 @@ static int contains(struct node *node, int (*kinds)(enum node_kind),
   return result;
 }
 
-static int is_closure_kind(enum node_kind k)
-{
-  return k == NK_Fun || k == NK_Lazy;
-}
-
-/* Does a piece of syntax contain functions (or lazy values)? */
-static int creates_closures(struct node *node)
-{
-  static struct ptrmap *memo;
-  if (memo == NULL) memo = new_ptrmap();
-  return contains(node, is_closure_kind, memo);
-}
-
 static int is_binder_kind(enum node_kind k)
 {
   return k == NK_Let || k == NK_Match || k == NK_Try || k == NK_For
@@ -475,7 +474,8 @@ struct binder {
    labelled, the code of its body (in tail position), the size of its
    frames, and how to bind its parameters: if they are all variables
    without default value (`simple`), to slots 1, 2...; else with
-   `binders`.
+   `binders`. Its closures capture `n_captured` values (see frame_scope):
+   `captured`, from the frame where they are made.
 
    `plain_arity`: its number of parameters if none is labelled, else -1.
    The common case, a closure not partially applied, without labels, given
@@ -490,6 +490,8 @@ struct funcode {
   int size;
   int simple;
   struct binder *binders;
+  int n_captured;
+  struct getter *captured;
 };
 
 static struct funcode *new_funcode(struct list *params, struct node *body,
@@ -507,6 +509,7 @@ static struct funcode *new_funcode(struct list *params, struct node *body,
       fc->simple = 0;
   }
   fc->plain_arity = fc->labelled ? -1 : fc->n_params;
+  struct frame_scope *outer = sc->frame;
   sc = new_frame_scope(sc);
   struct frame_scope *frame = sc->frame;
   if (fc->simple) {
@@ -528,23 +531,37 @@ static struct funcode *new_funcode(struct list *params, struct node *body,
   }
   fc->body = compile(body, sc, 1);
   fc->size = frame->size;
+  /* what its closures capture, and where they find it in the frame where
+     they are made (which may then capture it in turn) */
+  frame->closed = 1;
+  fc->n_captured = frame->captured_frames.length;
+  fc->captured = xmalloc(fc->n_captured * sizeof *fc->captured);
+  for (int i = 0; i < fc->n_captured; i++)
+    fc->captured[i] = getter(outer, frame->captured_frames.items[i],
+                             (long) frame->captured_slots.items[i]);
   return fc;
 }
 
-/* The frame in which to evaluate the body of the function `fc` (closed in
-   the frame `parent`), with its parameters bound to `values` (one per
-   parameter). Default values of optional parameters are computed here, in
-   order, in the scope of the previous parameters. */
-static value *bind_params(struct funcode *fc, value *parent, value *values)
+/* Make `f` (fc->size slots) the frame in which to evaluate the body of
+   the function `fc` for its closure `closure`, with its parameters bound
+   to `values` (one per parameter). Default values of optional parameters
+   are computed here, in order, in the scope of the previous parameters. */
+static void bind_params(struct funcode *fc, value closure, value *values,
+                        value *f)
 {
-  value *f = new_frame(fc->size, parent);
+  memset(f, 0, fc->size * sizeof(value));
+  FRAME_CLOSURE(f) = closure;
   if (fc->simple) {
     memcpy(f + 1, values, fc->n_params * sizeof(value));
-    return f;
+    return;
   }
+  /* (values may be the arguments of a tail call, which the code of default
+     values may overwrite: see tail_call) */
+  value args[fc->n_params > 0 ? fc->n_params : 1];
+  memcpy(args, values, fc->n_params * sizeof(value));
   for (int i = 0; i < fc->n_params; i++) {
     struct binder *b = &fc->binders[i];
-    value v = values[i];
+    value v = args[i];
     if (b->default_ != NULL)
       v = v == Val_none ? RUN(b->default_, f) : Field(v, 0);
     struct env *e = get_env(f, b->env);
@@ -552,13 +569,16 @@ static value *bind_params(struct funcode *fc, value *parent, value *values)
       raise_location(EXN_MATCH_FAILURE, pattern_loc(b->pat));
     if (b->post != NULL) run_post(b->post, f, e);
   }
-  return f;
 }
 
-/* Evaluate the body of a function in a frame, and the tail calls it ends
-   with. */
-static struct funcode *tail_code;
-static value *tail_frame;
+/* A tail call (see the top of this file): the function, its closure, and
+   its arguments, copied (the frame of the caller goes away). */
+static struct {
+  struct funcode *code;
+  value closure;
+  int size;
+  value *args;
+} tail;
 
 /* Where the C stack ends, with a margin: beyond, OCaml's Stack_overflow
    is raised (see set_stack_limit). */
@@ -570,40 +590,60 @@ void set_stack_limit(size_t size)
   stack_limit = (uintptr_t) &here - size + STACK_MARGIN;
 }
 
-static value run(struct funcode *fc, value *frame)
+/* Call the function `fc` (of the closure `closure`) with the values of its
+   parameters, then the tail calls it ends with: each in a frame here. */
+static value run(struct funcode *fc, value closure, value *args)
 {
   char here;
   if ((uintptr_t) &here < stack_limit)
     raise_exception(predefined_slot(EXN_STACK_OVERFLOW));
   for (;;) {
+    value frame[fc->size];
+    bind_params(fc, closure, args, frame);
     value result = RUN(fc->body, frame);
-    if (!FRAME_CAPTURED(frame)) free(frame - 1);
     if (result != TAIL_CALL) return result;
-    fc = tail_code;
-    frame = tail_frame;
+    fc = tail.code;
+    closure = tail.closure;
+    args = tail.args;
   }
 }
 
-static value tail_call(struct funcode *fc, value *frame)
+static value tail_call(struct funcode *fc, value closure, value *args)
 {
-  tail_code = fc;
-  tail_frame = frame;
+  if (fc->n_params > tail.size) {
+    free(tail.args);
+    tail.size = 2 * fc->n_params;
+    tail.args = heap_alloc(tail.size * sizeof(value));
+  }
+  memcpy(tail.args, args, fc->n_params * sizeof(value));
+  tail.code = fc;
+  tail.closure = closure;
   return TAIL_CALL;
 }
 
-/* A function value (see values.h): code, and the frame it was created in;
-   if partially applied, the arguments so far (`filled`, MISSING where
-   there is none yet) and those for the function it returns (`pending`);
-   or a primitive, and its arguments so far. */
+/* Function values (see values.h): a closure, its code and the values it
+   captured; a partially applied closure (PARTIAL): the closure, the
+   arguments of its parameters so far (`filled`, MISSING where there is
+   none yet) and those for the function it returns (`pending`); or a
+   primitive, and its arguments so far. */
 struct pending {
   int n;
   const char **labels;
   value *values;
 };
 
+static struct function *PARTIAL;
+
+static int is_partial(value g)
+{
+  return is_function(g) && closure_function(g)->kind == FUNCTION_PARTIAL;
+}
+
+/* (a closure, partially applied or not) */
 static int is_code(value g)
 {
-  return is_function(g) && closure_function(g)->kind == FUNCTION_CODE;
+  return is_function(g) && (closure_function(g)->kind == FUNCTION_CODE
+                            || closure_function(g)->kind == FUNCTION_PARTIAL);
 }
 
 static int is_prim(value g)
@@ -611,18 +651,58 @@ static int is_prim(value g)
   return is_function(g) && closure_function(g)->kind == FUNCTION_PRIM;
 }
 
-#define CLOSURE_CODE(g) ((struct funcode *) Field(g, 0))
-#define CLOSURE_FRAME(g) ((value *) Field(g, 2))
-#define CLOSURE_FILLED(g) ((value *) Field(g, 3))
-#define CLOSURE_PENDING(g) ((struct pending *) Field(g, 4))
-#define PRIM(g) ((struct prim *) Field(g, 0))
-#define PRIM_ARGS(g) ((value *) Field(g, 2))
-#define PRIM_N_ARGS(g) ((long) Field(g, 3))
-
-static value closure(struct funcode *fc, value *frame)
+/* The closure, its code, and what it has of its arguments */
+static value closure_of(value g)
 {
-  mark_captured(frame);
-  return make_closure(&fc->header, frame, NULL, NULL);
+  return is_partial(g) ? Field(g, CLOSURE_FIELDS) : g;
+}
+
+static struct funcode *closure_code(value g)
+{
+  return (struct funcode *) Field(closure_of(g), 0);
+}
+
+static value *closure_filled(value g)
+{
+  return is_partial(g) ? (value *) Field(g, CLOSURE_FIELDS + 1) : NULL;
+}
+
+static struct pending *closure_pending(value g)
+{
+  return is_partial(g) ? (struct pending *) Field(g, CLOSURE_FIELDS + 2)
+                       : NULL;
+}
+
+static value partial(value g, value *filled, struct pending *pending)
+{
+  if (PARTIAL == NULL) {
+    PARTIAL = new_function(sizeof *PARTIAL);
+    PARTIAL->kind = FUNCTION_PARTIAL;
+  }
+  value p = make_function(PARTIAL, 3);
+  Field(p, CLOSURE_FIELDS) = closure_of(g);
+  Field(p, CLOSURE_FIELDS + 1) = (value) filled;
+  Field(p, CLOSURE_FIELDS + 2) = (value) pending;
+  return p;
+}
+
+#define PRIM(g) ((struct prim *) Field(g, 0))
+#define PRIM_ARGS(g) ((value *) Field(g, CLOSURE_FIELDS))
+#define PRIM_N_ARGS(g) ((long) Field(g, CLOSURE_FIELDS + 1))
+
+/* The values a closure of `fc` captures, from the frame f where it is made
+   (see frame_scope). */
+static void capture_values(value c, struct funcode *fc, value *f)
+{
+  for (int i = 0; i < fc->n_captured; i++)
+    Field(c, CLOSURE_FIELDS + i) = get(f, fc->captured[i]);
+}
+
+static value closure(struct funcode *fc, value *f)
+{
+  value c = make_function(&fc->header, fc->n_captured);
+  capture_values(c, fc, f);
+  return c;
 }
 
 /* -- Labelled and optional arguments ----------------------------------------- */
@@ -732,12 +812,15 @@ static value some(struct node *e, value v)
 }
 
 /* The result of giving arguments to a closure (saturate): it has all its
-   arguments, and `code` is to run in `frame`, then applied to the `rest`
-   of the arguments, if any; or it does not, and `partial` is the closure
-   partially applied. */
+   arguments, and `code` is to run (for `closure`) with the values of its
+   parameters `args` (to free after, if `args_owned`), then applied to the
+   `rest` of the arguments, if any; or it does not, and `partial` is the
+   closure partially applied. */
 struct saturated {
   struct funcode *code;
-  value *frame;
+  value closure;
+  value *args;
+  int args_owned;
   int n_rest;
   value *rest;
   const char **rest_labels;
@@ -752,20 +835,22 @@ static int saturate(value g, int n, value *values, const char **labels,
                     int *assignment, struct node **exprs,
                     struct saturated *s)
 {
-  struct funcode *fc = CLOSURE_CODE(g);
+  struct funcode *fc = closure_code(g);
   int np = fc->n_params;
-  value *old = CLOSURE_FILLED(g);
-  struct pending *pending = CLOSURE_PENDING(g);
+  value *old = closure_filled(g);
+  struct pending *pending = closure_pending(g);
+  s->code = fc;
+  s->closure = closure_of(g);
   if (old == NULL && labels == NULL && !fc->labelled) {
     /* Fast path: no labels */
     if (n < np) {
       value *filled = xmalloc(np * sizeof(value));
       for (int i = 0; i < np; i++) filled[i] = i < n ? values[i] : MISSING;
-      s->partial = make_closure(&fc->header, CLOSURE_FRAME(g), filled, NULL);
+      s->partial = partial(g, filled, NULL);
       return 0;
     }
-    s->code = fc;
-    s->frame = bind_params(fc, CLOSURE_FRAME(g), values);
+    s->args = values;
+    s->args_owned = 0;
     s->n_rest = n - np;
     s->rest = values + np;
     s->rest_labels = NULL;
@@ -781,7 +866,7 @@ static int saturate(value g, int n, value *values, const char **labels,
     assign(fc, old, labels, n, computed);
     assignment = computed;
   }
-  value *filled = xmalloc(np * sizeof(value));
+  value *filled = heap_alloc(np * sizeof(value));
   for (int i = 0; i < np; i++) filled[i] = old != NULL ? old[i] : MISSING;
   int used[n > 0 ? n : 1];
   memset(used, 0, sizeof used);
@@ -799,10 +884,10 @@ static int saturate(value g, int n, value *values, const char **labels,
       filled[i] = values[j];
   }
   /* the rest: the pending arguments, then those left over */
-  struct pending *rest = NEW(struct pending);
+  struct pending *rest = heap_alloc(sizeof *rest);
   int n_old = pending != NULL ? pending->n : 0;
-  rest->labels = xmalloc((n_old + n + 1) * sizeof(const char *));
-  rest->values = xmalloc((n_old + n + 1) * sizeof(value));
+  rest->labels = heap_alloc((n_old + n + 1) * sizeof(const char *));
+  rest->values = heap_alloc((n_old + n + 1) * sizeof(value));
   for (int k = 0; k < n_old; k++) {
     rest->labels[rest->n] = pending->labels[k];
     rest->values[rest->n++] = pending->values[k];
@@ -814,17 +899,16 @@ static int saturate(value g, int n, value *values, const char **labels,
     }
   for (int i = 0; i < np; i++)
     if (filled[i] == MISSING) {
-      s->partial = make_closure(&fc->header, CLOSURE_FRAME(g), filled, rest);
+      s->partial = partial(g, filled, rest);
       return 0;
     }
   int all_unlabelled = 1;
   for (int k = 0; k < rest->n; k++)
     if (rest->labels[k][0] != '\0') all_unlabelled = 0;
-  s->code = fc;
-  s->frame = bind_params(fc, CLOSURE_FRAME(g), filled);
-  /* (filled is copied into the frame; rest, if empty, is not needed: the
-     usual case, freed, as they are made for each call) */
-  free(filled);
+  /* (made for each call: filled is freed after it, and rest now if empty,
+     the usual case) */
+  s->args = filled;
+  s->args_owned = 1;
   s->n_rest = rest->n;
   s->rest = rest->values;
   s->rest_labels = all_unlabelled ? NULL : rest->labels;
@@ -844,34 +928,27 @@ static int saturate(value g, int n, value *values, const char **labels,
 static value call(value g, int n, value *values, const char **labels,
                   int *assignment, struct node **exprs, int tail)
 {
-  struct funcode *body = NULL;
-  value *frame = NULL;
   while (is_code(g)) {
-    struct funcode *fc = CLOSURE_CODE(g);
-    if (labels == NULL && CLOSURE_FILLED(g) == NULL && fc->plain_arity == n) {
+    struct funcode *fc = closure_code(g);
+    if (labels == NULL && !is_partial(g) && fc->plain_arity == n)
       /* Fast path: exactly its arguments, no labels */
-      body = fc;
-      frame = bind_params(fc, CLOSURE_FRAME(g), values);
-      n = 0;
-      break;
-    }
+      return tail ? tail_call(fc, g, values) : run(fc, g, values);
     struct saturated s;
     if (!saturate(g, n, values, labels, assignment, exprs, &s))
       return s.partial;
     assignment = NULL;
     exprs = NULL;
-    body = s.code;
-    frame = s.frame;
+    value result = s.n_rest == 0 && tail
+      ? tail_call(s.code, s.closure, s.args)
+      : run(s.code, s.closure, s.args);
+    if (s.args_owned) free(s.args);
+    if (s.n_rest == 0) return result;
+    g = result;
     n = s.n_rest;
     values = s.rest;
     labels = s.rest_labels;
-    if (n == 0) break;
-    g = run(body, frame);
-    frame = NULL;
   }
-  if (frame != NULL) return tail ? tail_call(body, frame) : run(body, frame);
-  if (n > 0) return apply(g, n, values, labels);
-  return g;
+  return apply(g, n, values, labels);
 }
 
 value apply(value g, int n, value *values, const char **labels)
@@ -880,12 +957,13 @@ value apply(value g, int n, value *values, const char **labels)
   for (;;) {
     value result;
     if (is_code(g)) {
-      struct funcode *fc = CLOSURE_CODE(g);
-      if (labels == NULL && CLOSURE_FILLED(g) == NULL && fc->plain_arity == n)
-        return run(fc, bind_params(fc, CLOSURE_FRAME(g), values));
+      struct funcode *fc = closure_code(g);
+      if (labels == NULL && !is_partial(g) && fc->plain_arity == n)
+        return run(fc, g, values);
       struct saturated s;
       if (!saturate(g, n, values, labels, NULL, NULL, &s)) return s.partial;
-      result = run(s.code, s.frame);
+      result = run(s.code, s.closure, s.args);
+      if (s.args_owned) free(s.args);
       n = s.n_rest;
       values = s.rest;
       labels = s.rest_labels;
@@ -904,7 +982,10 @@ value apply(value g, int n, value *values, const char **labels)
       if (n < p->arity) {
         value *args = xmalloc(n * sizeof(value));
         memcpy(args, values, n * sizeof(value));
-        return make_closure(&p->header, args, (void *) (long) n, NULL);
+        value f = make_function(&p->header, 2);
+        Field(f, CLOSURE_FIELDS) = (value) args;
+        Field(f, CLOSURE_FIELDS + 1) = (value) (long) n;
+        return f;
       }
       result = call_prim(p, values);
       values += p->arity;
@@ -923,12 +1004,10 @@ static value apply_values(value g, int n, value *values, int tail)
 {
   if (is_prim(g) && PRIM_N_ARGS(g) == 0 && PRIM(g)->arity == n)
     return call_prim(PRIM(g), values);
-  if (is_code(g)) {
-    struct funcode *fc = CLOSURE_CODE(g);
-    if (CLOSURE_FILLED(g) == NULL && fc->plain_arity == n) {
-      value *frame = bind_params(fc, CLOSURE_FRAME(g), values);
-      return tail ? tail_call(fc, frame) : run(fc, frame);
-    }
+  if (is_code(g) && !is_partial(g)) {
+    struct funcode *fc = closure_code(g);
+    if (fc->plain_arity == n)
+      return tail ? tail_call(fc, g, values) : run(fc, g, values);
   }
   return call(g, n, values, NULL, NULL, NULL, tail);
 }
@@ -955,7 +1034,8 @@ value function(struct list *params, struct node *body, struct env *env)
 {
   struct scope *sc = toplevel_scope();
   struct funcode *fc = new_funcode(params, body, sc);
-  value *frame = new_frame(sc->frame->size, NULL);
+  value frame[sc->frame->size];
+  memset(frame, 0, sizeof frame);
   frame[1] = (value) env;
   return closure(fc, frame);
 }
@@ -1036,9 +1116,9 @@ static value run_labelled(struct code *code, value *f)
   if (c->is_var) {
     g = RUN(c->func, f);
     if (is_code(g)) {
-      struct funcode *fc = CLOSURE_CODE(g);
+      struct funcode *fc = closure_code(g);
       int assignment[fc->n_params > 0 ? fc->n_params : 1];
-      assign(fc, CLOSURE_FILLED(g), c->labels, n, assignment);
+      assign(fc, closure_filled(g), c->labels, n, assignment);
       int used[n];
       memset(used, 0, sizeof used);
       for (int i = 0; i < fc->n_params; i++)
@@ -2022,38 +2102,33 @@ static struct code *compile_sequence(struct node *e, struct scope *sc,
   return &c->base;
 }
 
-/* A loop: its condition or bounds, and its body. If the body creates
-   closures, each iteration has its own frame (`own`, of `size` slots), so
-   that the closures see the variables of their iteration; the loop
-   variable is then in its first slot. */
+/* A loop: its condition or bounds, and its body. (The closures made in
+   the body capture the values of the variables of their iteration.) */
 struct code_loop {
   struct code base;
   struct code *cond;                    /* while */
   struct code *start, *stop;            /* for */
   int upward;
   struct code *body;
-  int own, size, slot;                  /* slot: of the loop variable */
+  int slot;                             /* of the loop variable */
 };
 
 static void loop_body(struct code_loop *c, struct node *body,
                       struct scope *sc, const char *var)
 {
-  c->own = creates_closures(body);
-  if (c->own) sc = new_frame_scope(sc);
   c->slot = -1;
   if (var != NULL) {
     c->slot = alloc_slot(sc->frame);
     sc = bind(sc, var, c->slot, NULL);
   }
   c->body = compile(body, sc, 0);
-  c->size = sc->frame->size;
 }
 
 static value run_while(struct code *code, value *f)
 {
   struct code_loop *c = (struct code_loop *) code;
   while (RUN(c->cond, f) != Val_false)
-    RUN(c->body, c->own ? new_frame(c->size, f) : f);
+    RUN(c->body, f);
   return Val_unit;
 }
 
@@ -2074,9 +2149,8 @@ static value run_for(struct code *code, value *f)
   intnat stop = Long_val(RUN(c->stop, f));
   for (intnat i = start; c->upward ? i <= stop : i >= stop;
        c->upward ? i++ : i--) {
-    value *g = c->own ? new_frame(c->size, f) : f;
-    if (c->slot >= 0) g[c->slot] = Val_long(i);
-    RUN(c->body, g);
+    if (c->slot >= 0) f[c->slot] = Val_long(i);
+    RUN(c->body, f);
   }
   return Val_unit;
 }
@@ -2181,10 +2255,13 @@ static struct code *compile_lazy(struct node *e, struct scope *sc, int tail)
 /* The bindings of a `let`, compiled: a code that binds the variables (its
    value is ()). */
 
-/* `let rec`: the right-hand sides see the variables. Functions are created
-   directly. For other values (e.g. `let rec l = 1 :: l`), as in OCaml, a
-   dummy block is bound first, then updated in place with the contents of
-   the actual value. */
+/* `let rec`: the right-hand sides see the variables. For values other
+   than functions (e.g. `let rec l = 1 :: l`), as in OCaml, a dummy block
+   is bound first, then updated in place with the contents of the actual
+   value. The closures of the functions are made next (they capture the
+   dummies), then capture their values again, now that the closures of
+   the others exist; and again at the end if a value was not a block
+   (which cannot be updated in place, e.g. an integer). */
 struct code_let_rec {
   struct code base;
   int n_functions;
@@ -2203,22 +2280,29 @@ struct code_let_rec {
 static value run_let_rec(struct code *code, value *f)
 {
   struct code_let_rec *c = (struct code_let_rec *) code;
-  for (int i = 0; i < c->n_functions; i++)
-    f[c->function_slots[i]] = closure(c->functions[i], f);
   for (int i = 0; i < c->n_others; i++)
     f[c->other_slots[i]] = caml_alloc(DUMMY_SIZE, 0);
+  for (int i = 0; i < c->n_functions; i++)
+    f[c->function_slots[i]] = closure(c->functions[i], f);
+  for (int i = 0; i < c->n_functions; i++)
+    capture_values(f[c->function_slots[i]], c->functions[i], f);
+  int replaced = 0;
   for (int i = 0; i < c->n_others; i++) {
     value dummy = f[c->other_slots[i]];
     value v = RUN(c->others[i], f);
-    if (is_block(v)) {
+    if (Is_block(v)) {
       mlsize_t size = Wosize_val(v);
       if (size > DUMMY_SIZE) fatal("let rec: a value too large");
       for (mlsize_t k = 0; k < size; k++) Field(dummy, k) = Field(v, k);
       *Hp_val(dummy) = Make_header(size, Tag_val(v), 0);
     } else {
       f[c->other_slots[i]] = v;
+      replaced = 1;
     }
   }
+  if (replaced)
+    for (int i = 0; i < c->n_functions; i++)
+      capture_values(f[c->function_slots[i]], c->functions[i], f);
   return Val_unit;
 }
 
@@ -2677,11 +2761,12 @@ static struct compiled *compiled(void *node)
   return ptrmap_get(COMPILED, node, &c) ? c : NULL;
 }
 
-static value *toplevel_frame(struct env *env, int size)
+/* (the frame of an expression at the level of a structure: slot 1 is the
+   environment) */
+static void toplevel_frame(value *f, int size, struct env *env)
 {
-  value *f = new_frame(size, NULL);
+  memset(f, 0, size * sizeof(value));
   f[1] = (value) env;
-  return f;
 }
 
 value eval_expr(struct node *expr, struct env *env)
@@ -2694,7 +2779,9 @@ value eval_expr(struct node *expr, struct env *env)
     c->size = sc->frame->size;
     ptrmap_set(COMPILED, expr, c);
   }
-  return RUN(c->code, toplevel_frame(env, c->size));
+  value frame[c->size];
+  toplevel_frame(frame, c->size, env);
+  return RUN(c->code, frame);
 }
 
 struct env *eval_let(int rec, struct list *bindings, struct env *env)
@@ -2720,7 +2807,8 @@ struct env *eval_let(int rec, struct list *bindings, struct env *env)
     c->size = sc->frame->size;
     ptrmap_set(COMPILED, bindings, c);
   }
-  value *frame = toplevel_frame(env, c->size);
+  value frame[c->size];
+  toplevel_frame(frame, c->size, env);
   RUN(c->code, frame);
   struct table *vars = new_table();
   for (int i = 0; i < c->n_envs; i++)

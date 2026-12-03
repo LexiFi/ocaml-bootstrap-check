@@ -36,7 +36,7 @@ With `--interpreter byterun`, the interpreter is byterun, a translation of
 camlpyrun to C linked with OCaml's runtime (see
 [`byterun/README.md`](byterun/README.md)): the C compiler is then the
 only tool to trust, and the check takes 2 to 3 minutes. Compiling
-`parsing/parser.ml` needs about 9 GB of memory.
+`parsing/parser.ml` needs about 6 GB of memory.
 
 ## Status page
 

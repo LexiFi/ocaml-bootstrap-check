@@ -258,7 +258,7 @@ int client(int argc, char **argv)
   }
   /* the request, after 4 bytes for its length */
   size_t size = 4096, length = 4;
-  char *buffer = xmalloc(size);
+  char *buffer = heap_alloc(size);   /* (grown with realloc) */
   char count[32];
   snprintf(count, sizeof count, "%d", argc - first);
   add(&buffer, &length, &size, cwd);

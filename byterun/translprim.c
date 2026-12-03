@@ -442,7 +442,10 @@ value lookup_primitive(const char *name, int arity)
     if (p->c_fn == NULL)
       p->error = concat(concat("primitive ", name), " is not implemented");
   }
-  return make_closure(&p->header, NULL, (void *) 0, NULL);
+  value f = make_function(&p->header, 2);
+  Field(f, CLOSURE_FIELDS) = (value) NULL;      /* (no arguments yet) */
+  Field(f, CLOSURE_FIELDS + 1) = 0;
+  return f;
 }
 
 value call_prim(struct prim *p, value *args)
@@ -507,7 +510,10 @@ value lazy_force(value v)
   raise->name = "raise";
   raise->arity = 2;
   raise->fn = raise_first;
-  Field(v, 0) = make_closure(&raise->header, args, (void *) 1, NULL);
+  value raiser = make_function(&raise->header, 2);
+  Field(raiser, CLOSURE_FIELDS) = (value) args;
+  Field(raiser, CLOSURE_FIELDS + 1) = (value) 1;
+  Field(v, 0) = raiser;
   Tag_val(v) = Lazy_tag;
   raise_exception(h.exn);
 }

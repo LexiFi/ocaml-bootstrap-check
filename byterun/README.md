@@ -77,6 +77,11 @@ runtime start a collection anyway, the hooks `caml_minor_gc_begin_hook` and
 backtrace: a wrong assumption is a loud failure, never a dangling
 pointer.
 
+The interpreter's own data (the syntax tree, the compiled code, the
+environments) is never freed either: `xmalloc` hands it out of 64 MB
+chunks, one pointer bumped (`util.c`). Only what grows and is replaced
+(hash tables, buffers) uses `malloc` and `free`.
+
 Step 1 (`step1.c`) checks this: it reads the 1,023 values of all the
 `.cmi` files of the compiler and the standard library with `input_value`
 (the largest allocations of a compilation: they go to the major heap),
@@ -188,20 +193,21 @@ static value eval_local(node *n, value *frame) {
 }
 ```
 
-**Frames.** As in camlpyrun, each call of a function has a frame: slot 0
-is the frame of the closure's definition (its parent), the others the
-variables bound in the function, each binding with its own slot known at
-compile time. Frames are allocated with `calloc`, and freed when the call
-returns unless a closure or a lazy value was made in it (or in a frame
-below it, of a loop or a module), which then captures it: a hidden word
-before slot 0 says so (`mark_captured`). Captured frames are never freed,
-and they are whole frames, where OCaml's closures keep only the variables
-they use: most of what the interpreter allocates beyond compiled code
-(below).
+**Frames and closures.** As in camlpyrun, each call of a function has a
+frame, whose slots are the variables bound in the function, each binding
+with its own slot known at compile time. Unlike camlpyrun, whose
+closures capture the frame they are made in (and through it the frames
+of the enclosing functions), closures are flat, like OCaml's: a closure
+is a block `[code; closinfo; v1; ...; vn]` with the values of the
+variables of enclosing functions that its function uses, copied when it
+is made, and the code reads them there. Variables being immutable, the
+copy cannot differ from the variable; `let rec` copies again once the
+whole group is made. So nothing refers to a frame after its call: frames
+are arrays on the C stack, and slot 0 is the closure being run.
 
 **Tail calls** go through a trampoline, as in camlpyrun: an application in
-tail position returns a "tail call" (code and frame) to the loop that runs
-function bodies.
+tail position returns a "tail call" (code, closure and arguments) to the
+loop that runs function bodies.
 
 **Labelled and optional arguments** are matched at run time, as in
 camlpyrun (`assign`, following `typecore.ml`).
@@ -274,12 +280,12 @@ them.
 
 - How much the interpreter allocates beyond compiled code, above all for
   `parsing/parser.ml` (68,000 lines; with `BYTERUN_STATS` set, byterun
-  prints its memory at exit): 9.2 GB resident for 5.5's, of which 3.7 GB
+  prints its memory at exit): 5.6 GB resident for 5.5's, of which 3.7 GB
   of OCaml values (the arena; the real `ocamlc` allocates 1.8 GB in all)
-  and 4.8 GB of captured frames. Every other file needs far less, but a
-  build with `-j` must leave room for it. If that became a problem: frames
-  capturing only the variables their closures use, or the fallbacks
-  above.
+  and about 1.8 GB of the interpreter's own data (it was 9.2 GB before
+  closures were flat, of which 4.8 GB of captured frames). Every other file needs far less, but a build
+  with `-j` must leave room for it. If that became a problem: the
+  fallbacks above.
 - Whether to keep camlpyrun's closure compilation as is, or compile some
   constructs further (e.g. pattern matching into decision trees). Start
   with the same scheme, which is proven, and measure.

@@ -6,13 +6,35 @@
 
 #include "util.h"
 
-void *xmalloc(size_t size)
+void *heap_alloc(size_t size)
 {
   void *p = calloc(1, size == 0 ? 1 : size);
   if (p == NULL) {
     fprintf(stderr, "byterun: out of memory\n");
     exit(2);
   }
+  return p;
+}
+
+/* The arena: chunks of ARENA_CHUNK bytes (zeroed: calloc), used from the
+   start up. Blocks are aligned on 8 bytes (pointers, doubles), which is
+   enough for everything here. Blocks larger than ARENA_LARGE are
+   allocated on their own. */
+#define ARENA_CHUNK ((size_t) 64 << 20)
+#define ARENA_LARGE (ARENA_CHUNK / 16)
+
+static char *arena_next, *arena_end;
+
+void *xmalloc(size_t size)
+{
+  size = size == 0 ? 8 : (size + 7) & ~(size_t) 7;
+  if (size > ARENA_LARGE) return heap_alloc(size);
+  if ((size_t) (arena_end - arena_next) < size) {
+    arena_next = heap_alloc(ARENA_CHUNK);
+    arena_end = arena_next + ARENA_CHUNK;
+  }
+  void *p = arena_next;
+  arena_next += size;
   return p;
 }
 
@@ -73,7 +95,7 @@ struct table *new_table(void)
 {
   struct table *t = xmalloc(sizeof *t);
   t->n_slots = 8;
-  t->slots = xmalloc(t->n_slots * sizeof *t->slots);
+  t->slots = heap_alloc(t->n_slots * sizeof *t->slots);
   return t;
 }
 
@@ -103,7 +125,7 @@ static void grow_slots(struct table *t)
 {
   t->n_slots *= 2;
   free(t->slots);
-  t->slots = xmalloc(t->n_slots * sizeof *t->slots);
+  t->slots = heap_alloc(t->n_slots * sizeof *t->slots);
   for (int e = 0; e < t->length; e++) t->slots[find_slot(t, t->keys[e])] = e + 1;
 }
 
@@ -116,8 +138,8 @@ void table_set(struct table *t, const char *key, void *v)
   }
   if (t->length == t->size) {
     int size = t->size == 0 ? 4 : 2 * t->size;
-    const char **keys = xmalloc(size * sizeof *keys);
-    void **values = xmalloc(size * sizeof *values);
+    const char **keys = heap_alloc(size * sizeof *keys);
+    void **values = heap_alloc(size * sizeof *values);
     if (t->length > 0) {
       memcpy(keys, t->keys, t->length * sizeof *keys);
       memcpy(values, t->values, t->length * sizeof *values);
@@ -156,8 +178,8 @@ struct ptrmap *new_ptrmap(void)
 {
   struct ptrmap *m = xmalloc(sizeof *m);
   m->n_slots = 16;
-  m->keys = xmalloc(m->n_slots * sizeof *m->keys);
-  m->values = xmalloc(m->n_slots * sizeof *m->values);
+  m->keys = heap_alloc(m->n_slots * sizeof *m->keys);
+  m->values = heap_alloc(m->n_slots * sizeof *m->values);
   return m;
 }
 
@@ -183,8 +205,8 @@ void ptrmap_set(struct ptrmap *m, const void *key, void *v)
   if (m->keys[i] == NULL) {
     if (2 * (m->length + 1) > m->n_slots) {
       int n = 2 * m->n_slots;
-      const void **keys = xmalloc(n * sizeof *keys);
-      void **values = xmalloc(n * sizeof *values);
+      const void **keys = heap_alloc(n * sizeof *keys);
+      void **values = heap_alloc(n * sizeof *values);
       for (int j = 0; j < m->n_slots; j++)
         if (m->keys[j] != NULL) {
           int k = ptr_slot(keys, n, m->keys[j]);

@@ -201,15 +201,12 @@ void *new_function(size_t size)
   return p;
 }
 
-value make_closure(struct function *fn, void *field2, void *field3,
-                   void *field4)
+value make_function(struct function *fn, mlsize_t n)
 {
-  value v = caml_alloc_small(CLOSURE_SIZE, Closure_tag);
+  mlsize_t size = CLOSURE_FIELDS + n;
+  value v = caml_alloc(size, Closure_tag);
   Field(v, 0) = (value) fn;
-  Field(v, 1) = Make_closinfo(0, CLOSURE_SIZE);
-  Field(v, 2) = (value) field2;
-  Field(v, 3) = (value) field3;
-  Field(v, 4) = (value) field4;
+  Field(v, 1) = Make_closinfo(0, size);
   return v;
 }
 

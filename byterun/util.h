@@ -1,13 +1,17 @@
-/* Small helpers shared by the front end: memory, which is never freed (see
-   README.md), strings, and growing arrays. */
+/* Small helpers shared by the front end: memory, strings, and growing
+   arrays. */
 
 #ifndef BYTERUN_UTIL_H
 #define BYTERUN_UTIL_H
 
 #include <stddef.h>
 
-/* malloc, but stop the process if there is no memory; zeroed. */
+/* Memory, zeroed (the process stops if there is none). Most of it is
+   never freed (see README.md): xmalloc takes it from an arena, as a
+   pointer that moves forward, without what malloc adds to each block.
+   What is freed (with free) comes from heap_alloc (malloc). */
 void *xmalloc(size_t size);
+void *heap_alloc(size_t size);
 
 /* A copy of `length` bytes, with a '\0' after them. */
 char *copy_bytes(const char *s, size_t length);

@@ -115,37 +115,37 @@ void raise_location(enum predefined e, struct loc loc)
 /* A function value is a Closure_tag block, so that compare and Marshal
    reject it as OCaml does:
 
-     field 0  the function: a struct funcode (compiled code, see compile.h)
-              or a struct prim (a primitive, see prims.h), both starting
-              with a struct function
-     field 1  the closure information, which says that the fields from
-              CLOSURE_SIZE on are the captured values: there are none, so
-              that the runtime looks at no other field (Hashtbl.hash)
-     field 2  for code: the frame it was created in; for a primitive, the
-              arguments received so far (a C array), if any
-     field 3  for code: the arguments of its parameters so far (a C array,
-              MISSING where there is none yet), if it is partially
-              applied; for a primitive, the number of arguments so far
-     field 4  for code: the arguments given that are for the function it
-              returns (struct pending), if any
+     field 0  the function: a struct funcode (compiled code, see
+              compile.c), a struct prim (a primitive, see prims.h), or
+              PARTIAL (see compile.c), all starting with a struct function
+     field 1  the closure information, which says that the captured values
+              start after the last field: the runtime looks at no other
+              field as a value (Hashtbl.hash), as some are C pointers
+     then     for code: the values it captured, those of the variables of
+              the enclosing functions that it uses (see compile.c);
+              for a primitive: the arguments received so far (a C array),
+              and their number;
+              for a partially applied function (PARTIAL): the closure, the
+              arguments of its parameters so far, and those for the
+              function it returns (see compile.c)
 
-   The fields after field 1 hold C pointers: nothing in the runtime looks
-   at them, and the memory is never freed (see runtime.h). */
-enum function_kind { FUNCTION_CODE, FUNCTION_PRIM };
+   The C memory they point to is never freed (see runtime.h). */
+enum function_kind { FUNCTION_CODE, FUNCTION_PRIM, FUNCTION_PARTIAL };
 struct function { enum function_kind kind; };
 
-#define CLOSURE_SIZE 5
+/* The first field after the closure information. */
+#define CLOSURE_FIELDS 2
 
 /* A new struct function of `size` bytes (zeroed). Functions are in an area
    of their own, which the runtime knows as code (a "code fragment"), as
    it knows bytecode: Marshal then rejects closures as OCaml does
    ("functional value"). */
 void *new_function(size_t size);
-value make_closure(struct function *fn, void *field2, void *field3,
-                   void *field4);
+/* A function value of `n` fields after the closure information (field
+   CLOSURE_FIELDS on, to fill: Val_unit until then). */
+value make_function(struct function *fn, mlsize_t n);
 int is_function(value v);
 struct function *closure_function(value v);
-#define Closure_field(v, i) ((void *) Field(v, i))
 
 /* A parameter of a partially applied closure without an argument yet. */
 extern const value MISSING;
