@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::ast::{Bytes, ConstructorDecl, ModExpr, ModType, Name, SigItem, StrItem};
-use crate::disambiguate::{ARITY_UNKNOWN, constructor};
+use crate::disambiguate::ARITY_UNKNOWN;
 use crate::env::*;
 use crate::runtime::fail::Res;
 use crate::interp::{Interp, fatal};
@@ -182,12 +182,12 @@ impl Interp {
                     self.eval_expr(e, &env)?;
                     continue;
                 }
-                StrItem::SType(decls) => env = declare_types(decls, &env, path),
+                StrItem::SType(decls) => env = declare_types(&self.names.declared, decls, &env, path),
                 StrItem::SException { decl, alias: None } => {
                     env = self.declare_extension_constructors(std::slice::from_ref(decl), &env, path)
                 }
                 StrItem::SException { decl, alias: Some(alias) } => {
-                    let c = constructor(&env, alias, None, ARITY_UNKNOWN, None);
+                    let c = self.names.constructor(&env, alias, None, ARITY_UNKNOWN, None);
                     let mut vars = Table::new();
                     bind_exception(&mut vars, &decl.name, c);
                     env = new_env(new_vars(vars), Some(env));
@@ -418,19 +418,19 @@ pub fn eval_signature(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
 /// The module of a compilation unit that has an interface (.mli) but no
 /// implementation, such as Parsetree: it only defines types, whose
 /// constructors and fields the units using it need (and module types).
-pub fn interface_module(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
+pub fn interface_module(declared: &RefCell<Declared>, items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
     let mut vars = Table::new();
     let mut env = env.clone();
     for item in items {
         match item {
             SigItem::SigType(decls) => {
-                env = declare_types(decls, &env, None);
+                env = declare_types(declared, decls, &env, None);
                 vars.update(&env.vars.borrow());
             }
             SigItem::SigModule { name, mtype } => {
                 let ModType::MTSig(items) = mtype else { continue }; // (only the types)
                 let k = key(Ns::Module, name);
-                let m = interface_module(items, &env);
+                let m = interface_module(declared, items, &env);
                 vars.set(k.clone(), Entry::Module(m.clone()));
                 env = env1(k, Entry::Module(m), &env);
             }

@@ -25,7 +25,8 @@
 //!   modules.rs  structures, modules, functors, signatures
 //!   translprim.rs    the primitives the compiler translates itself (%...)
 //!   compile.rs  expressions and patterns compiled to trees of code
-//!               (frames, flat closures, tail calls, labels, matching)
+//!               (frames, flat closures, tail calls)
+//!   eval.rs     running that code (calls, labels, matching)
 //!   deps.rs     which modules a source file mentions
 //!   driver.rs   loading a program and the units of the standard library
 //!               it uses, running it, reporting how it ended
@@ -39,6 +40,7 @@ pub mod compile;
 pub mod deps;
 pub mod disambiguate;
 pub mod env;
+pub mod eval;
 pub mod interp;
 pub mod lexer;
 pub mod modules;

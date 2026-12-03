@@ -331,14 +331,6 @@ pub enum Hint {
     Exception,
 }
 
-thread_local! {
-    pub static EXCEPTION_HINT: Rc<Hint> = Rc::new(Hint::Exception);
-}
-
-pub fn exception_hint() -> Rc<Hint> {
-    EXCEPTION_HINT.with(|h| h.clone())
-}
-
 /// A constructor of a variant type. A constant constructor (arity 0) is
 /// the int `tag`; the others a block with that tag and one field per
 /// argument. Constant and non-constant constructors of a type are numbered
@@ -542,27 +534,15 @@ pub struct Declared {
     pub generation: i64,
 }
 
-thread_local! {
-    pub static DECLARED: RefCell<Declared> = RefCell::new(Declared::default());
-}
+impl Declared {
+    /// The constructors named `name`.
+    pub fn constructors_named(&self, name: &[u8]) -> &[Rc<Constructor>] {
+        self.constructors.get(name).map_or(&[], |v| &v[..])
+    }
 
-pub fn generation() -> i64 {
-    DECLARED.with(|d| d.borrow().generation)
-}
-
-/// The constructors named `name` (with f).
-pub fn with_constructors<R>(name: &[u8], f: impl FnOnce(&[Rc<Constructor>]) -> R) -> R {
-    DECLARED.with(|d| {
-        let d = d.borrow();
-        f(d.constructors.get(name).map_or(&[][..], |v| &v[..]))
-    })
-}
-
-pub fn with_fields<R>(name: &[u8], f: impl FnOnce(&[Rc<Field>]) -> R) -> R {
-    DECLARED.with(|d| {
-        let d = d.borrow();
-        f(d.fields.get(name).map_or(&[][..], |v| &v[..]))
-    })
+    pub fn fields_named(&self, name: &[u8]) -> &[Rc<Field>] {
+        self.fields.get(name).map_or(&[], |v| &v[..])
+    }
 }
 
 fn new_record_type(decls: &[FieldDecl], offset: usize, unboxed: bool) -> RecordType {
@@ -605,7 +585,7 @@ fn inline_record(decl: &ConstructorDecl, offset: usize, vars: &mut Table, unboxe
 /// Bring the constructors and fields of type declarations in scope; return
 /// the new environment. `path`: that of the structure declaring them (e.g.
 /// "Clflags.Compiler_pass"), if known.
-pub fn declare_types(decls: &[TypeDecl], env: &Rc<Env>, path: Option<&[u8]>) -> Rc<Env> {
+pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<Env>, path: Option<&[u8]>) -> Rc<Env> {
     // (the path of the types in their unit, e.g. "Compiler_pass.t")
     let mut prefix = Vec::new();
     if let Some(p) = path
@@ -662,11 +642,9 @@ pub fn declare_types(decls: &[TypeDecl], env: &Rc<Env>, path: Option<&[u8]>) -> 
                     }
                 }
                 new.vars.borrow_mut().set(key(Ns::Constructor, &x.name), Entry::Constructor(x.clone()));
-                DECLARED.with(|d| {
-                    let mut d = d.borrow_mut();
-                    d.constructors.entry(x.name.clone()).or_default().push(x.clone());
-                    d.generation += 1;
-                });
+                let mut declared = declared.borrow_mut();
+                declared.constructors.entry(x.name.clone()).or_default().push(x.clone());
+                declared.generation += 1;
             }
         }
         if let Some(fs) = &decl.fields {
@@ -677,7 +655,7 @@ pub fn declare_types(decls: &[TypeDecl], env: &Rc<Env>, path: Option<&[u8]>) -> 
             for name in &r.names {
                 let f = Rc::new(Field { record: r.clone(), index: r.index(name) });
                 new.vars.borrow_mut().set(key(Ns::Field, name), Entry::Field(f.clone()));
-                DECLARED.with(|d| d.borrow_mut().fields.entry(name.clone()).or_default().push(f));
+                declared.borrow_mut().fields.entry(name.clone()).or_default().push(f);
             }
         }
     }

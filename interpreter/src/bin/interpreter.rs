@@ -63,17 +63,16 @@ fn main() {
     let thread = std::thread::Builder::new()
         .stack_size(STACK_SIZE)
         .spawn(move || {
-            // (the interpreter's state, hints included, is per thread)
+            let rt = Runtime::new(&argv, &name, &stdlib);
+            let mut it = Interp::new(rt);
             if let Some(h) = &hints {
-                interpreter::disambiguate::load_hints(h);
+                it.names.load_hints(h);
             }
             // (development: see disambiguate.rs, the oracle)
             if let Some(o) = std::env::var_os("OCAML_ORACLE") {
                 let log = std::env::var("OCAML_ORACLE_LOG").unwrap_or_else(|_| "oracle.log".to_string());
-                interpreter::disambiguate::set_oracle(&o.to_string_lossy(), &log);
+                it.names.set_oracle(&o.to_string_lossy(), &log);
             }
-            let rt = Runtime::new(&argv, &name, &stdlib);
-            let mut it = Interp::new(rt);
             it.set_stack_limit(STACK_SIZE);
             let files: Vec<Bytes> = files.iter().map(|f| Bytes::from(&f[..])).collect();
             let program = Program::new(&files, &stdlib);

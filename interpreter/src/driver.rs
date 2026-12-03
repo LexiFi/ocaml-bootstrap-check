@@ -24,7 +24,6 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::deps::free_module_names;
-use crate::disambiguate::{set_file_units, set_unit_file};
 use crate::env::*;
 use crate::runtime::fail::{Fail, Res};
 use crate::interp::*;
@@ -81,12 +80,6 @@ fn interface_path(path: &[u8]) -> Bytes {
     concat(&path[..dot.unwrap_or(path.len())], b".mli")
 }
 
-/// Record the source file of the unit `name`, for the disambiguation of
-/// constructors (see disambiguate.rs).
-fn register_unit(name: &[u8], path: &[u8]) {
-    set_unit_file(name, strip_extension(path));
-}
-
 // -- Parsing ---------------------------------------------------------------------------------
 
 /// The items of a source file (structure, or signature for a .mli) and the
@@ -97,31 +90,10 @@ pub struct Parsed {
     mentioned: Vec<Name>,
 }
 
-thread_local! {
-    static PARSED: RefCell<HashMap<Bytes, Rc<Parsed>>> = RefCell::new(HashMap::new());
-}
-
 fn parse_error(e: ParseError) -> ! {
     fatal(e.0)
 }
 
-fn parse(s: &Source) -> Rc<Parsed> {
-    if let Some(p) = PARSED.with(|t| t.borrow().get(&s.path).cloned()) {
-        return p;
-    }
-    let p = if s.path.ends_with(b".mli") {
-        let items = parse_interface(&s.text, &s.path).unwrap_or_else(|e| parse_error(e));
-        let sigs: &'static [SigItem] = Box::leak(items.into_boxed_slice());
-        Parsed { strs: &[], sigs, mentioned: free_module_names(&[], sigs) }
-    } else {
-        let items = parse_implementation(&s.text, &s.path).unwrap_or_else(|e| parse_error(e));
-        let strs: &'static [StrItem] = Box::leak(items.into_boxed_slice());
-        Parsed { strs, sigs: &[], mentioned: free_module_names(strs, &[]) }
-    };
-    let p = Rc::new(p);
-    PARSED.with(|t| t.borrow_mut().insert(s.path.clone(), p.clone()));
-    p
-}
 
 // -- The standard library ------------------------------------------------------------------
 
@@ -337,6 +309,31 @@ impl Interp {
         new_env(vars, Some(env))
     }
 
+    /// The items of the source `s`, parsed once.
+    fn parse(&mut self, s: &Source) -> Rc<Parsed> {
+        if let Some(p) = self.parsed.get(&s.path) {
+            return p.clone();
+        }
+        let p = if s.path.ends_with(b".mli") {
+            let items = parse_interface(&s.text, &s.path).unwrap_or_else(|e| parse_error(e));
+            let sigs: &'static [SigItem] = Box::leak(items.into_boxed_slice());
+            Parsed { strs: &[], sigs, mentioned: free_module_names(&[], sigs) }
+        } else {
+            let items = parse_implementation(&s.text, &s.path).unwrap_or_else(|e| parse_error(e));
+            let strs: &'static [StrItem] = Box::leak(items.into_boxed_slice());
+            Parsed { strs, sigs: &[], mentioned: free_module_names(strs, &[]) }
+        };
+        let p = Rc::new(p);
+        self.parsed.insert(s.path.clone(), p.clone());
+        p
+    }
+
+    /// Record the source file of the unit `name`, for the disambiguation
+    /// of constructors (see disambiguate.rs).
+    fn register_unit(&mut self, name: &[u8], path: &[u8]) {
+        self.names.set_unit_file(name, strip_extension(path));
+    }
+
     /// Run the compilation unit of the source `s` (as the unit `name`, if
     /// given); return its module.
     fn load(&mut self, units: &Vars, s: &Source, name: Option<&[u8]>, opens: bool) -> Res<Rc<Module>> {
@@ -350,19 +347,19 @@ impl Interp {
             // A unit with only an interface (e.g. type definitions): its
             // module is computed when first used (it can use units that
             // come later in the link order).
-            register_unit(&name, &s.path);
-            let m = lazy_interface(Rc::new(Source { path: s.path.clone(), text: s.text.clone() }), env);
+            self.register_unit(&name, &s.path);
+            let m = lazy_interface(self.parse(s).sigs, env, &self.names.declared);
             units.borrow_mut().set(k, Entry::Module(m.clone()));
             return Ok(m);
         }
-        let p = parse(s);
-        register_unit(&name, &s.path);
-        set_file_units(&s.path, p.mentioned.clone());
+        let p = self.parse(s);
+        self.register_unit(&name, &s.path);
+        self.names.set_file_units(&s.path, p.mentioned.clone());
         let (_, exports) = self.eval_items(p.strs, &env, Some(&name))?;
         let mut m = Module::structure(exports);
         let interface = interface_path(&s.path);
         if file_exists(&interface) {
-            let i = parse(&read_source(&interface));
+            let i = self.parse(&read_source(&interface));
             m = coerce(&m, Some(&eval_signature(i.sigs, &env)));
         }
         let placeholder = units.borrow().get(&k).and_then(|e| e.module());
@@ -398,10 +395,11 @@ impl Interp {
             }
             let interface = interface_path(path);
             let name = unit_name(path);
-            register_unit(&name, path);
+            self.register_unit(&name, path);
             let k = key(Ns::Module, &name);
             if file_exists(&interface) && !units.borrow().has(&k) {
-                let m = lazy_interface(read_source(&interface), self.initial_env(units, true));
+                let sigs = self.parse(&read_source(&interface)).sigs;
+                let m = lazy_interface(sigs, self.initial_env(units, true), &self.names.declared);
                 units.borrow_mut().set(k, Entry::Module(m));
             }
         }
@@ -425,14 +423,14 @@ impl Interp {
             }
         };
         for s in &p.sources {
-            uses(&parse(s).mentioned, true, &mut needed);
+            uses(&self.parse(s).mentioned, true, &mut needed);
         }
         // (needed grows as it is gone through)
         let mut k = 0;
         while k < needed.len() {
             let basename = index[&needed[k]].clone();
             let s = p.stdlib.source(&basename);
-            uses(&parse(&s).mentioned, opens_stdlib(&basename), &mut needed);
+            uses(&self.parse(&s).mentioned, opens_stdlib(&basename), &mut needed);
             k += 1;
         }
         let needed: HashSet<Bytes> = needed.into_iter().collect();
@@ -495,6 +493,7 @@ impl Interp {
 }
 
 /// A unit with only an interface: its module, computed when first used.
-fn lazy_interface(s: Rc<Source>, env: Rc<Env>) -> Rc<Module> {
-    Module::lazy(Box::new(move || interface_module(parse(&s).sigs, &env)))
+fn lazy_interface(sigs: &'static [SigItem], env: Rc<Env>, declared: &Rc<RefCell<Declared>>) -> Rc<Module> {
+    let declared = declared.clone();
+    Module::lazy(Box::new(move || interface_module(&declared, sigs, &env)))
 }

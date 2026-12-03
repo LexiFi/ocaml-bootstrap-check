@@ -86,7 +86,8 @@ the compiler's sources where that is not enough: `../bootstrap/hints/`).
 | `src/disambiguate.rs` | which constructor or field a name is, without types |
 | `src/modules.rs` | structures, functors, signatures, first-class modules |
 | `src/translprim.rs` | the `%` primitives, as the compiler translates them |
-| `src/compile.rs` | expressions and patterns compiled to trees of closures; flat closures, tail calls |
+| `src/compile.rs` | expressions and patterns compiled to trees of code; frames, flat closures, tail calls |
+| `src/eval.rs` | running that code: calls, labels, partial applications, matching |
 | `src/deps.rs` | the units of the standard library a program uses |
 | `src/driver.rs` | loading units and their interfaces, the standard library |
 | `src/bin/interpreter.rs` | the command line |

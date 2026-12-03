@@ -62,7 +62,7 @@ use crate::runtime::Runtime;
 use crate::runtime::mlvalues::{Value, closinfo, tag};
 
 pub use crate::compile::{Compiled, FunCode, Shared};
-pub use crate::disambiguate::Resolved;
+pub use crate::disambiguate::{Disambiguation, Resolved};
 pub use crate::translprim::PrimDesc;
 
 // -- Errors ----------------------------------------------------------------------
@@ -196,8 +196,18 @@ pub struct Interp {
     /// CamlinternalFormat.fmt_ebb_of_string, once loaded
     pub force_lazy_block: Option<Value>,
     pub fmt_ebb_of_string: Option<Value>,
-    // The caches of the compiler, by the address of a node of the syntax
-    // tree (see compile.rs)
+    pub caches: NodeCaches,
+    /// What the disambiguation of constructors and fields knows
+    pub names: Disambiguation,
+    /// The source files parsed so far (see driver.rs)
+    pub parsed: HashMap<Bytes, Rc<crate::driver::Parsed>>,
+}
+
+/// The caches of the compiler, by the address of a node of the syntax
+/// tree (see compile.rs), and of the values made once: %loc_ values (by
+/// kind and location) and formats (by the address of their string).
+#[derive(Default)]
+pub struct NodeCaches {
     pub shared: HashMap<usize, Rc<Shared>>,
     pub constants: HashMap<usize, Value>,
     pub some_constants: HashMap<usize, Value>,
@@ -244,15 +254,9 @@ impl Interp {
             record_types: HashMap::new(),
             force_lazy_block: None,
             fmt_ebb_of_string: None,
-            shared: HashMap::new(),
-            constants: HashMap::new(),
-            some_constants: HashMap::new(),
-            resolutions: HashMap::new(),
-            binds_memo: HashMap::new(),
-            compiled_exprs: HashMap::new(),
-            compiled_lets: HashMap::new(),
-            location_values: HashMap::new(),
-            formats: HashMap::new(),
+            caches: NodeCaches::default(),
+            names: Disambiguation::default(),
+            parsed: HashMap::new(),
         }
     }
 
