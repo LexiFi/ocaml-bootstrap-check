@@ -108,23 +108,22 @@ pub enum Predefined {
 
 pub const N_PREDEFINED: usize = 13;
 
-pub const PREDEFINED_NAMES: [&str; N_PREDEFINED] = [
-    "Out_of_memory",
-    "Sys_error",
-    "Failure",
-    "Invalid_argument",
-    "End_of_file",
-    "Division_by_zero",
-    "Not_found",
-    "Match_failure",
-    "Stack_overflow",
-    "Sys_blocked_io",
-    "Assert_failure",
-    "Undefined_recursive_module",
-    "Todo",
+/// Their names and arities.
+pub const PREDEFINED: [(&str, i64); N_PREDEFINED] = [
+    ("Out_of_memory", 0),
+    ("Sys_error", 1),
+    ("Failure", 1),
+    ("Invalid_argument", 1),
+    ("End_of_file", 0),
+    ("Division_by_zero", 0),
+    ("Not_found", 0),
+    ("Match_failure", 1),
+    ("Stack_overflow", 0),
+    ("Sys_blocked_io", 0),
+    ("Assert_failure", 1),
+    ("Undefined_recursive_module", 1),
+    ("Todo", 1),
 ];
-
-pub const PREDEFINED_ARITIES: [i64; N_PREDEFINED] = [0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1];
 
 // -- Functions -------------------------------------------------------------------
 
@@ -158,10 +157,14 @@ pub struct Tail {
 
 // -- Abstract pairs: modules, __LOC__, primitives at use ---------------------------
 
-/// Abstract blocks [magic; number], the magic number telling them apart.
-const MODULE_MAGIC: u64 = 0x6d6f64;
-const LOC_PRIM_MAGIC: u64 = 0x6c6f63;
-const PRIM_AT_USE_MAGIC: u64 = 0x707261;
+/// Abstract blocks [kind; payload], the kind a magic number telling them
+/// apart.
+#[derive(Clone, Copy)]
+enum Opaque {
+    Module = 0x6d6f64,
+    LocPrim = 0x6c6f63,
+    PrimAtUse = 0x707261,
+}
 
 // -- The state ---------------------------------------------------------------------
 
@@ -193,8 +196,6 @@ pub struct Interp {
     /// CamlinternalFormat.fmt_ebb_of_string, once loaded
     pub force_lazy_block: Option<Value>,
     pub fmt_ebb_of_string: Option<Value>,
-    /// CamlinternalLazy.Undefined, without CamlinternalLazy
-    pub undefined: Option<Value>,
     // The caches of the compiler, by the address of a node of the syntax
     // tree (see compile.rs)
     pub shared: HashMap<usize, Rc<Shared>>,
@@ -220,7 +221,7 @@ impl Interp {
         // The predefined exceptions: what the runtime has as the first
         // fields of caml_global_data (runtime/startup_aux.c), and Todo
         let mut predefined = [Value::UNIT; N_PREDEFINED];
-        for (i, name) in PREDEFINED_NAMES.iter().enumerate() {
+        for (i, (name, _)) in PREDEFINED.iter().enumerate() {
             let s = rt.string(name.as_bytes());
             predefined[i] = rt.block(tag::OBJECT, &[s, Value::of_int(-1 - i as i64)]);
         }
@@ -243,7 +244,6 @@ impl Interp {
             record_types: HashMap::new(),
             force_lazy_block: None,
             fmt_ebb_of_string: None,
-            undefined: None,
             shared: HashMap::new(),
             constants: HashMap::new(),
             some_constants: HashMap::new(),
@@ -488,18 +488,20 @@ impl Interp {
 
     // -- Modules, and __LOC__ ------------------------------------------------------
 
-    fn abstract_pair(&mut self, magic: u64, x: u64) -> Value {
+    fn abstract_pair(&mut self, kind: Opaque, payload: u64) -> Value {
         let v = self.rt.heap.alloc(2, tag::ABSTRACT);
-        self.rt.heap.set_raw_field(v, 0, magic);
-        self.rt.heap.set_raw_field(v, 1, x);
+        self.rt.heap.set_raw_field(v, 0, kind as u64);
+        self.rt.heap.set_raw_field(v, 1, payload);
         v
     }
 
-    fn has_magic(&self, v: Value, magic: u64) -> bool {
-        v.is_block()
+    /// The payload of v, if it is an abstract pair of this kind.
+    fn payload(&self, v: Value, kind: Opaque) -> Option<u64> {
+        let is = v.is_block()
             && self.rt.heap.tag(v) == tag::ABSTRACT
             && self.rt.heap.wosize(v) == 2
-            && self.rt.heap.raw_field(v, 0) == magic
+            && self.rt.heap.raw_field(v, 0) == kind as u64;
+        is.then(|| self.rt.heap.raw_field(v, 1))
     }
 
     /// A module as an OCaml value (a first-class module): one per module,
@@ -510,16 +512,14 @@ impl Interp {
             return v;
         }
         self.modules.push(m.clone());
-        let v = self.abstract_pair(MODULE_MAGIC, (self.modules.len() - 1) as u64);
+        let v = self.abstract_pair(Opaque::Module, (self.modules.len() - 1) as u64);
         self.module_values.insert(key, v);
         v
     }
 
     pub fn value_module(&self, v: Value) -> Rc<Module> {
-        if !self.has_magic(v, MODULE_MAGIC) {
-            fatal("a module was expected");
-        }
-        self.modules[self.rt.heap.raw_field(v, 1) as usize].clone()
+        let Some(i) = self.payload(v, Opaque::Module) else { fatal("a module was expected") };
+        self.modules[i as usize].clone()
     }
 
     /// The value of an `external` with a %loc_ primitive and no parameter
@@ -527,15 +527,11 @@ impl Interp {
     /// the location of each of its uses. `kind` is e.g. "LOC".
     pub fn loc_prim(&mut self, kind: &[u8]) -> Value {
         self.loc_kinds.push(kind.into());
-        self.abstract_pair(LOC_PRIM_MAGIC, (self.loc_kinds.len() - 1) as u64)
+        self.abstract_pair(Opaque::LocPrim, (self.loc_kinds.len() - 1) as u64)
     }
 
     pub fn loc_prim_kind(&self, v: Value) -> Option<Bytes> {
-        if self.has_magic(v, LOC_PRIM_MAGIC) {
-            Some(self.loc_kinds[self.rt.heap.raw_field(v, 1) as usize].clone())
-        } else {
-            None
-        }
+        self.payload(v, Opaque::LocPrim).map(|i| self.loc_kinds[i as usize].clone())
     }
 
     /// The value of another external without parameters (e.g. `external
@@ -543,11 +539,11 @@ impl Interp {
     /// call of the primitive with (), and so do we, the primitive `prim`
     /// (a function value) standing for it.
     pub fn prim_at_use(&mut self, prim: Value) -> Value {
-        self.abstract_pair(PRIM_AT_USE_MAGIC, prim.0)
+        self.abstract_pair(Opaque::PrimAtUse, prim.0)
     }
 
     /// The primitive of `v`, if it is one of those.
     pub fn prim_at_use_function(&self, v: Value) -> Option<Value> {
-        if self.has_magic(v, PRIM_AT_USE_MAGIC) { Some(Value(self.rt.heap.raw_field(v, 1))) } else { None }
+        self.payload(v, Opaque::PrimAtUse).map(Value)
     }
 }

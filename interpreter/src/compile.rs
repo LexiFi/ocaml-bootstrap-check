@@ -59,9 +59,9 @@ use crate::env::*;
 use crate::runtime::fail::{Fail, Res};
 use crate::runtime::hash::hash_variant;
 use crate::interp::*;
+use crate::modules::Module;
 use crate::translprim::Special;
 use crate::runtime::mlvalues::{Value, tag};
-
 
 const NONE: Value = Value::of_int(0);
 
@@ -104,8 +104,8 @@ impl Shared {
 /// is_static).
 pub enum Static {
     Const,
+    /// A constructor or polymorphic variant (constant without argument)
     Construct { no_arg: bool, shared: Rc<Shared> },
-    Variant { no_arg: bool, shared: Option<Rc<Shared>> },
     Shared(Rc<Shared>),
     Never,
 }
@@ -122,6 +122,10 @@ pub struct FrameScope {
     size: Cell<usize>,
     captured: RefCell<Vec<(Rc<FrameScope>, usize)>>,
     closed: Cell<bool>,
+}
+
+fn module_expr_code(sc: &Rc<Scope>, mexpr: &'static ModExpr) -> ModuleExprCode {
+    ModuleExprCode { mexpr, menv: module_env(sc, mexpr) }
 }
 
 fn new_frame() -> Rc<FrameScope> {
@@ -331,10 +335,10 @@ fn module_env(sc: &Rc<Scope>, mexpr: &ModExpr) -> ModuleEnv {
 
 // -- Compiled code ----------------------------------------------------------------------------
 
-/// A function, compiled: its parameters, whether some are labelled, the
-/// code of its body (in tail position), the size of its frames, and how
-/// to bind its parameters: if they are all variables without default
-/// value (`simple`), to slots 1, 2...; else with `binders`. Its closures
+/// A function, compiled: its parameters, the code of its body (in tail
+/// position), the size of its frames, and how to bind its parameters: if
+/// they are all variables without default value (no `binders`), to slots
+/// 1, 2...; else with `binders`. Its closures
 /// capture `captured.len()` values (see FrameScope): `captured`, from the
 /// frame where they are made.
 ///
@@ -344,11 +348,9 @@ fn module_env(sc: &Rc<Scope>, mexpr: &ModExpr) -> ModuleEnv {
 /// call, apply and apply_values).
 pub struct FunCode {
     pub params: Vec<&'static Param>,
-    pub labelled: bool,
     pub plain_arity: Option<usize>,
     pub body: Code,
     pub size: usize,
-    pub simple: bool,
     binders: Vec<Binder>,
     captured: Vec<Getter>,
 }
@@ -375,8 +377,8 @@ pub struct Post {
 pub enum Code {
     Const(Value),
     VarLocal(Getter),
-    VarGlobal(Box<VarCode>),
-    VarPath(Box<VarCode>),
+    /// A variable of the environment, or `M.x`
+    VarEnv(Box<VarCode>),
     VarHidden(Box<VarCode>),
     Apply(Box<ApplyCode>),
     Special(Box<ApplyCode>),
@@ -386,7 +388,6 @@ pub enum Code {
     Deferred(Box<DeferredCode>),
     Tuple(Box<TupleCode>),
     Record(Box<RecordCode>),
-    RecordWithBase(Box<RecordCode>),
     Variant(Box<VariantCode>),
     Field(Box<FieldCode>),
     SetField(Box<SetFieldCode>),
@@ -404,15 +405,12 @@ pub enum Code {
     LetRec(Box<LetRecCode>),
     LetVar(usize, Box<Code>),
     LetPatterns(Box<LetPatternsCode>),
-    Let(Box<(Code, Code)>),
     Match(Box<MatchCode>),
     MatchTuple(Box<MatchCode>),
     MatchExn(Box<MatchCode>),
     Try(Box<(Code, Cases)>),
-    LetModule(Box<ModuleCode>),
-    Pack(Box<ModuleCode>),
-    LetOpen(Box<ModuleCode>),
-    LetException(Box<ModuleCode>),
+    LetEnv(Box<LetEnvCode>),
+    Pack(Box<ModuleExprCode>),
 }
 
 /// A variable that is not local, or may be hidden: for what is looked up
@@ -605,14 +603,25 @@ pub struct MatchCode {
     loc: Option<Loc>,
 }
 
-pub struct ModuleCode {
-    mexpr: Option<&'static ModExpr>,
-    key: Option<Key>,
-    menv: Option<ModuleEnv>,
+/// A module expression, with the environment it is evaluated in.
+pub struct ModuleExprCode {
+    mexpr: &'static ModExpr,
+    menv: ModuleEnv,
+}
+
+/// `let module`, `let open` and `let exception`: the body runs in the
+/// environment `env` extended, which is put in `slot`.
+pub struct LetEnvCode {
+    binding: LetEnv,
     env: Getter,
     slot: usize,
-    decl: Option<&'static ConstructorDecl>,
-    body: Option<Code>,
+    body: Code,
+}
+
+pub enum LetEnv {
+    Module(Key, ModuleExprCode),
+    Open(ModuleExprCode),
+    Exception(&'static ConstructorDecl),
 }
 
 /// Expressions and `let` items of structures, compiled once (by node): the
@@ -646,7 +655,7 @@ pub enum Matcher {
     Variant(Value, Option<Box<Matcher>>),
     Lazy(Box<Matcher>),
     LocalOpen(&'static ModExpr, Box<Matcher>),
-    Type(Vec<u8>),
+    Type(Path),
 }
 
 /// The fields of a record pattern, with their matchers (and whether they
@@ -736,10 +745,8 @@ impl Interp {
     fn static_of(&mut self, e: &Expr) -> Static {
         match e {
             Expr::Const(_) => Static::Const,
-            Expr::Construct { arg, .. } => Static::Construct { no_arg: arg.is_none(), shared: self.shared_of(e) },
-            Expr::Variant { arg, .. } => {
-                let shared = if arg.is_some() { Some(self.shared_of(e)) } else { None };
-                Static::Variant { no_arg: arg.is_none(), shared }
+            Expr::Construct { arg, .. } | Expr::Variant { arg, .. } => {
+                Static::Construct { no_arg: arg.is_none(), shared: self.shared_of(e) }
             }
             Expr::Tuple(_) | Expr::Record { .. } => Static::Shared(self.shared_of(e)),
             _ => Static::Never,
@@ -806,6 +813,14 @@ impl Interp {
         b
     }
 
+    fn compile_let_env(&mut self, binding: LetEnv, body: &'static Expr, sc: &Rc<Scope>, tail: bool) -> Code {
+        let env = env_getter(sc);
+        let slot = alloc_slot(&sc.frame);
+        let opens = matches!(binding, LetEnv::Open(_));
+        let body = self.compile(body, &with_env(sc, slot, opens), tail);
+        Code::LetEnv(Box::new(LetEnvCode { binding, env, slot, body }))
+    }
+
     pub fn compile(&mut self, e: &'static Expr, sc: &Rc<Scope>, tail: bool) -> Code {
         match e {
             Expr::Var { name, path, loc } => self.compile_var(name, path, loc, sc),
@@ -816,7 +831,7 @@ impl Interp {
             Expr::Let { rec_, bindings, body, loc } => {
                 let (bind, inner) = self.compile_bindings(*rec_, bindings, sc, Some(loc.as_ref()));
                 let body = self.compile(body, &inner, tail);
-                Code::Let(Box::new((bind, body)))
+                Code::Sequence(Box::new((bind, body)))
             }
             Expr::Match { scrutinee, cases, loc, exn_cases } => {
                 let compiled = self.compile_cases(cases, sc, tail);
@@ -908,61 +923,15 @@ impl Interp {
                 Code::Try(Box::new((body, cases)))
             }
             Expr::LetModule { name, mexpr, body } => {
-                let menv = module_env(sc, mexpr);
-                let env = env_getter(sc);
-                let slot = alloc_slot(&sc.frame);
-                let body = self.compile(body, &with_env(sc, slot, false), tail);
-                Code::LetModule(Box::new(ModuleCode {
-                    mexpr: Some(mexpr),
-                    key: Some(key(Ns::Module, name)),
-                    menv: Some(menv),
-                    env,
-                    slot,
-                    decl: None,
-                    body: Some(body),
-                }))
+                let m = module_expr_code(sc, mexpr);
+                self.compile_let_env(LetEnv::Module(key(Ns::Module, name), m), body, sc, tail)
             }
-            Expr::Pack(mexpr) => {
-                let menv = module_env(sc, mexpr);
-                Code::Pack(Box::new(ModuleCode {
-                    mexpr: Some(mexpr),
-                    key: None,
-                    menv: Some(menv),
-                    env: env_getter(sc),
-                    slot: 0,
-                    decl: None,
-                    body: None,
-                }))
-            }
+            Expr::Pack(mexpr) => Code::Pack(Box::new(module_expr_code(sc, mexpr))),
             Expr::LetOpen { mexpr, body } => {
-                let menv = module_env(sc, mexpr);
-                let env = env_getter(sc);
-                let slot = alloc_slot(&sc.frame);
-                let body = self.compile(body, &with_env(sc, slot, true), tail);
-                Code::LetOpen(Box::new(ModuleCode {
-                    mexpr: Some(mexpr),
-                    key: None,
-                    menv: Some(menv),
-                    env,
-                    slot,
-                    decl: None,
-                    body: Some(body),
-                }))
+                let m = module_expr_code(sc, mexpr);
+                self.compile_let_env(LetEnv::Open(m), body, sc, tail)
             }
-            Expr::LetException { decl, body } => {
-                let env = env_getter(sc);
-                let slot = alloc_slot(&sc.frame);
-                let body = self.compile(body, &with_env(sc, slot, false), tail);
-                Code::LetException(Box::new(ModuleCode {
-                    mexpr: None,
-                    key: None,
-                    menv: None,
-                    env,
-                    slot,
-                    decl: Some(decl),
-                    body: Some(body),
-                }))
-            }
+            Expr::LetException { decl, body } => self.compile_let_env(LetEnv::Exception(decl), body, sc, tail),
         }
     }
 
@@ -996,10 +965,8 @@ impl Interp {
         let fc = Rc::new(FunCode {
             plain_arity: if labelled { None } else { Some(params.len()) },
             params,
-            labelled,
             body,
             size: frame.size.get(),
-            simple,
             binders,
             captured,
         });
@@ -1031,11 +998,9 @@ impl Interp {
         let n = fparams.len();
         let fc = Rc::new(FunCode {
             params: fparams,
-            labelled: true,
             plain_arity: None,
             body,
             size: n + 1,
-            simple: true,
             binders: Vec::new(),
             captured: Vec::new(),
         });
@@ -1054,10 +1019,8 @@ impl Interp {
             local: Getter { captured: false, index: 0 },
             hiding: Vec::new(),
         };
-        if path.is_some() {
-            return Code::VarPath(Box::new(c));
-        }
-        let Some((binding, opens)) = resolve(sc, name) else { return Code::VarGlobal(Box::new(c)) };
+        let resolved = if path.is_some() { None } else { resolve(sc, name) };
+        let Some((binding, opens)) = resolved else { return Code::VarEnv(Box::new(c)) };
         let local = getter(&sc.frame, &binding.frame, binding.slot);
         if opens.is_empty() {
             return Code::VarLocal(local);
@@ -1138,7 +1101,7 @@ impl Interp {
 
     fn record_code(&mut self, e: &'static Expr, sc: &Rc<Scope>, build: RecordBuilder) -> Code {
         let r = self.record_code_with(e, sc, build);
-        if r.build.base.is_none() { Code::Record(Box::new(r)) } else { Code::RecordWithBase(Box::new(r)) }
+        Code::Record(Box::new(r))
     }
 
     fn record_code_with(&mut self, e: &'static Expr, sc: &Rc<Scope>, build: RecordBuilder) -> RecordCode {
@@ -1417,7 +1380,7 @@ impl Interp {
             PatDesc::PArray(items) => Matcher::Array(items.iter().map(|p| self.compile_pattern(p, ps)).collect()),
             PatDesc::PLazy(p) => Matcher::Lazy(Box::new(self.compile_pattern(p, ps))),
             PatDesc::PLocalOpen { mexpr, pat } => Matcher::LocalOpen(mexpr, Box::new(self.compile_pattern(pat, ps))),
-            PatDesc::PType(path) => Matcher::Type(join_path_bytes(path)),
+            PatDesc::PType(path) => Matcher::Type(path.clone()),
             PatDesc::PUnpack(None) => Matcher::Any,
             PatDesc::PUnpack(Some(name)) => {
                 let slot = alloc_slot(&ps.frame);
@@ -1650,7 +1613,7 @@ impl Interp {
         self.stack.resize(base + fc.size, Value::UNIT);
         self.stack[base] = closure;
         let n = fc.params.len();
-        if fc.simple {
+        if fc.binders.is_empty() {
             self.stack[base + 1..base + 1 + n].copy_from_slice(&args[..n]);
             return Ok(());
         }
@@ -1753,7 +1716,7 @@ impl Interp {
         let old = self.closure_filled(g);
         let pending = self.closure_pending(g);
         let closure = self.closure_of(g);
-        if old.is_none() && labels.is_none() && !fc.labelled {
+        if old.is_none() && labels.is_none() && fc.plain_arity.is_some() {
             // Fast path: no labels
             if n < np {
                 let mut filled = values.to_vec();
@@ -1844,48 +1807,25 @@ impl Interp {
         let mut labels: Option<Vec<Name>> = labels.map(|l| l.to_vec());
         let mut assignment = assignment;
         let mut exprs = exprs;
-        while self.is_code(g) {
-            let fc = self.closure_code(g);
-            if labels.is_none() && !self.is_partial(g) && fc.plain_arity == Some(values.len()) {
-                // Fast path: exactly its arguments, no labels
-                return if tail { self.tail_call(fc, g, &values) } else { self.run_fn(fc, g, &values) };
-            }
-            let sat = self.saturate(g, &values, labels.as_deref(), assignment.take(), exprs.take())?;
-            let Sat::Full { code, closure, args, rest, rest_labels } = sat else {
-                let Sat::Partial(p) = sat else { unreachable!() };
-                return Ok(p);
-            };
-            if rest.is_empty() {
-                return if tail { self.tail_call(code, closure, &args) } else { self.run_fn(code, closure, &args) };
-            }
-            g = self.run_fn(code, closure, &args)?;
-            values = rest;
-            labels = rest_labels;
-        }
-        self.apply(g, &values, labels.as_deref())
-    }
-
-    /// Apply the function value `g` to `values` (with their labels, if
-    /// any).
-    pub fn apply(&mut self, g: Value, values: &[Value], labels: Option<&[Name]>) -> Res<Value> {
-        let mut g = g;
-        let mut values = values.to_vec();
-        let mut labels: Option<Vec<Name>> = labels.map(|l| l.to_vec());
         loop {
             let result;
             if self.is_code(g) {
                 let fc = self.closure_code(g);
                 if labels.is_none() && !self.is_partial(g) && fc.plain_arity == Some(values.len()) {
-                    return self.run_fn(fc, g, &values);
+                    // Fast path: exactly its arguments, no labels
+                    return if tail { self.tail_call(fc, g, &values) } else { self.run_fn(fc, g, &values) };
                 }
-                match self.saturate(g, &values, labels.as_deref(), None, None)? {
-                    Sat::Partial(p) => return Ok(p),
-                    Sat::Full { code, closure, args, rest, rest_labels } => {
-                        result = self.run_fn(code, closure, &args)?;
-                        values = rest;
-                        labels = rest_labels;
-                    }
+                let sat = self.saturate(g, &values, labels.as_deref(), assignment.take(), exprs.take())?;
+                let Sat::Full { code, closure, args, rest, rest_labels } = sat else {
+                    let Sat::Partial(p) = sat else { unreachable!() };
+                    return Ok(p);
+                };
+                if rest.is_empty() {
+                    return if tail { self.tail_call(code, closure, &args) } else { self.run_fn(code, closure, &args) };
                 }
+                result = self.run_fn(code, closure, &args)?;
+                values = rest;
+                labels = rest_labels;
             } else if let Some(p) = self.prim_of(g) {
                 if labels.is_some() {
                     fatal(format!("labelled arguments for primitive {}", show(&p.name)));
@@ -1918,6 +1858,12 @@ impl Interp {
         }
     }
 
+    /// Apply the function value `g` to `values` (with their labels, if
+    /// any).
+    pub fn apply(&mut self, g: Value, values: &[Value], labels: Option<&[Name]>) -> Res<Value> {
+        self.call(g, values, labels, None, None, false)
+    }
+
     /// An application, once the function and its arguments are evaluated
     /// (without labels).
     fn apply_values(&mut self, g: Value, values: &[Value], tail: bool) -> Res<Value> {
@@ -1943,8 +1889,7 @@ impl Interp {
         match c {
             Code::Const(v) => Ok(*v),
             Code::VarLocal(g) => Ok(self.get(f, *g)),
-            Code::VarGlobal(v) => self.run_var_global(v, f),
-            Code::VarPath(v) => self.run_var_path(v, f),
+            Code::VarEnv(v) => self.run_var_env(v, f),
             Code::VarHidden(v) => self.run_var_hidden(v, f),
             Code::Apply(a) => self.run_apply(a, f),
             Code::Special(a) => self.run_special(a, f),
@@ -1953,8 +1898,8 @@ impl Interp {
             Code::Construct(c) => self.run_construct(c, f, None),
             Code::Deferred(d) => self.run_deferred(d, f, None),
             Code::Tuple(t) => self.run_tuple(t, f),
+            Code::Record(r) if r.build.base.is_some() => self.run_record_with_base(r, f),
             Code::Record(r) => self.run_record(r, f),
-            Code::RecordWithBase(r) => self.run_record_with_base(r, f),
             Code::Variant(v) => self.run_variant(v, f),
             Code::Field(x) => self.run_field(x, f),
             Code::SetField(x) => self.run_set_field(x, f),
@@ -2023,10 +1968,6 @@ impl Interp {
                 Ok(Value::UNIT)
             }
             Code::LetPatterns(x) => self.run_let_patterns(x, f),
-            Code::Let(x) => {
-                self.run(&x.0, f)?;
-                self.run(&x.1, f)
-            }
             Code::Match(m) => {
                 let v = self.run(m.scrutinee.as_ref().unwrap(), f)?;
                 self.select_or_fail(m, v, f)
@@ -2034,19 +1975,10 @@ impl Interp {
             Code::MatchTuple(m) => self.run_match_tuple(m, f),
             Code::MatchExn(m) => self.run_match_exn(m, f),
             Code::Try(x) => self.run_try(&x.0, &x.1, f),
-            Code::LetModule(m) => self.run_let_module(m, f),
+            Code::LetEnv(c) => self.run_let_env(c, f),
             Code::Pack(m) => {
-                let env = self.make_module_env(m.menv.as_ref().unwrap(), f);
-                let module = self.eval_module_expr(m.mexpr.unwrap(), &env, None)?;
+                let module = self.run_module_expr(m, f)?;
                 Ok(self.module_value(&module))
-            }
-            Code::LetOpen(m) => self.run_let_open(m, f),
-            Code::LetException(m) => {
-                let env = self.get_env(f, m.env);
-                let e = self.declare_extension_constructors(std::slice::from_ref(m.decl.unwrap()), &env, None);
-                let v = self.env_value(&e);
-                self.set_slot(f, m.slot, v);
-                self.run(m.body.as_ref().unwrap(), f)
             }
         }
     }
@@ -2128,31 +2060,23 @@ impl Interp {
         }
     }
 
-    fn run_var_global(&mut self, c: &VarCode, f: usize) -> Res<Value> {
+    /// A variable looked up in the environment (once for each environment:
+    /// the last is remembered).
+    fn run_var_env(&mut self, c: &VarCode, f: usize) -> Res<Value> {
         let env_v = self.get(f, c.env);
         if let Some((e, v)) = c.last.get()
             && e == env_v {
                 return self.used(v);
             }
         let env = self.value_env(env_v).clone();
-        let Some(entry) = env_find(&env, &c.key) else {
-            fatal_at(c.loc.as_ref(), format!("Unbound value {}", show(&c.name)))
+        let entry = match &c.path {
+            Some(path) => lookup_component(&module_path(&env, path), Ns::Value, &c.name),
+            None => match env_find(&env, &c.key) {
+                Some(entry) => entry,
+                None => fatal_at(c.loc.as_ref(), format!("Unbound value {}", show(&c.name))),
+            },
         };
         let v = Self::entry_value(entry, &c.name);
-        let v = self.located(v, c.loc.as_ref());
-        c.last.set(Some((env_v, v)));
-        self.used(v)
-    }
-
-    fn run_var_path(&mut self, c: &VarCode, f: usize) -> Res<Value> {
-        let env_v = self.get(f, c.env);
-        if let Some((e, v)) = c.last.get()
-            && e == env_v {
-                return self.used(v);
-            }
-        let env = self.value_env(env_v).clone();
-        let m = module_path(&env, c.path.as_ref().unwrap());
-        let v = Self::entry_value(lookup_component(&m, Ns::Value, &c.name), &c.name);
         let v = self.located(v, c.loc.as_ref());
         c.last.set(Some((env_v, v)));
         self.used(v)
@@ -2288,7 +2212,6 @@ impl Interp {
         match s {
             Static::Const => true,
             Static::Construct { no_arg, shared } => (*no_arg && v.is_int()) || shared.is(v),
-            Static::Variant { no_arg, shared } => (*no_arg && v.is_int()) || shared.as_ref().is_some_and(|s| s.is(v)),
             Static::Shared(shared) => shared.is(v),
             Static::Never => false,
         }
@@ -2340,17 +2263,11 @@ impl Interp {
         let order = match existing {
             Some(o) => o,
             None => {
-                let mut indices: Vec<usize> = b.fields.iter().map(|fi| record.index(&fi.name)).collect();
-                let mut which: Vec<usize> = (0..b.fields.len()).collect();
-                // by decreasing index (insertion sort)
-                for i in 1..indices.len() {
-                    let mut j = i;
-                    while j > 0 && indices[j] > indices[j - 1] {
-                        indices.swap(j, j - 1);
-                        which.swap(j, j - 1);
-                        j -= 1;
-                    }
-                }
+                // (index, field) by decreasing index
+                let mut pairs: Vec<(usize, usize)> =
+                    b.fields.iter().enumerate().map(|(k, fi)| (record.index(&fi.name), k)).collect();
+                pairs.sort_by_key(|&(i, _)| std::cmp::Reverse(i));
+                let (indices, which) = pairs.into_iter().unzip();
                 let o = Rc::new(RecordOrder { record: record.clone(), indices, which });
                 b.orders.borrow_mut().insert(0, o.clone());
                 o
@@ -2382,25 +2299,13 @@ impl Interp {
 
     /// The tuple of a TupleCode.
     fn run_tuple(&mut self, c: &TupleCode, f: usize) -> Res<Value> {
-        self.run_tuple_typed(c, None, f, None)
-    }
-
-    /// (with `typed` and the constructor: the components that take the
-    /// types of its arguments)
-    fn run_tuple_typed(&mut self, c: &TupleCode, typed: Option<&[bool]>, f: usize, x: Option<&Constructor>) -> Res<Value> {
         if let SharedState::Value(v) = c.shared.get() {
             return Ok(v);
         }
         let n = c.codes.len();
         let mut values = vec![Value::UNIT; n];
         for i in (0..n).rev() {
-            values[i] = match (typed, x) {
-                (Some(t), Some(x)) if t[i] => {
-                    let at = argument_type(x, i);
-                    self.run_typed(&c.codes[i], f, at.as_ref())?
-                }
-                _ => self.run(&c.codes[i], f)?,
-            };
+            values[i] = self.run(&c.codes[i], f)?;
         }
         let block = self.make_block(0, &values);
         if c.shared.unknown() {
@@ -2600,7 +2505,7 @@ impl Interp {
             }
         let env = self.value_env(env_v);
         let mut position = None;
-        if let Some(Entry::Type(t)) = env_find_in(env, Ns::Type, &join_path_bytes(c.annot.as_ref().unwrap())) {
+        if let Some(Entry::Type(t)) = env_find_path(env, Ns::Type, c.annot.as_ref().unwrap()) {
             let info = resolve_type(&t);
             if let Some(r) = info.record.get() {
                 position = r.positions.get(&c.short).copied();
@@ -2821,25 +2726,30 @@ impl Interp {
     // -- Modules in expressions --
 
     /// Exceptions in a `let module` are not qualified by a path.
-    fn run_let_module(&mut self, m: &ModuleCode, f: usize) -> Res<Value> {
-        let menv = self.make_module_env(m.menv.as_ref().unwrap(), f);
-        let module = self.eval_module_expr(m.mexpr.unwrap(), &menv, None)?;
-        let env = self.get_env(f, m.env);
-        let e = env1(m.key.clone().unwrap(), Entry::Module(module), &env);
-        let v = self.env_value(&e);
-        self.set_slot(f, m.slot, v);
-        self.run(m.body.as_ref().unwrap(), f)
+    fn run_module_expr(&mut self, m: &ModuleExprCode, f: usize) -> Res<Rc<Module>> {
+        let menv = self.make_module_env(&m.menv, f);
+        self.eval_module_expr(m.mexpr, &menv, None)
     }
 
-    fn run_let_open(&mut self, m: &ModuleCode, f: usize) -> Res<Value> {
-        let menv = self.make_module_env(m.menv.as_ref().unwrap(), f);
-        let module = self.eval_module_expr(m.mexpr.unwrap(), &menv, None)?;
-        let Some(vars) = module.vars().cloned() else { fatal("open of a functor") };
-        let env = self.get_env(f, m.env);
-        let e = new_env(vars, Some(env));
+    fn run_let_env(&mut self, c: &LetEnvCode, f: usize) -> Res<Value> {
+        let e = match &c.binding {
+            LetEnv::Module(key, m) => {
+                let module = self.run_module_expr(m, f)?;
+                env1(key.clone(), Entry::Module(module), &self.get_env(f, c.env))
+            }
+            LetEnv::Open(m) => {
+                let module = self.run_module_expr(m, f)?;
+                let Some(vars) = module.vars().cloned() else { fatal("open of a functor") };
+                new_env(vars, Some(self.get_env(f, c.env)))
+            }
+            LetEnv::Exception(decl) => {
+                let env = self.get_env(f, c.env);
+                self.declare_extension_constructors(std::slice::from_ref(*decl), &env, None)
+            }
+        };
         let v = self.env_value(&e);
-        self.set_slot(f, m.slot, v);
-        self.run(m.body.as_ref().unwrap(), f)
+        self.set_slot(f, c.slot, v);
+        self.run(&c.body, f)
     }
 
     // -- Entry points --
@@ -3009,8 +2919,8 @@ impl Interp {
                 self.matches(inner, v, f, &e, None)?
             }
             Matcher::Type(path) => {
-                let Some(t) = env_lookup_in(env, Ns::Type, path).type_info() else {
-                    fatal(format!("#{}: not a polymorphic variant type", show(path)))
+                let Some(t) = env_lookup_path(env, Ns::Type, path).type_info() else {
+                    fatal(format!("#{}: not a polymorphic variant type", join_path(path)))
                 };
                 let tag = if v.is_int() { v } else { self.field(v, 0) };
                 type_has_tag(&t, tag)

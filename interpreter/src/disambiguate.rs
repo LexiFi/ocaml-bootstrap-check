@@ -112,14 +112,16 @@ pub fn set_unit_file(unit: &[u8], file: Bytes) {
     STATE.with(|s| s.borrow_mut().unit_files.insert(unit.to_vec(), file));
 }
 
-fn find_unit_file(unit: &[u8]) -> Option<Bytes> {
-    STATE.with(|s| s.borrow().unit_files.get(unit).cloned())
-}
-
 /// The source file (without extension) of a compilation unit.
 fn unit_file(unit: &[u8]) -> Option<Bytes> {
-    if let Some(f) = find_unit_file(unit) {
-        return Some(f);
+    STATE.with(|s| unit_file_in(&s.borrow().unit_files, unit))
+}
+
+/// The source file of a unit in `files`: Stdlib__List is in list.ml, unit
+/// List.
+fn unit_file_in(files: &HashMap<Vec<u8>, Bytes>, unit: &[u8]) -> Option<Bytes> {
+    if let Some(f) = files.get(unit) {
+        return Some(f.clone());
     }
     let rest = unit.strip_prefix(b"Stdlib__")?;
     // (capitalized: the first letter in upper case, the rest in lower case)
@@ -127,7 +129,7 @@ fn unit_file(unit: &[u8]) -> Option<Bytes> {
     if let Some(c) = name.first_mut() {
         *c = c.to_ascii_uppercase();
     }
-    find_unit_file(&name)
+    files.get(&name).cloned()
 }
 
 /// Can the file `where_` is in use the types of `origin` (a file without
@@ -139,7 +141,7 @@ fn visible_origin(where_: Option<&Loc>, origin: Option<&Bytes>) -> bool {
     }
     let units = STATE.with(|s| s.borrow().file_units.get(&w.file).cloned());
     let Some(units) = units else { return false };
-    units.iter().any(|u| find_unit_file(u).as_ref() == Some(origin))
+    STATE.with(|s| units.iter().any(|u| s.borrow().unit_files.get(&u[..]) == Some(origin)))
 }
 
 fn same_string(a: Option<&Bytes>, b: Option<&Bytes>) -> bool {
@@ -223,6 +225,24 @@ fn load_table(path: &str, table: Table) {
     }
 }
 
+/// The last of the items, if they are all the same by `same` (then which
+/// one the type checker picks does not matter).
+fn unique<'a, T>(items: impl IntoIterator<Item = &'a T>, same: impl Fn(&T, &T) -> bool) -> Option<&'a T> {
+    let mut last: Option<&T> = None;
+    for x in items {
+        if last.is_some_and(|l| !same(l, x)) {
+            return None;
+        }
+        last = Some(x);
+    }
+    last
+}
+
+/// Do the constructors have the same representation (tag and arity)?
+fn same_representation(a: &Rc<Constructor>, b: &Rc<Constructor>) -> bool {
+    a.tag == b.tag && a.arity == b.arity
+}
+
 /// (tag, arity) of a constructor, as the type checker counts: an inline
 /// record is one argument.
 fn representation_arity(c: &Constructor) -> i64 {
@@ -247,44 +267,19 @@ fn hinted_constructor(table: Table, name: &[u8], where_: Option<&Loc>) -> Result
             if !w.file.ends_with(&h.suffix) {
                 continue;
             }
-            // (unit_file borrows the state too)
-            let origin = {
-                let f = st.unit_files.get(&h.unit).cloned();
-                f.or_else(|| {
-                    let rest = h.unit.strip_prefix(b"Stdlib__")?;
-                    let mut n = rest.to_ascii_lowercase();
-                    if let Some(c) = n.first_mut() {
-                        *c = c.to_ascii_uppercase();
-                    }
-                    st.unit_files.get(&n).cloned()
-                })
-            };
+            let origin = unit_file_in(&st.unit_files, &h.unit);
             let dot_type = [b".", &h.type_[..]].concat();
-            let (found, distinct) = with_constructors(s, |all| {
-                let mut found: Option<Rc<Constructor>> = None;
-                let mut distinct = true;
-                for x in all {
-                    let Some(t) = &x.type_info else { continue };
-                    if !same_string(x.origin.as_ref(), origin.as_ref()) {
-                        continue;
-                    }
-                    if *t.name != *h.type_ && !t.name.ends_with(&dot_type) {
-                        continue;
-                    }
-                    if let Some((tag, arity)) = h.repr
-                        && (x.tag != tag || representation_arity(x) != arity) {
-                            continue;
-                        }
-                    if let Some(f) = &found
-                        && (f.tag != x.tag || f.arity != x.arity) {
-                            distinct = false;
-                        }
-                    found = Some(x.clone());
-                }
-                (found, distinct)
+            let found = with_constructors(s, |all| {
+                let candidates = all.iter().filter(|x| {
+                    let Some(t) = &x.type_info else { return false };
+                    same_string(x.origin.as_ref(), origin.as_ref())
+                        && (*t.name == *h.type_ || t.name.ends_with(&dot_type))
+                        && h.repr.is_none_or(|(tag, arity)| x.tag == tag && representation_arity(x) == arity)
+                });
+                unique(candidates, same_representation).cloned()
             });
             return match found {
-                Some(f) if distinct => {
+                Some(f) => {
                     let type_name = f.type_info.as_ref().map_or(String::new(), |t| show(&t.name));
                     let line = format!(
                         "{}:{}:{} {} {}.{}",
@@ -485,22 +480,10 @@ fn resolve_constructor(
         let all = with_constructors(u.short, |all| all.to_vec());
         for g in [Group::SameFile, Group::Mentioned, Group::OfUnit, Group::Everywhere] {
             for exact in [true, false] {
-                let mut last: Option<&Rc<Constructor>> = None;
-                let mut distinct = true;
-                for y in &all {
-                    if !in_group(g, y, c.as_ref(), where_, origin.as_ref()) || !fits(&u, y, exact) {
-                        continue;
-                    }
-                    if let Some(l) = last
-                        && (l.tag != y.tag || l.arity != y.arity) {
-                            distinct = false;
-                        }
-                    last = Some(y);
+                let candidates = all.iter().filter(|y| in_group(g, y, c.as_ref(), where_, origin.as_ref()) && fits(&u, y, exact));
+                if let Some(l) = unique(candidates, same_representation) {
+                    return Ok(l.clone());
                 }
-                if let Some(l) = last
-                    && distinct {
-                        return Ok(l.clone());
-                    }
             }
         }
     }
@@ -656,7 +639,7 @@ pub fn node_constructor(r: &Resolved, hint: Option<&Rc<Hint>>, env: &Rc<Env>, wh
 /// The hint given by a type annotation: the names of the constructors of
 /// the type `path`, if it is a variant type.
 pub fn annotation_hint(path: &[Name], env: &Rc<Env>) -> Option<Rc<Hint>> {
-    let t = env_find_in(env, Ns::Type, &join_path_bytes(path))?.type_info()?;
+    let t = env_find_path(env, Ns::Type, path)?.type_info()?;
     let info = resolve_type(&t);
     if info.n_constructors() > 0 { Some(constructor_names(&info)) } else { None }
 }
@@ -666,7 +649,7 @@ pub fn argument_type(c: &Constructor, i: usize) -> Option<Rc<TypeInfo>> {
     let types = c.arg_types.as_ref()?;
     let path = types.get(i)?.as_ref()?;
     let env = c.env.as_ref()?;
-    let t = env_find_in(env, Ns::Type, &join_path_bytes(path))?.type_info()?;
+    let t = env_find_path(env, Ns::Type, path)?.type_info()?;
     Some(resolve_type(&t))
 }
 
@@ -684,31 +667,15 @@ fn find_field(env: &Rc<Env>, name: &[u8], size: i64) -> Option<Rc<Field>> {
             return in_scope;
         }
     with_fields(short_name(name), |all| {
-        let mut last: Option<&Rc<Field>> = None;
-        let mut distinct = true;
-        for x in all {
-            if size >= 0 && (x.record.unboxed || x.record.size() as i64 != size) {
-                continue;
-            }
-            if let Some(l) = last
-                && l.index != x.index {
-                    distinct = false;
-                }
-            last = Some(x);
+        let candidates = all.iter().filter(|x| size < 0 || (!x.record.unboxed && x.record.size() as i64 == size));
+        if let Some(l) = unique(candidates, |a, b| a.index == b.index) {
+            return Some(l.clone());
         }
-        if let Some(l) = last
-            && distinct {
-                return Some(l.clone());
-            }
         if in_scope.is_some() {
             return in_scope;
         }
         // out of scope: the last one, if all have the same index
-        let last = all.last()?;
-        if all.iter().any(|x| x.index != last.index) {
-            return None;
-        }
-        Some(last.clone())
+        unique(all, |a, b| a.index == b.index).cloned()
     })
 }
 

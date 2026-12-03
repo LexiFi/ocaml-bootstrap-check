@@ -197,7 +197,11 @@ fn expr<'a>(e: &'a Expr, names: &mut Names, stack: &mut Vec<Node<'a>>) {
             push(body);
         }
         Expr::Assert { cond, .. } => push(cond),
-        Expr::Lazy(x) => push(x),
+        Expr::Lazy(x) => {
+            // (forced by CamlinternalLazy)
+            names.add(b"CamlinternalLazy");
+            push(x)
+        }
         Expr::Apply { func, args, .. } => {
             push(func);
             args.iter().for_each(push);
@@ -266,7 +270,11 @@ fn pat<'a>(p: &'a Pat, names: &mut Names, stack: &mut Vec<Node<'a>>) {
                 stack.push(Node::Pat(x));
             }
         }
-        PatDesc::PLazy(x) | PatDesc::PException(x) | PatDesc::PAlias { pat: x, .. } => stack.push(Node::Pat(x)),
+        PatDesc::PLazy(x) => {
+            names.add(b"CamlinternalLazy");
+            stack.push(Node::Pat(x))
+        }
+        PatDesc::PException(x) | PatDesc::PAlias { pat: x, .. } => stack.push(Node::Pat(x)),
         PatDesc::PLocalOpen { mexpr, pat } => {
             stack.push(Node::ModExpr(mexpr));
             stack.push(Node::Pat(pat));

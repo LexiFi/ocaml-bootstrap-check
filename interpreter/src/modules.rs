@@ -189,8 +189,7 @@ impl Interp {
                 StrItem::SException { decl, alias: Some(alias) } => {
                     let c = constructor(&env, alias, None, ARITY_UNKNOWN, None);
                     let mut vars = Table::new();
-                    vars.set(key(Ns::Constructor, &decl.name), Entry::Constructor(c.clone()));
-                    vars.set(key(Ns::Exception, &decl.name), Entry::Constructor(c));
+                    bind_exception(&mut vars, &decl.name, c);
                     env = new_env(new_vars(vars), Some(env));
                 }
                 StrItem::STypeExtension(decls) => env = self.declare_extension_constructors(decls, &env, path),
@@ -207,11 +206,7 @@ impl Interp {
                     env = env1(k, Entry::Module(m), &env);
                 }
                 StrItem::SModuleType { name, mtype } => {
-                    let sig = match mtype {
-                        Some(t) => eval_module_type(t, &env),
-                        None => None,
-                    };
-                    env = env1(key(Ns::ModType, name), sig.map_or(Entry::Null, Entry::Module), &env);
+                    env = env1(key(Ns::ModType, name), module_type_entry(mtype.as_ref(), &env), &env);
                 }
                 StrItem::SRecModules(bindings) => env = self.eval_rec_modules(bindings, &env, path)?,
                 StrItem::SOpen(mexpr) => {
@@ -292,10 +287,7 @@ impl Interp {
             }
             ModExpr::MApply { func, arg } => {
                 // the argument is evaluated first, as in ocamlc
-                let arg = match arg {
-                    Some(a) => Some(self.eval_module_expr(a, env, None)?),
-                    None => None,
-                };
+                let arg = arg.as_ref().map(|a| self.eval_module_expr(a, env, None)).transpose()?;
                 let f = self.eval_module_expr(func, env, None)?;
                 self.apply_functor(&f, arg)
             }
@@ -314,12 +306,18 @@ impl Interp {
 
 // -- Module types ----------------------------------------------------------------------
 
+/// The entry of `module type S [= mtype]`: its signature, or Null (an
+/// abstract module type, or no restriction).
+fn module_type_entry(mtype: Option<&'static ModType>, env: &Rc<Env>) -> Entry {
+    mtype.and_then(|t| eval_module_type(t, env)).map_or(Entry::Null, Entry::Module)
+}
+
 /// The signature (or functor signature) of a module type, or None (no
 /// restriction).
 pub fn eval_module_type(mtype: &'static ModType, env: &Rc<Env>) -> Option<Rc<Module>> {
     match mtype {
         ModType::MTSig(items) => Some(eval_signature(items, env)),
-        ModType::MTPath(names) => env_lookup_in(env, Ns::ModType, &join_path_bytes(names)).module(),
+        ModType::MTPath(names) => env_lookup_path(env, Ns::ModType, names).module(),
         ModType::MTFunctor { param, result } => {
             let param_sig = param.as_ref().and_then(|(_, t)| eval_module_type(t, env));
             let mut env = env.clone();
@@ -395,12 +393,7 @@ pub fn eval_signature(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
                     }
             }
             SigItem::SigModuleType { name, mtype } => {
-                let k = key(Ns::ModType, name);
-                let sig = match mtype {
-                    Some(t) => eval_module_type(t, &env),
-                    None => None,
-                };
-                let e = sig.map_or(Entry::Null, Entry::Module);
+                let (k, e) = (key(Ns::ModType, name), module_type_entry(mtype.as_ref(), &env));
                 vars.set(k.clone(), e.clone());
                 env = env1(k, e, &env);
             }
@@ -442,12 +435,7 @@ pub fn interface_module(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> 
                 env = env1(k, Entry::Module(m), &env);
             }
             SigItem::SigModuleType { name, mtype } => {
-                let k = key(Ns::ModType, name);
-                let sig = match mtype {
-                    Some(t) => eval_module_type(t, &env),
-                    None => None,
-                };
-                let e = sig.map_or(Entry::Null, Entry::Module);
+                let (k, e) = (key(Ns::ModType, name), module_type_entry(mtype.as_ref(), &env));
                 vars.set(k.clone(), e.clone());
                 env = env1(k, e, &env);
             }
@@ -495,7 +483,7 @@ fn signature_of(m: &Rc<Module>) -> Option<Rc<Module>> {
     let Module::Struct(mvars) = &**m else { return None };
     let mut vars = Table::new();
     for (k, v) in mvars.borrow().entries() {
-        vars.set(k.clone(), if key_ns(k) == Ns::ModType as u8 { v.clone() } else { Entry::Null });
+        vars.set(k.clone(), if key_ns(k) == Ns::ModType { v.clone() } else { Entry::Null });
     }
     Some(Rc::new(Module::Signature(new_vars(vars))))
 }
@@ -534,15 +522,15 @@ pub fn coerce(m: &Rc<Module>, sig: Option<&Rc<Module>>) -> Rc<Module> {
     let mut vars = Table::new();
     for (k, sub) in sig_vars.entries() {
         let ns = key_ns(k);
-        if ns == Ns::ModType as u8 || ns == Ns::Type as u8 {
+        if ns == Ns::ModType || ns == Ns::Type {
             let component = mvars.get(k).cloned().unwrap_or_else(|| sub.clone());
             vars.set(k.clone(), component);
             continue;
         }
         let Some(component) = mvars.get(k) else {
-            fatal(format!("the module has no component {}{}", ns_name_of(ns), crate::lexer::show(key_name(k))))
+            fatal(format!("the module has no component {}{}", ns_name(ns), crate::lexer::show(key_name(k))))
         };
-        if ns == Ns::Module as u8 {
+        if ns == Ns::Module {
             let Entry::Module(c) = component else { fatal("a module was expected") };
             let sub = sub.module();
             let c = if sub.is_some() { resolve_module(c) } else { c.clone() };
@@ -551,7 +539,7 @@ pub fn coerce(m: &Rc<Module>, sig: Option<&Rc<Module>>) -> Rc<Module> {
             // an exception, possibly hidden in the structure by a type
             // declared after it
             let mut component = component.clone();
-            if ns == Ns::Constructor as u8 {
+            if ns == Ns::Constructor {
                 let exception_key = key(Ns::Exception, key_name(k));
                 if sig_vars.has(&exception_key)
                     && let Some(e) = mvars.get(&exception_key) {
@@ -562,9 +550,4 @@ pub fn coerce(m: &Rc<Module>, sig: Option<&Rc<Module>>) -> Rc<Module> {
         }
     }
     Module::structure(vars)
-}
-
-fn ns_name_of(ns: u8) -> &'static str {
-    const ALL: [Ns; 7] = [Ns::Value, Ns::Constructor, Ns::Field, Ns::Module, Ns::ModType, Ns::Type, Ns::Exception];
-    ns_name(ALL[ns as usize])
 }

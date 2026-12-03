@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 use crate::ast::{Bytes, ConstructorDecl, FieldDecl, Name, Path, TypeDecl};
 use crate::runtime::hash::hash_variant;
-use crate::interp::{Interp, PREDEFINED_ARITIES, PREDEFINED_NAMES, fatal};
+use crate::interp::{Interp, PREDEFINED, fatal};
 use crate::lexer::show;
 use crate::modules::{Module, resolve_module};
 use crate::runtime::mlvalues::Value;
@@ -52,8 +52,9 @@ pub fn key(ns: Ns, name: &[u8]) -> Key {
     k.into()
 }
 
-pub fn key_ns(k: &[u8]) -> u8 {
-    k[0]
+pub fn key_ns(k: &[u8]) -> Ns {
+    const ALL: [Ns; 7] = [Ns::Value, Ns::Constructor, Ns::Field, Ns::Module, Ns::ModType, Ns::Type, Ns::Exception];
+    ALL[k[0] as usize]
 }
 
 pub fn key_name(k: &[u8]) -> &[u8] {
@@ -210,20 +211,27 @@ pub fn env_find(env: &Rc<Env>, k: &[u8]) -> Option<Entry> {
 
 /// Look up `name` (possibly qualified: "M.N.x") in a namespace: None if it
 /// (or a module of the path) is unbound.
+/// The entry `ns M.N.x`, given as "M.N.x".
 pub fn env_find_in(env: &Rc<Env>, ns: Ns, name: &[u8]) -> Option<Entry> {
-    if let Some(dot) = name.iter().rposition(|&c| c == b'.') {
-        // "M.N.x": the module M.N, then its component x
-        let path: Vec<&[u8]> = name[..dot].split(|&c| c == b'.').collect();
-        let m = find_module_path(env, &path)?;
-        return find_component(&m, ns, &name[dot + 1..]);
-    }
-    env_find(env, &key(ns, name))
+    let path: Vec<&[u8]> = name.split(|&c| c == b'.').collect();
+    env_find_path(env, ns, &path)
 }
 
-pub fn env_lookup_in(env: &Rc<Env>, ns: Ns, name: &[u8]) -> Entry {
-    match env_find_in(env, ns, name) {
+/// The entry `ns M.N.x`, given as the names M, N, x: the module M.N, then
+/// its component x.
+pub fn env_find_path<N: AsRef<[u8]>>(env: &Rc<Env>, ns: Ns, path: &[N]) -> Option<Entry> {
+    match path {
+        [] => None,
+        [name] => env_find(env, &key(ns, name.as_ref())),
+        [modules @ .., name] => find_component(&*find_module_path(env, modules)?, ns, name.as_ref()),
+    }
+}
+
+/// The same, or a fatal error.
+pub fn env_lookup_path<N: AsRef<[u8]>>(env: &Rc<Env>, ns: Ns, path: &[N]) -> Entry {
+    match env_find_path(env, ns, path) {
         Some(e) => e,
-        None => fatal(format!("Unbound {}{}", ns_name(ns), show(name))),
+        None => fatal(format!("Unbound {}{}", ns_name(ns), join_path(path))),
     }
 }
 
@@ -242,7 +250,7 @@ pub fn ns_name(ns: Ns) -> &'static str {
 
 /// The module `M.N...` given as a sequence of names: None if unbound.
 pub fn find_module_path<N: AsRef<[u8]>>(env: &Rc<Env>, names: &[N]) -> Option<Rc<Module>> {
-    let m = env_find_in(env, Ns::Module, names[0].as_ref())?.module()?;
+    let m = env_find(env, &key(Ns::Module, names[0].as_ref()))?.module()?;
     let mut m = resolve_module(&m);
     for n in &names[1..] {
         let sub = find_component(&m, Ns::Module, n.as_ref())?.module()?;
@@ -309,9 +317,6 @@ pub fn join_path<N: AsRef<[u8]>>(names: &[N]) -> String {
     parts.join(".")
 }
 
-pub fn join_path_bytes<N: AsRef<[u8]>>(names: &[N]) -> Vec<u8> {
-    join_path(names).into_bytes()
-}
 
 // -- Declarations: types, constructors, records ------------------------------------------
 
@@ -362,6 +367,31 @@ pub struct Constructor {
     pub env: Option<Rc<Env>>,
     /// the file declaring it (no extension)
     pub origin: Option<Bytes>,
+}
+
+impl Constructor {
+    /// A constructor known by its representation only (predefined, or
+    /// an exception): no type, no record.
+    pub fn new(name: &[u8], tag: i64, arity: i64, slot: Option<Value>) -> Constructor {
+        Constructor {
+            name: name.into(),
+            tag,
+            arity,
+            record: None,
+            slot,
+            unboxed: false,
+            type_info: None,
+            arg_types: None,
+            env: None,
+            origin: None,
+        }
+    }
+}
+
+/// Bind the exception constructor c (as an exception and a constructor).
+pub fn bind_exception(vars: &mut Table, name: &[u8], c: Rc<Constructor>) {
+    vars.set(key(Ns::Constructor, name), Entry::Constructor(c.clone()));
+    vars.set(key(Ns::Exception, name), Entry::Constructor(c));
 }
 
 /// A record type: its fields in order. Records are blocks with tag 0 and
@@ -418,7 +448,7 @@ impl RecordType {
 }
 
 fn find_type(env: Option<&Rc<Env>>, path: Option<&Path>) -> Option<Rc<TypeInfo>> {
-    let t = env_find_in(env?, Ns::Type, &join_path_bytes(path?))?.type_info()?;
+    let t = env_find_path(env?, Ns::Type, path?)?.type_info()?;
     Some(resolve_type(&t))
 }
 
@@ -471,7 +501,7 @@ pub fn resolve_type(t: &Rc<TypeInfo>) -> Rc<TypeInfo> {
     let mut t = t.clone();
     while t.n_constructors() == 0 && t.includes.len() == 1 && t.tags.is_empty() && !seen.contains(&Rc::as_ptr(&t)) {
         seen.push(Rc::as_ptr(&t));
-        match env_find_in(&t.env, Ns::Type, &join_path_bytes(&t.includes[0])).and_then(|e| e.type_info()) {
+        match env_find_path(&t.env, Ns::Type, &t.includes[0]).and_then(|e| e.type_info()) {
             Some(u) => t = u,
             None => return t,
         }
@@ -486,7 +516,7 @@ fn has_tag(t: &Rc<TypeInfo>, tag: Value, seen: &mut Vec<*const TypeInfo>) -> boo
     }
     seen.push(Rc::as_ptr(t));
     for p in &t.includes {
-        let u = env_lookup_in(&t.env, Ns::Type, &join_path_bytes(p)).type_info();
+        let u = env_lookup_path(&t.env, Ns::Type, p).type_info();
         if let Some(u) = u
             && !seen.contains(&Rc::as_ptr(&u)) && has_tag(&u, tag, seen) {
                 return true;
@@ -616,16 +646,13 @@ pub fn declare_types(decls: &[TypeDecl], env: &Rc<Env>, path: Option<&[u8]>) -> 
                 let unboxed = decl.unboxed && cs.len() == 1 && c.arity() == 1;
                 let record = inline_record(c, 0, &mut new.vars.borrow_mut(), unboxed);
                 let x = Rc::new(Constructor {
-                    name: c.name.clone(),
-                    tag,
-                    arity: c.arity(),
                     record,
-                    slot: None,
                     unboxed,
                     type_info: Some(info.clone()),
                     arg_types: c.arg_types(),
                     env: Some(new.clone()),
                     origin: if decl.file.is_empty() { None } else { Some(strip_extension(&decl.file)) },
+                    ..Constructor::new(&c.name, tag, c.arity(), None)
                 });
                 {
                     let mut constructors = info.constructors.borrow_mut();
@@ -676,20 +703,8 @@ impl Interp {
                 None => decl.name.to_vec(),
             };
             let slot = self.exception_slot(&full);
-            let c = Rc::new(Constructor {
-                name: decl.name.clone(),
-                tag: 0,
-                arity: decl.arity(),
-                record,
-                slot: Some(slot),
-                unboxed: false,
-                type_info: None,
-                arg_types: None,
-                env: None,
-                origin: None,
-            });
-            vars.set(key(Ns::Constructor, &decl.name), Entry::Constructor(c.clone()));
-            vars.set(key(Ns::Exception, &decl.name), Entry::Constructor(c));
+            let c = Constructor { record, ..Constructor::new(&decl.name, 0, decl.arity(), Some(slot)) };
+            bind_exception(&mut vars, &decl.name, Rc::new(c));
         }
         new_env(new_vars(vars), Some(env.clone()))
     }
@@ -708,23 +723,11 @@ impl Interp {
             (b"Some", 0, 1),
         ];
         let mut vars = Table::new();
-        let constructor = |name: &[u8], tag, arity, slot| Constructor {
-            name: name.into(),
-            tag,
-            arity,
-            record: None,
-            slot,
-            unboxed: false,
-            type_info: None,
-            arg_types: None,
-            env: None,
-            origin: None,
-        };
         for (name, tag, arity) in predef {
-            vars.set(key(Ns::Constructor, name), Entry::Constructor(Rc::new(constructor(name, tag, arity, None))));
+            vars.set(key(Ns::Constructor, name), Entry::Constructor(Rc::new(Constructor::new(name, tag, arity, None))));
         }
-        for (e, name) in PREDEFINED_NAMES.iter().enumerate() {
-            let c = constructor(name.as_bytes(), 0, PREDEFINED_ARITIES[e], Some(self.predefined[e]));
+        for (e, (name, arity)) in PREDEFINED.iter().enumerate() {
+            let c = Constructor::new(name.as_bytes(), 0, *arity, Some(self.predefined[e]));
             vars.set(key(Ns::Constructor, name.as_bytes()), Entry::Constructor(Rc::new(c)));
         }
         new_env(new_vars(vars), Some(new_env(units.clone(), None)))
