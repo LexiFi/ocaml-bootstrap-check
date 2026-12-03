@@ -14,53 +14,48 @@ for this last step. Instead:
 
 Each stage writes lexer.ml in its own directory (bootstrap/_build/ocamllex/
 stage_a, stage_b), reading lex/lexer.mll through the same relative path, so
-that the line directives in the outputs are the same. If the real ocamllex
-is available (opam switch in _opam/), its output is compared too.
+that the line directives in the outputs are the same.
 
-Usage: python3 bootstrap/ocamllex.py [FILE.mll ...]
-  Bootstraps lex/lexer.ml; with arguments, also runs the bootstrapped
-  ocamllex on the given files (output in bootstrap/_build/ocamllex/out/).
-Needs ocaml/yacc/ocamlyacc (cd ocaml && ./configure && make
-yacc/ocamlyacc).
+    python3 bootstrap/ocamllex.py
+        Bootstrap ocamllex, from the sources in bootstrap/_build/src (see
+        configure.py, which builds yacc/ocamlyacc there).
+    python3 bootstrap/ocamllex.py run [--argv0 NAME] -- ARG...
+        Run the bootstrapped ocamllex (in the current directory); NAME is
+        ignored (see ocamlc.py run).
 """
 
 import os
 import shutil
-import subprocess
 import sys
 import time
 
-import interpreter
+from common import BUILD, INTERPRETER, ROOT, SRC, run
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OCAML = os.path.join(ROOT, "ocaml")
-LEX = os.path.join(OCAML, "lex")
-BUILD = os.path.join(ROOT, "bootstrap", "_build", "ocamllex")
+LEX = os.path.join(SRC, "lex")
+OUT = os.path.join(BUILD, "ocamllex")
 HAND_WRITTEN = os.path.join(ROOT, "bootstrap", "ocamllex", "lexer.ml")
+LEXER_ML = os.path.join(OUT, "stage_b", "src", "lexer.ml")
 
 UNITS = ["cset", "syntax", "parser", "lexer", "table", "lexgen", "compact",
          "common", "exhaustiveness", "output", "outputbis", "main"]
 # (exhaustiveness: from OCaml 5.6)
 
 
-def run(cmd, **kwargs):
-    print("+ " + " ".join(cmd), flush=True)
-    subprocess.run(cmd, check=True, **kwargs)
-
-
 def ocamllex(lexer_ml, args, cwd):
-    """Run the interpreted ocamllex, with the given lexer.ml."""
+    """Run the interpreted ocamllex, with the given lexer.ml; its exit
+    status."""
     files = []
     for unit in UNITS:
         if unit == "parser":
-            files.append(os.path.join(BUILD, "parser.ml"))
+            files.append(os.path.join(OUT, "parser.ml"))
         elif unit == "lexer":
             files.append(lexer_ml)
         elif os.path.exists(os.path.join(LEX, unit + ".ml")):
             files.append(os.path.join(LEX, unit + ".ml"))
     start = time.time()
-    run(interpreter.command() + files + ["--"] + args, cwd=cwd)
+    status = run([INTERPRETER] + files + ["--"] + args, cwd=cwd)
     print("  (%.1f s)" % (time.time() - start))
+    return status
 
 
 def hand_written_lexer():
@@ -86,7 +81,7 @@ def hand_written_lexer():
 def stage(name, lexer_ml, mll):
     """Run ocamllex with lexer_ml on mll; returns the path of the result,
     `lexer.ml` in the directory of the stage."""
-    directory = os.path.join(BUILD, name)
+    directory = os.path.join(OUT, name)
     src = os.path.join(directory, "src")
     os.makedirs(src, exist_ok=True)
     if lexer_ml == HAND_WRITTEN:
@@ -95,8 +90,10 @@ def stage(name, lexer_ml, mll):
     else:
         shutil.copy(lexer_ml, os.path.join(src, "lexer.ml"))
     shutil.copy(os.path.join(LEX, "lexer.mli"), src)
-    ocamllex(os.path.join(src, "lexer.ml"),
-             [os.path.relpath(mll, directory), "-o", "lexer.ml"], directory)
+    if ocamllex(os.path.join(src, "lexer.ml"),
+                [os.path.relpath(mll, directory), "-o", "lexer.ml"],
+                directory) != 0:
+        raise SystemExit("ocamllex: stage %s failed" % name)
     return os.path.join(directory, "lexer.ml")
 
 
@@ -105,41 +102,30 @@ def same(f1, f2):
         return a.read() == b.read()
 
 
-def reference(mll, name, output):
-    """The output of the real ocamllex, if available (else None), run as
-    in the directory `name` (with the same relative paths)."""
-    # at the same depth as `name`, so that relative paths are the same
-    directory = os.path.join(BUILD, "ref_" + name)
-    os.makedirs(directory, exist_ok=True)
-    try:
-        run(["opam", "exec", "--switch=" + ROOT, "--", "ocamllex", "-q",
-             os.path.relpath(mll, directory), "-o", output], cwd=directory)
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return os.path.join(directory, output)
-
-
-def compare_with_reference(result, mll, name):
-    ref = reference(mll, name, os.path.basename(result))
-    if ref is not None:
-        print("ok: same as the real ocamllex" if same(result, ref) else
-              "DIFFERENT from the real ocamllex: %s" % ref)
-
-
 def bootstrapped_ocamllex(args, cwd):
-    """Run the bootstrapped ocamllex (bootstrapping it if needed)."""
-    lexer_ml = os.path.join(BUILD, "stage_b", "src", "lexer.ml")
-    if not os.path.exists(lexer_ml):
-        if main([sys.argv[0]]) != 0:
-            raise RuntimeError("cannot bootstrap ocamllex")
-    ocamllex(lexer_ml, args, cwd)
+    """Run the bootstrapped ocamllex; its exit status."""
+    if not os.path.exists(LEXER_ML):
+        raise SystemExit("bootstrap ocamllex first: "
+                         "python3 bootstrap/ocamllex.py")
+    return ocamllex(LEXER_ML, args, cwd)
 
 
 def main(argv):
-    os.makedirs(BUILD, exist_ok=True)
-    shutil.copy(os.path.join(LEX, "parser.mly"), BUILD)
-    run([os.path.join(OCAML, "yacc", "ocamlyacc"), "--strict",
-         os.path.join(BUILD, "parser.mly")])
+    if argv[1:2] == ["run"]:
+        args = argv[2:]
+        if args[:1] == ["--argv0"]:
+            args = args[2:]
+        if args[:1] == ["--"]:
+            args = args[1:]
+        return bootstrapped_ocamllex(args, os.getcwd())
+    if argv[1:]:
+        print(__doc__)
+        return 2
+    os.makedirs(OUT, exist_ok=True)
+    shutil.copy(os.path.join(LEX, "parser.mly"), OUT)
+    if run([os.path.join(SRC, "yacc", "ocamlyacc"), "--strict",
+            os.path.join(OUT, "parser.mly")]) != 0:
+        return 1
     mll = os.path.join(LEX, "lexer.mll")
     a = stage("stage_a", HAND_WRITTEN, mll)
     b = stage("stage_b", a, mll)
@@ -147,16 +133,6 @@ def main(argv):
         print("FAILED: stages A and B differ")
         return 1
     print("ok: fixpoint, lex/lexer.ml is %s" % b)
-    compare_with_reference(b, mll, "stage")
-    for mll in argv[1:]:
-        name = os.path.basename(mll)[:-len(".mll")]
-        out = os.path.join(BUILD, "out", name)
-        os.makedirs(out, exist_ok=True)
-        result = os.path.join(out, name + ".ml")
-        ocamllex(os.path.join(BUILD, "stage_b", "src", "lexer.ml"),
-                 [os.path.relpath(mll, out), "-o", name + ".ml"], out)
-        print("wrote " + result)
-        compare_with_reference(result, os.path.abspath(mll), "out/" + name)
     return 0
 
 

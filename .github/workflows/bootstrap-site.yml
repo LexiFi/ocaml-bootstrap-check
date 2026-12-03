@@ -36,24 +36,12 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
       - name: Fetch the published site
-        id: site
-        run: |
-          if git fetch --depth=1 origin gh-pages; then
-            git worktree add --detach published FETCH_HEAD
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No published site yet: nothing to do"
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: tools/fetch_site.sh published
 
       - name: Render and publish
-        if: steps.site.outputs.exists == 'true'
+        # (nothing to do before the first check made the site)
+        if: hashFiles('published/status.json') != ''
         run: |
           python3 tools/bootstrap_status.py render --site published --out site-out
           tools/push_site.sh site-out

@@ -1,11 +1,10 @@
 <!doctype html>
-<!-- loads status.json -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OCaml Bootstrap Status</title>
-<meta name="description" content="Are the bootstrap compilers checked into OCaml's repository (boot/ocamlc) reproducible from their sources? trunk and the 5.x branches.">
+<meta name="description" content="Are the bootstrap compilers checked into OCaml's repository (boot/ocamlc) reproducible from their sources? trunk and the release branches.">
 <style>
   :root {
     --bg: #f6f7f9;
@@ -200,7 +199,7 @@
     compiler (stage&nbsp;1); that compiler then bootstraps itself with
     OCaml's Makefile (<code>make coreboot</code>, stage&nbsp;2). The result is
     compared, byte for byte, with the binaries of the last commit that
-    changed <code>boot/ocamlc</code> on each branch: trunk and the 5.x
+    changed <code>boot/ocamlc</code> on each branch: trunk and the release
     branches (from 5.1). The checked-in binaries are never run.</p>
     <p><strong>Why this helps.</strong> When the binaries are identical,
     whatever <code>boot/ocamlc</code> does follows from its sources, where
@@ -256,15 +255,8 @@ function show(status, history) {
   var REPO = "https://github.com/ocaml/ocaml";
   var SITE = location.href.replace(/[?#].*$/, "").replace(/index\.html$/, "");
   var all = status.branches || {};
-  function order(a, b) {
-    function key(r) { return r === "trunk" ? [0] : [1].concat(r.split(".").map(function (n) { return -parseInt(n, 10) || 0; })); }
-    var ka = key(a), kb = key(b);
-    for (var i = 0; i < Math.max(ka.length, kb.length); i++) {
-      if ((ka[i] || 0) !== (kb[i] || 0)) return (ka[i] || 0) - (kb[i] || 0);
-    }
-    return 0;
-  }
-  var refs = Object.keys(all).sort(order);
+  // (in the order of status.json: trunk, then the most recent first)
+  var refs = Object.keys(all);
 
   var STATES = {
     verified: { mark: "✔", title: "VERIFIED" },

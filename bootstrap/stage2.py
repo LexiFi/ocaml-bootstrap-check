@@ -1,6 +1,5 @@
-"""Step 22: the stage 1 compiler bootstraps the compiler, as the OCaml
-build does it (make bootstrap), and we compare the result with the
-bootstrap compiler of the OCaml repository (boot/ocamlc, boot/ocamllex).
+"""The stage 1 compiler bootstraps the compiler, as the OCaml build does it
+(make bootstrap).
 
     python3 bootstrap/stage2.py [-j N]
 
@@ -19,24 +18,19 @@ ocaml/boot/ (verify.py compares them), the bootstrap binaries of the
 OCaml repository are reproduced from the sources, without using them.
 """
 
+import argparse
 import os
 import shutil
-import subprocess
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STAGE1 = os.path.join(ROOT, "bootstrap", "_build", "stage1")
-STAGE2 = os.path.join(ROOT, "bootstrap", "_build", "stage2")
-
-
-def run(cmd, **kwargs):
-    print("+ " + " ".join(cmd), flush=True)
-    return subprocess.run(cmd, cwd=STAGE2, **kwargs).returncode
+from common import JOBS, STAGE1, STAGE2, run
 
 
 def main(argv):
-    jobs = int(argv[2]) if argv[1:2] == ["-j"] else 8
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("-j", type=int, default=JOBS, dest="jobs")
+    args = parser.parse_args(argv[1:])
     if not os.path.exists(os.path.join(STAGE1, "lex", "ocamllex")):
         print("build stage 1 first: python3 bootstrap/stage1.py")
         return 1
@@ -48,7 +42,7 @@ def main(argv):
         shutil.copy(os.path.join(STAGE1, built),
                     os.path.join(STAGE2, "boot", tool))
     start = time.time()
-    status = run(["make", "-j%d" % jobs, "coreboot"])
+    status = run(["make", "-j%d" % args.jobs, "coreboot"], cwd=STAGE2)
     print("(%.0f s)" % (time.time() - start))
     return status
 

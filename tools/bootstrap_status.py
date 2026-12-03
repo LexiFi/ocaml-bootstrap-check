@@ -1,6 +1,6 @@
 """The status page of OCaml's bootstrap (see .github/workflows/
 bootstrap-status.yml): is boot/ocamlc on each branch of OCaml (trunk and
-the 5.x branches from 5.1) verified, i.e. rebuilt from the sources by
+the release branches from 5.1) verified, i.e. rebuilt from the sources by
 bootstrap/verify.py?
 
     python3 tools/bootstrap_status.py plan --upstream DIR --site DIR
@@ -8,7 +8,7 @@ bootstrap/verify.py?
 
 DIR (upstream): a clone of OCaml (with its branches, origin/*); DIR
 (site): the published site (possibly empty); LIST: the branches to look
-at, separated by commas (default: trunk and every 5.x branch of the
+at, separated by commas (default: trunk and every release branch of the
 clone, from 5.1). Prints, as `key=value` lines (for $GITHUB_OUTPUT):
 `plan`, a JSON list with, for each branch, `ref`, `head` (its commit),
 `commit` (the commit to check: the last one of the branch that changed
@@ -18,14 +18,15 @@ that could not verify it, or --force); `matrix`, the branches to check (those wi
 `run`), as a JSON list.
 
     python3 tools/bootstrap_status.py publish --site DIR --out DIR
-            --upstream DIR --plan FILE [--checking] [--results DIR]
+            --plan FILE [--upstream DIR --checking] [--results DIR]
             [--run-url URL] [--repository R]
 
 Makes the site in --out from the published one (--site): status.json,
 history.json, badge.json (all branches) and badges/BRANCH.json (for
 shields.io), logs/. The page, index.html, is that of --site (it loads
 status.json and history.json): only `render` changes it. FILE: the plan (above).
-With --checking, the branches of the plan to check are being checked.
+With --checking, the branches of the plan to check are being checked
+(--upstream: the clone, for their commits).
 Otherwise, the results are in DIR/BRANCH/result.json and verify.log
 (written by verify.py); a branch to check without a result is
 unverified (the check did not finish). For the other branches, only the
@@ -55,12 +56,11 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMPLATE = os.path.join(ROOT, "site", "index.html")
-# The branches looked at (besides trunk): 5.x from 5.1. (5.0 needed code
-# of its own, and its C runtime does not compile as C23, the default of
-# GCC 15: it is end-of-life, and was dropped.)
-BRANCH = re.compile(r"5\.([1-9]\d*)")
-# The branch of the single-branch status.json, before there were several
-OLD_REF = "5.5"
+# The branches looked at (besides trunk): MAJOR.MINOR from OLDEST. (5.0
+# needed code of its own, and its C runtime does not compile as C23, the
+# default of GCC 15: it is end-of-life, and was dropped.)
+BRANCH = re.compile(r"(\d+)\.(\d+)")
+OLDEST = (5, 1)
 
 
 def git(repo, *args):
@@ -85,12 +85,6 @@ def checker_commit():
     return git(ROOT, "rev-parse", "HEAD")
 
 
-def checker_commit_of(status):
-    """The commit of this repository that made a status (camlpyrun_commit
-    in those made before camlpyrun and byterun were removed)."""
-    return status.get("checker_commit", status.get("camlpyrun_commit"))
-
-
 def branch_key(ref):
     """trunk first, then the most recent version first."""
     if ref == "trunk":
@@ -100,7 +94,7 @@ def branch_key(ref):
 
 
 def branches(upstream):
-    """trunk and the 5.x branches of the clone."""
+    """trunk and the release branches of the clone (see BRANCH)."""
     refs = git(upstream, "for-each-ref", "--format=%(refname:short)",
                "refs/remotes/origin").split()
     names = [r[len("origin/"):] for r in refs if r.startswith("origin/")]
@@ -108,19 +102,15 @@ def branches(upstream):
 
 
 def supported(ref):
-    return ref == "trunk" or BRANCH.fullmatch(ref) is not None
+    m = BRANCH.fullmatch(ref or "")
+    return ref == "trunk" or (m is not None
+                              and tuple(map(int, m.groups())) >= OLDEST)
 
 
 def load_status(site):
-    """status.json and history.json of the site (those written for a
-    single branch are read as that of OLD_REF)."""
-    status = load(os.path.join(site, "status.json"), {})
+    """status.json and history.json of the site."""
+    status = load(os.path.join(site, "status.json"), {"branches": {}})
     history = load(os.path.join(site, "history.json"), [])
-    if "branches" not in status:
-        ref = status.get("ref") or OLD_REF
-        status = {"branches": {ref: status} if status.get("state") else {}}
-        for h in history:
-            h.setdefault("ref", ref)
     # (branches no longer looked at)
     status["branches"] = {ref: s for ref, s in status["branches"].items()
                           if supported(ref)}
@@ -142,7 +132,7 @@ def plan(upstream, site, refs=None, commit=None, force=False):
         run = (force or s.get("commit") != check
                or s.get("state") in (None, "checking")
                or (s.get("state") == "unverified"
-                   and checker_commit_of(s) != checker_commit()))
+                   and s.get("checker_commit") != checker_commit()))
         result.append({"ref": ref, "head": head, "commit": check,
                        "run": run})
     return result
@@ -198,8 +188,8 @@ HISTORY_KEYS = ("ref", "state", "commit", "commit_date", "commit_subject",
                 "version_from_binary")
 
 
-def publish(site, out, upstream, plan_file, checking=False, results=None,
-            run_url=None, repository=None):
+def publish(site, out, plan_file, upstream=None, checking=False,
+            results=None, run_url=None, repository=None):
     status, history = load_status(site)
     entries = load(plan_file, None)
     if entries is None:
@@ -268,11 +258,6 @@ def start(site, out):
                         os.path.join(out, "logs", name))
 
 
-# In the page (site/index.html), which loads its data (status.json,
-# history.json): a page without it embedded its data
-LOADS_DATA = "<!-- loads status.json -->"
-
-
 def write(out, status, history):
     """The data: status.json, history.json, the badges."""
     with open(os.path.join(out, "status.json"), "w") as f:
@@ -300,16 +285,10 @@ def write_page(out, repository=None):
 
 
 def keep_page(site, out, repository=None):
-    """index.html of `site` (deployed by `render`), unless there is none
-    or it is an older one, which embedded its data."""
-    try:
-        with open(os.path.join(site, "index.html")) as f:
-            page = f.read()
-    except OSError:
-        page = ""
-    if LOADS_DATA in page:
-        with open(os.path.join(out, "index.html"), "w") as f:
-            f.write(page)
+    """index.html of `site` (deployed by `render`), if there is one."""
+    page = os.path.join(site, "index.html")
+    if os.path.exists(page):
+        shutil.copy(page, os.path.join(out, "index.html"))
     else:
         write_page(out, repository)
 
@@ -341,9 +320,10 @@ def main(argv):
     elif command == "render":
         render(options["site"], options["out"], options.get("repository"))
     else:
-        publish(options["site"], options["out"], options["upstream"],
-                options["plan"], "checking" in flags, options.get("results"),
-                options.get("run_url"), options.get("repository"))
+        publish(options["site"], options["out"], options["plan"],
+                options.get("upstream"), "checking" in flags,
+                options.get("results"), options.get("run_url"),
+                options.get("repository"))
     return 0
 
 

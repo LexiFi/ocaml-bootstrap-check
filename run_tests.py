@@ -20,7 +20,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.join(ROOT, "tests")
-INTERPRETER = os.path.join(ROOT, "interpreter", "target", "release", "interpreter")
+sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
+from common import INTERPRETER  # noqa: E402
 
 
 def program_tests(pattern=""):

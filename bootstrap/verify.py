@@ -9,8 +9,10 @@ what `make bootstrap` makes from the sources of that commit, i.e. the last
 commit that changed boot/ocamlc (on trunk, the sources usually change
 after that, until the next bootstrap). The steps, from scratch:
 
-  configure   ocaml/: ./configure (without zstd), and the C programs that
-              are needed: runtime/primitives (a list), yacc/ocamlyacc
+  configure   the files of the commit, configured, in bootstrap/_build
+              (ocaml/ is only read), and the C programs that are needed:
+              runtime/primitives (a list), yacc/ocamlyacc
+              (bootstrap/configure.py)
   interpreter build the interpreter (interpreter/, with cargo: on the
               PATH, or in ~/.cargo/bin)
   ocamllex    bootstrap ocamllex from its sources (bootstrap/ocamllex.py)
@@ -32,7 +34,7 @@ The result (also written as JSON with --json) is one of:
 The exit status is 0 unless something went wrong in this script itself.
 """
 
-import datetime
+import argparse
 import hashlib
 import json
 import os
@@ -41,21 +43,7 @@ import subprocess
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
-
-import bootversion  # noqa: E402
-OCAML = os.path.join(ROOT, "ocaml")
-BUILD = os.path.join(ROOT, "bootstrap", "_build")
-STAGE2 = os.path.join(BUILD, "stage2")
-CONFIGURE = ["--disable-native-compiler", "--disable-ocamldoc",
-             "--disable-debugger", "--without-zstd"]
-TOOLS = ("ocamlc", "ocamllex")
-
-
-def git(*args):
-    return subprocess.run(["git", "-C", OCAML] + list(args), check=True,
-                          capture_output=True, text=True).stdout.strip()
+from common import BUILD, JOBS, OCAML, ROOT, STAGE1, STAGE2, TOOLS, git, now
 
 
 def sha256(path):
@@ -63,25 +51,26 @@ def sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def now():
-    return datetime.datetime.now(datetime.timezone.utc).strftime(
-        "%Y-%m-%dT%H:%M:%SZ")
+def committed_sha256(tool):
+    """The sha256 of boot/TOOL in the commit of ocaml/."""
+    blob = subprocess.run(["git", "-C", OCAML, "show", "HEAD:boot/" + tool],
+                          check=True, capture_output=True).stdout
+    return hashlib.sha256(blob).hexdigest()
 
 
 def steps(jobs):
     """(name, command, directory) of each step."""
     python = sys.executable
     cargo = shutil.which("cargo") or os.path.expanduser("~/.cargo/bin/cargo")
+    j = ["-j", str(jobs)]
     return [
-        ("configure", ["sh", "-c", "./configure -q %s && make -j%d "
-                       "runtime/primitives yacc/ocamlyacc"
-                       % (" ".join(CONFIGURE), jobs)], OCAML),
+        ("configure", [python, "bootstrap/configure.py"] + j, ROOT),
         ("interpreter", [cargo, "build", "--release", "--quiet"],
          os.path.join(ROOT, "interpreter")),
         ("ocamllex", [python, "bootstrap/ocamllex.py"], ROOT),
         ("prepare", [python, "bootstrap/ocamlc.py", "prepare"], ROOT),
-        ("stage1", [python, "bootstrap/stage1.py", "-j", str(jobs)], ROOT),
-        ("stage2", [python, "bootstrap/stage2.py", "-j", str(jobs)], ROOT),
+        ("stage1", [python, "bootstrap/stage1.py"] + j, ROOT),
+        ("stage2", [python, "bootstrap/stage2.py"] + j, ROOT),
     ]
 
 
@@ -110,22 +99,18 @@ def run_step(name, command, cwd, log):
 
 def verify(jobs, log):
     result = {
-        "commit": git("rev-parse", "HEAD"),
-        "commit_date": git("log", "-1", "--format=%cI"),
-        "commit_subject": git("log", "-1", "--format=%s"),
-        "boot": {tool: {"blob": git("rev-parse", "HEAD:boot/" + tool)}
+        "commit": git(OCAML, "rev-parse", "HEAD"),
+        "commit_date": git(OCAML, "log", "-1", "--format=%cI"),
+        "commit_subject": git(OCAML, "log", "-1", "--format=%s"),
+        "boot": {tool: {"blob": git(OCAML, "rev-parse", "HEAD:boot/" + tool)}
                  for tool in TOOLS},
-        "checker_commit": subprocess.run(
-            ["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True,
-            text=True).stdout.strip(),
+        "checker_commit": git(ROOT, "rev-parse", "HEAD"),
         "python": sys.version.split()[0],
         "started": now(),
         "steps": {},
     }
-    if git("status", "--porcelain", "--untracked-files=no", "--", "boot"):
-        raise SystemExit("ocaml/boot/ has local changes")
     # From scratch (what earlier runs built is for other sources)
-    for d in ("ocamllex", "stage1", "stage2"):
+    for d in ("src", "ocamllex", "stage1", "stage2"):
         shutil.rmtree(os.path.join(BUILD, d), ignore_errors=True)
     for name, command, cwd in steps(jobs):
         status, duration, tail = run_step(name, command, cwd, log)
@@ -136,15 +121,15 @@ def verify(jobs, log):
             break
     # The version inside boot/ocamlc, if not that of the sources (stage1.py
     # then builds with it; see bootstrap/bootversion.py)
-    version = bootversion.version_of(os.path.join(OCAML, "boot", "ocamlc"))
-    if version is not None and version != git("show", "HEAD:VERSION").split(
-            "\n")[0].strip():
-        result["version_from_binary"] = version
+    version_file = os.path.join(STAGE1, "VERSION_FROM_BINARY")
+    if os.path.exists(version_file):
+        with open(version_file) as f:
+            result["version_from_binary"] = f.read()
     if "failed_step" not in result:
         identical = True
         for tool in TOOLS:
             ours = sha256(os.path.join(STAGE2, "boot", tool))
-            theirs = sha256(os.path.join(OCAML, "boot", tool))
+            theirs = committed_sha256(tool)
             result["boot"][tool].update(sha256=theirs, rebuilt_sha256=ours,
                                         identical=ours == theirs)
             identical = identical and ours == theirs
@@ -154,24 +139,17 @@ def verify(jobs, log):
 
 
 def main(argv):
-    args = argv[1:]
-    jobs, json_file, log_file = 8, None, os.devnull
-    while args:
-        option = args.pop(0)
-        if option == "-j" and args:
-            jobs = int(args.pop(0))
-        elif option == "--json" and args:
-            json_file = args.pop(0)
-        elif option == "--log" and args:
-            log_file = args.pop(0)
-        else:
-            print(__doc__)
-            return 2
-    with open(log_file, "w") as log:
-        result = verify(jobs, log)
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("-j", type=int, default=JOBS, dest="jobs")
+    parser.add_argument("--json", help="write the result there")
+    parser.add_argument("--log", default=os.devnull,
+                        help="write the output of the steps there")
+    args = parser.parse_args(argv[1:])
+    with open(args.log, "w") as log:
+        result = verify(args.jobs, log)
     print("==== result: %s" % result["state"])
-    if json_file:
-        with open(json_file, "w") as f:
+    if args.json:
+        with open(args.json, "w") as f:
             json.dump(result, f, indent=2)
     return 0
 

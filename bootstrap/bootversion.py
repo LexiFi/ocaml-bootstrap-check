@@ -25,10 +25,7 @@ import re
 import subprocess
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-
-import interpreter  # noqa: E402
+from common import INTERPRETER, ROOT
 
 VERSION = re.compile(rb"(\d+)\.(\d+)\.(\d+)(?:([+~])(.*))?")
 
@@ -38,8 +35,8 @@ def version_of(path):
     `path` (Sys.ocaml_version: the only string there that is a whole
     version), or None if there is not exactly one."""
     out = subprocess.run(
-        interpreter.command() + [os.path.join(HERE, "bootversion.ml"), "--",
-                                 os.path.abspath(path)],
+        [INTERPRETER, os.path.join(ROOT, "bootstrap", "bootversion.ml"),
+         "--", os.path.abspath(path)],
         check=True, capture_output=True, text=True).stdout.strip()
     return out or None
 
@@ -56,7 +53,7 @@ def set_sys_ml(path, version):
     development = "true" if prefix == "+" and extra.startswith("dev") \
         else "false"
     with open(path) as f:
-        text = f.read()
+        text = original = f.read()
     replacements = [
         (r'let ocaml_version = "[^"]*"', 'let ocaml_version = "%s"' % version),
         (r"let development_version = \w+",
@@ -70,8 +67,9 @@ def set_sys_ml(path, version):
         text, n = re.subn(pattern, lambda _: replacement, text)
         if n != 1:
             raise SystemExit("%s: %r found %d times" % (path, pattern, n))
-    with open(path, "w") as f:
-        f.write(text)
+    if text != original:        # (else make would rebuild the library)
+        with open(path, "w") as f:
+            f.write(text)
 
 
 if __name__ == "__main__":

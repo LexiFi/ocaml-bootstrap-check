@@ -1,9 +1,9 @@
 # The status page of OCaml's bootstrap, on GitHub Pages (branch gh-pages):
-# is boot/ocamlc on each branch of OCaml (trunk and the 5.x branches from 5.1)
-# verified, i.e. rebuilt from its sources by an OCaml interpreter written
+# is boot/ocamlc on each branch of OCaml (trunk and the release branches
+# from 5.1) verified, i.e. rebuilt from its sources by an OCaml interpreter written
 # in Rust (interpreter/, bootstrap/verify.py)? See tools/bootstrap_status.py.
 #
-# Every hour, this looks at the branches (a new 5.x branch is picked up
+# Every hour, this looks at the branches (a new release branch is picked up
 # when it appears). For each one whose last commit that changed
 # boot/ocamlc is not the one checked already (or whose check could not be
 # made by an older version of this checker), a job checks it (a few
@@ -26,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       branches:
-        description: "Branches of OCaml to look at, separated by commas (default: trunk and every 5.x from 5.1)"
+        description: "Branches of OCaml to look at, separated by commas (default: trunk and every release branch from 5.1)"
         required: false
         default: ""
       commit:
@@ -60,18 +60,8 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
       - name: Fetch the published site
-        run: |
-          if git fetch --depth=1 origin gh-pages; then
-            git worktree add --detach published FETCH_HEAD
-          else
-            mkdir published
-          fi
+        run: tools/fetch_site.sh published
 
       - name: Fetch OCaml
         run: git clone --quiet --filter=blob:none --no-checkout https://github.com/ocaml/ocaml.git ocaml
@@ -110,11 +100,6 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
       - name: Set up Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
@@ -126,7 +111,7 @@ jobs:
       - name: Verify
         run: |
           mkdir -p "results/${{ matrix.ref }}"
-          python3 bootstrap/verify.py -j 8 --json "results/${{ matrix.ref }}/result.json" \
+          python3 bootstrap/verify.py --json "results/${{ matrix.ref }}/result.json" \
             --log "results/${{ matrix.ref }}/verify.log"
 
       - name: Upload the result
@@ -152,21 +137,8 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
       - name: Fetch the published site
-        run: |
-          if git fetch --depth=1 origin gh-pages; then
-            git worktree add --detach published FETCH_HEAD
-          else
-            mkdir published
-          fi
-
-      - name: Fetch OCaml
-        run: git clone --quiet --filter=blob:none --no-checkout https://github.com/ocaml/ocaml.git ocaml
+        run: tools/fetch_site.sh published
 
       - name: Download the results
         if: needs.plan.outputs.matrix != '[]'
@@ -184,6 +156,6 @@ jobs:
           # (a branch to check without a result: unverified, the check did
           # not finish)
           python3 tools/bootstrap_status.py publish --site published --out site-out \
-            --upstream ocaml --plan plan.json --results results \
+            --plan plan.json --results results \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           tools/push_site.sh site-out

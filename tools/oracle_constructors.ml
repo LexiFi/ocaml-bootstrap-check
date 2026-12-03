@@ -1,6 +1,6 @@
 (* Development tool (an oracle, not part of the bootstrap): for each use
    of a constructor in the given .cmt files (from the reference build,
-   ocaml_ref/, compiled with -bin-annot), print the type the type checker
+   bootstrap/_build/reference, see bootstrap/stage1.py), print the type the type checker
    resolved it to, in the format of bootstrap/hints/5.5.txt:
 
      FILE:LINE:COLUMN NAME UNIT.TYPE TAG/ARITY

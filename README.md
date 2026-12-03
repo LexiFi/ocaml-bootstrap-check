@@ -47,7 +47,8 @@ from the sources, and compares them with those of the commit. The result
 is `verified`, `mismatch`, or `unverified` if a step failed (e.g. the interpreter
 could not get through the sources). For a branch, check the last commit
 that changed `boot/ocamlc` (on trunk, the sources usually change after
-it, until the next bootstrap). The largest file, `parsing/parser.ml`,
+it, until the next bootstrap). `ocaml/` is only read: the build happens
+in copies of its commit, in `bootstrap/_build/`. The largest file, `parsing/parser.ml`,
 needs about 3 GB of memory.
 
 ## Status page
@@ -58,7 +59,7 @@ needs about 3 GB of memory.
 
 The workflow `.github/workflows/bootstrap-status.yml` checks, every hour,
 whether the last commit that changed `boot/ocamlc` on each branch of OCaml
-(trunk and the 5.x branches from 5.1, one job per branch to check) is verified,
+(trunk and the release branches from 5.1, one job per branch to check) is verified,
 and publishes the results on GitHub Pages (branch `gh-pages`).
 `badge.json` is the badge of all the branches together,
 `badges/BRANCH.json` that of one branch. To set it up on a fork:
@@ -88,15 +89,13 @@ real OCaml's, and checks its parser (see `interpreter/README.md`).
 
 Some development tools compare the interpreter with the real OCaml compiler:
 `tools/bench_ocamlc.py`, the oracle for disambiguation hints
-(`tools/oracle_constructors.ml`), and `bootstrap/stage1.py` when
-debugging. They use a normal build of OCaml in `ocaml_ref/` (ignored by
-git), which is never part of a check:
+(`tools/oracle_constructors.ml`, on the `.cmt` files), and
+`bootstrap/stage1.py` (which compares its outputs with it). They use the
+reference build: the same sources, configured the same way, built by the
+real `boot/ocamlc`, in `bootstrap/_build/reference`. It is never part of a
+check:
 
-    git clone --depth 1 --branch 5.5.2 https://github.com/ocaml/ocaml.git ocaml_ref
-    (cd ocaml_ref && ./configure --without-zstd && make)
-
-(Without zstd, as the bootstrap configures OCaml, so that the outputs can be
-compared byte for byte.)
+    python3 bootstrap/configure.py && python3 bootstrap/stage1.py reference
 
 ## History
 
