@@ -29,6 +29,15 @@ The core of the runtime, the parts that must give exactly OCaml's results:
 | `src/output.rs` | `runtime/extern.c` | `output_value` (Marshal) |
 | `src/input.rs` | `runtime/intern.c` | `input_value` |
 | `src/custom.rs` | `runtime/ints.c` | `Int32`, `Int64`, `Nativeint` |
+| `src/ints.rs` | `runtime/ints.c` | `int_of_string`, `Printf`'s `%d`, `%x`... |
+| `src/floats.rs` | `runtime/floats.c` | `float_of_string`, `Printf`'s `%f`, `%e`, `%g`, `%h`, `frexp`... |
+| `src/printf.rs` | glibc's `printf` | one conversion, as `caml_alloc_sprintf` formats it |
+
+The runtime formats numbers with C's `printf`, so `src/printf.rs`
+re-implements glibc's: floats are converted exactly and rounded half to
+even, as glibc does, down to its quirks (`"%#g"` of 999999.5 is
+`"1.e+06"`). `strtod` is emulated on top of Rust's parser of decimal
+floats, which is correctly rounded as glibc's is.
 
 Compressed marshalled data is not supported, as by an OCaml built without
 zstd (which the bootstrap configures).
@@ -46,7 +55,13 @@ OCaml (5.5.2):
 
     ocaml tests/oracle.ml tests/data
 
-and
+`tests/oracle_format.ml` does the same for the formatting and parsing of
+numbers: integers of the four types in formats with every flag, width,
+precision and length, floats (at the bounds, and random bits) in 45
+formats and in hexadecimal, conversions of floats to integers, `frexp`,
+`modf`, `Float.succ`, and `int_of_string`, `Int32.of_string`... and
+`float_of_string` on 161 strings, ill-formed ones included: 19,455
+results, all identical. And
 
     cargo run --release --bin marshal_roundtrip FILE...
 
@@ -58,9 +73,8 @@ in half a second.
 
 ## Plan
 
-1. The rest of the runtime that the compiler uses: integer and float
-   formatting and parsing (`printf`'s behavior, without `printf`), strings
-   and bytes, arrays, channels, `Sys`, the lexing and parsing engines,
+1. The rest of the runtime that the compiler uses: strings and bytes,
+   arrays, channels, `Sys`, the lexing and parsing engines,
    `Obj`, lazy values, MD5. Each tested against the real OCaml, as above.
 2. The lexer and the parser, checked against camlpyrun's syntax-tree dumps
    (`byterun/compare_parser.py`).

@@ -16,14 +16,20 @@
 //!   hash.rs     Hashtbl.hash (runtime/hash.c)
 //!   output.rs   output_value (runtime/extern.c)
 //!   input.rs    input_value (runtime/intern.c)
+//!   printf.rs   C's printf, for one integer or float conversion (glibc's)
+//!   ints.rs     int_of_string, Printf's %d... (runtime/ints.c)
+//!   floats.rs   float_of_string, Printf's %f %e %g %h (runtime/floats.c)
 
 #![forbid(unsafe_code)]
 
 pub mod compare;
 pub mod custom;
 pub mod fail;
+pub mod floats;
 pub mod hash;
 pub mod heap;
 pub mod input;
+pub mod ints;
 pub mod output;
+pub mod printf;
 pub mod value;
