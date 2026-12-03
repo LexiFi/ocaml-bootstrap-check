@@ -213,16 +213,16 @@ fn is_blank(c: u8) -> bool {
     c == b' ' || c == b'\t' || c == 0x0c
 }
 fn is_symbolchar(c: u8) -> bool {
-    c != 0 && b"!$%&*+-./:<=>?@^|~".contains(&c)
+    b"!$%&*+-./:<=>?@^|~".contains(&c)
 }
 fn is_dotsymbolchar(c: u8) -> bool {
-    c != 0 && b"!$%&*+-/:=>?@^|".contains(&c)
+    b"!$%&*+-/:=>?@^|".contains(&c)
 }
 fn is_symbolchar_or_hash(c: u8) -> bool {
-    c != 0 && b"!$%&*+-./:<=>?@^|~#".contains(&c)
+    b"!$%&*+-./:<=>?@^|~#".contains(&c)
 }
 fn is_kwdopchar(c: u8) -> bool {
-    c != 0 && b"$&*+-/<=>@^|".contains(&c)
+    b"$&*+-/<=>@^|".contains(&c)
 }
 fn is_literal_modifier(c: u8) -> bool {
     (b'G'..=b'Z').contains(&c) || (b'g'..=b'z').contains(&c)
@@ -278,7 +278,7 @@ impl<'a> Lexer<'a> {
         self.bol = end;
     }
 
-    // -- Scanning functions (the regular expressions of lexer.py) --
+    // -- Scanning functions (the regular expressions of lexer.mll) --
 
     /// NEWLINE: \r*\n
     fn match_newline(&self, mut pos: usize) -> Option<usize> {
@@ -554,8 +554,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_symbol(&mut self, start: usize, line: i64, bol: usize) -> Res<Token> {
-        // The symbol patterns of lexer.py (SYMBOL_PATTERNS), in the order
-        // of lexer.mll; the longest match wins, the first one listed wins
+        // The symbol patterns, in the order of lexer.mll; the longest match wins, the first one listed wins
         // ties: (end, kind, value start, value end, raw label)
         let mut best: Option<(usize, Kind, usize, usize, bool)> = None;
         let mut consider = |m: Option<(usize, usize, usize)>, kind: Kind, raw: bool| {
@@ -1244,8 +1243,7 @@ fn starts_identifier(c: u8) -> bool {
     is_identstart(c) || c >= 0xc0
 }
 
-/// Is the UTF-8 sequence valid, as Python's decoder says? Its first code
-/// point.
+/// Is the UTF-8 sequence valid? Its first code point.
 fn valid_utf8_first(s: &[u8]) -> Option<u32> {
     std::str::from_utf8(s).ok().and_then(|s| s.chars().next()).map(|c| c as u32)
 }

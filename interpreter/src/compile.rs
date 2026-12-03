@@ -59,11 +59,9 @@ use crate::env::*;
 use crate::runtime::fail::{Fail, Res};
 use crate::runtime::hash::hash_variant;
 use crate::interp::*;
-use crate::modules::Module;
 use crate::translprim::Special;
 use crate::runtime::mlvalues::{Value, tag};
 
-pub use crate::disambiguate::Resolved;
 
 const NONE: Value = Value::of_int(0);
 
@@ -329,11 +327,6 @@ fn module_env(sc: &Rc<Scope>, mexpr: &ModExpr) -> ModuleEnv {
         s = x.next.as_ref();
     }
     ModuleEnv { env, entries }
-}
-
-/// The location of a pattern.
-fn pattern_loc(p: &Pat) -> Option<&Loc> {
-    p.loc.as_ref()
 }
 
 // -- Compiled code ----------------------------------------------------------------------------
@@ -1315,7 +1308,7 @@ impl Interp {
             s = inner;
             let failure_loc = match loc {
                 Some(l) if n == 1 => l.cloned(),
-                _ => pattern_loc(&b.pat).cloned(),
+                _ => b.pat.loc.clone(),
             };
             pbs.push(PatternBinding { value, matcher, post, failure_loc });
         }
@@ -1668,7 +1661,7 @@ impl Interp {
             }
             let env = self.get_env(base, b.env);
             if !self.matches(&b.matcher, v, base, &env, None)? {
-                return Err(self.location_exn(Predefined::MatchFailure, pattern_loc(b.pat)));
+                return Err(self.location_exn(Predefined::MatchFailure, b.pat.loc.as_ref()));
             }
             if let Some(p) = &b.post {
                 self.run_post(p, base, &env);
@@ -3184,8 +3177,3 @@ impl Interp {
 /// nearly used up (its size, minus this margin), they raise
 /// Stack_overflow.
 pub const STACK_MARGIN: usize = 16 << 20;
-
-/// (for modules.rs)
-pub fn is_module_value(_: &Module) -> bool {
-    true
-}

@@ -95,7 +95,7 @@ fn binary_operator(k: Kind) -> Option<(i32, bool)> {
     })
 }
 
-/// Tokens that are operators (OPERATOR_NAMES in parser.py): Some with the
+/// Tokens that are operators: Some with the
 /// name of the identifier they stand for, or None for those whose value is
 /// their name (INFIXOP0...); and not an operator at all: Err.
 fn operator_token_name(k: Kind) -> Result<Option<&'static str>, ()> {
@@ -341,7 +341,8 @@ fn make_pvar(name: Name, loc: Option<Loc>) -> Pat {
     pat(PatDesc::PVar { name, annot: None }, loc)
 }
 
-/// (syntax.py: PConstruct.where is its loc when it is made)
+/// (PConstruct.where_ is its location when it is made: relocate_pattern
+/// changes the location of the pattern only)
 fn make_pconstruct(name: Name, arg: Option<Pat>, loc: Option<Loc>) -> Pat {
     let desc =
         PatDesc::PConstruct { name, arg: arg.map(Box::new), siblings: Siblings::None, annot: None, where_: loc.clone() };
@@ -431,7 +432,7 @@ impl Parser {
 
     /// Give an expression in parentheses (or begin ... end) the location
     /// of the parentheses, from `opening` to the closing one, the token
-    /// just read (see syntax.py): for an identifier, its start and end
+    /// just read: for an identifier, its start and end
     /// columns (__LOC__ and the like), otherwise its start.
     fn relocate(&self, mut e: Expr, opening: &Token) -> Expr {
         let closing = &self.tokens[self.pos - 1];
@@ -2620,7 +2621,7 @@ fn operator_name(tok: &Token) -> Name {
     }
 }
 
-/// wrap(n, nbits) of values.py: the signed `nbits`-bit integer equal to n
+/// The signed `nbits`-bit integer equal to n
 /// modulo 2^nbits, from the 64 bits of n (two's complement).
 fn wrap(n: u64, nbits: u32) -> i64 {
     if nbits == 64 {
@@ -2681,7 +2682,7 @@ fn unary_operator(k: Kind, arg: Expr) -> Expr {
 
 // -- Literals --
 
-/// The runtime's parse_intnat (runtime/ints.c), as in values.py: optional
+/// The runtime's parse_intnat (runtime/ints.c): optional
 /// sign, optional 0x/0o/0b/0u prefix, digits and underscores. Decimal
 /// numbers must fit in a signed `nbits`-bit integer; the others in an
 /// unsigned one.
@@ -2856,7 +2857,7 @@ fn record_siblings(cases: &mut [Case]) {
 }
 
 /// The constructors at the top of the cases of an exception handler are
-/// exceptions (see S.EXCEPTION).
+/// exceptions (Siblings::Exception).
 fn mark_exception_cases(cases: &mut [Case]) {
     for c in cases {
         let mut top = vec![];

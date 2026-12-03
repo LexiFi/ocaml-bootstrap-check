@@ -136,7 +136,7 @@ pub struct Pat {
 }
 
 /// The constructors of the other cases of a match, for a constructor
-/// pattern at the top of a case (see PConstruct in syntax.py).
+/// pattern at the top of a case (see disambiguate.rs).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Siblings {
     None,

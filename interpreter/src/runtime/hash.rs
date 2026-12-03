@@ -6,7 +6,7 @@
 use crate::runtime::alloc::Heap;
 use crate::runtime::mlvalues::{Value, closinfo, header, tag};
 
-fn mix(mut h: u32, mut d: u32) -> u32 {
+pub fn mix(mut h: u32, mut d: u32) -> u32 {
     d = d.wrapping_mul(0xcc9e2d51);
     d = d.rotate_left(15);
     d = d.wrapping_mul(0x1b873593);
@@ -22,10 +22,6 @@ fn final_mix(mut h: u32) -> u32 {
     h = h.wrapping_mul(0xc2b2ae35);
     h ^= h >> 16;
     h
-}
-
-pub fn mix_uint32(h: u32, d: u32) -> u32 {
-    mix(h, d)
 }
 
 /// Mix a native integer: its low 32 bits if it is in [-2^31, 2^31-1], so
@@ -135,7 +131,7 @@ pub fn hash(heap: &Heap, count: i64, limit: i64, seed: i64, obj: Value) -> i64 {
                     // Mix in the offset, to distinguish functions of the
                     // same recursive definition
                     let offset = 8 * heap.wosize(v) as u64;
-                    h = mix_uint32(h, offset as u32);
+                    h = mix(h, offset as u32);
                     v = Value(v.0 - offset);
                     continue 'again;
                 }
@@ -157,14 +153,14 @@ pub fn hash(heap: &Heap, count: i64, limit: i64, seed: i64, obj: Value) -> i64 {
                 tag::CUSTOM => {
                     // Only the low 32 bits of the custom hash
                     let n = heap.custom_ops(v).hash(heap, v) as u32;
-                    h = mix_uint32(h, n);
+                    h = mix(h, n);
                     num -= 1;
                 }
                 tag::CLOSURE => {
                     let len = heap.wosize(v);
                     let startenv = closinfo::start_env(heap.raw_field(v, 1)) as usize;
                     // Mix in the tag and size, but do not count it in num
-                    h = mix_uint32(h, heap.header(v) as u32);
+                    h = mix(h, heap.header(v) as u32);
                     // Mix the code pointers, closure info and infix headers
                     let mut i = 0;
                     while i < startenv {
@@ -184,7 +180,7 @@ pub fn hash(heap: &Heap, count: i64, limit: i64, seed: i64, obj: Value) -> i64 {
                 }
                 _ => {
                     // Mix in the tag and size, but do not count it in num
-                    h = mix_uint32(h, header::make(heap.wosize(v) as u64, heap.tag(v)) as u32);
+                    h = mix(h, header::make(heap.wosize(v) as u64, heap.tag(v)) as u32);
                     // The fields, into the queue, up to size sz
                     let len = heap.wosize(v);
                     let mut i = 0;

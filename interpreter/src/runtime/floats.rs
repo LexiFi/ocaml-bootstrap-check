@@ -2,14 +2,8 @@
 //! and %h, and the float primitives that are not arithmetic).
 
 use crate::runtime::fail::{Res, failwith};
-use crate::runtime::printf;
 
 pub use crate::runtime::ffi::{cbrt, frexp, ldexp, modf, nextafter};
-
-/// caml_format_float
-pub fn format_float(fmt: &[u8], d: f64) -> Res<Vec<u8>> {
-    printf::format_float(fmt, d)
-}
 
 /// caml_float_of_hex: the digits after "0x" (no sign); None if
 /// ill-formed.

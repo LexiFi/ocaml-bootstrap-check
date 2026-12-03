@@ -2,7 +2,7 @@
 //! OCaml's: tests/data/oracle_format.txt, written by tests/oracle_format.ml.
 
 use interpreter::runtime::fail::{Fail, Res};
-use interpreter::runtime::{floats, ints};
+use interpreter::runtime::{floats, ints, printf};
 
 fn unhex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
@@ -51,7 +51,7 @@ fn oracle_format() {
                 };
                 (result(hexed(r)), f[3])
             }
-            "float" => (result(hexed(floats::format_float(&unhex(f[1]), float(f[2])))), f[3]),
+            "float" => (result(hexed(printf::format_float(&unhex(f[1]), float(f[2])))), f[3]),
             "hex" => {
                 let s = floats::hexstring_of_float(float(f[1]), f[2].parse().unwrap(), f[3].parse().unwrap());
                 (result(Ok(hex(s.as_bytes()))), f[4])

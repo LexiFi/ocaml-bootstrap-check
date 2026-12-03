@@ -30,7 +30,7 @@ use crate::interp::{Interp, fatal};
 /// - FunctorSig: the module type of a functor: the signatures of its
 ///   parameter and its result (each possibly None: unrestricted).
 /// - Functor: see `Functor`.
-/// - Lazy (env.LazyModule): a module computed when first used.
+/// - Lazy: a module computed when first used.
 pub enum Module {
     Struct(Vars),
     Signature(Vars),

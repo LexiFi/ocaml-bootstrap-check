@@ -121,7 +121,7 @@ fn unit_file(unit: &[u8]) -> Option<Bytes> {
         return Some(f);
     }
     let rest = unit.strip_prefix(b"Stdlib__")?;
-    // (as Python's capitalize: the rest in lower case)
+    // (capitalized: the first letter in upper case, the rest in lower case)
     let mut name = rest.to_ascii_lowercase();
     if let Some(c) = name.first_mut() {
         *c = c.to_ascii_uppercase();
@@ -421,8 +421,7 @@ fn fits(u: &Use, x: &Constructor, exact: bool) -> bool {
     x.arity == arity || arity == -1 || (!exact && x.arity == 1)
 }
 
-/// The groups of candidates, in order (see the docstring of
-/// disambiguate.py).
+/// The groups of candidates, in order (see the module's documentation).
 #[derive(Clone, Copy)]
 enum Group {
     SameFile,
@@ -598,10 +597,6 @@ impl Resolved {
             applied_in: applied_in.cloned(),
             state: RefCell::new(ResolvedState::default()),
         }
-    }
-
-    pub fn name(&self) -> &Name {
-        &self.name
     }
 }
 

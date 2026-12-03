@@ -16,7 +16,7 @@ fn int(v: Value) -> i64 {
 }
 
 /// obj_tag: the tag of a block, 1000 for an integer.
-fn obj_tag(rt: &Runtime, v: Value) -> i64 {
+pub fn obj_tag(rt: &Runtime, v: Value) -> i64 {
     if v.is_int() { 1000 } else { rt.heap.tag(v) as i64 }
 }
 

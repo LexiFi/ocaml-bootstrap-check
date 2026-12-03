@@ -52,8 +52,6 @@ pub struct Flags {
     pub no_sharing: bool,
     pub closures: bool,
     pub compat_32: bool,
-    /// (Ignored, as by an OCaml without zstd: the bootstrap's.)
-    pub compressed: bool,
 }
 
 impl Flags {
@@ -66,7 +64,9 @@ impl Flags {
                 0 => flags.no_sharing = true,
                 1 => flags.closures = true,
                 2 => flags.compat_32 = true,
-                _ => flags.compressed = true,
+                // Compression: ignored, as by an OCaml without zstd (the
+                // bootstrap's)
+                _ => {}
             }
             l = heap.field(l, 1);
         }
@@ -323,8 +323,7 @@ impl State<'_> {
                 if !self.flags.no_sharing
                     && let Some(pos) = self.lookup_position(v) {
                         // #4056: absolute references compress better
-                        let d = if self.flags.compressed { pos } else { self.obj_counter - pos };
-                        self.extern_shared_reference(d);
+                        self.extern_shared_reference(self.obj_counter - pos);
                         break 'next_item;
                     }
                 // The contents of the object
@@ -420,9 +419,7 @@ impl State<'_> {
 }
 
 /// The header and the data of the marshalled v (extern_value).
-pub fn extern_value(heap: &Heap, v: Value, mut flags: Flags) -> Res<(Vec<u8>, Vec<u8>)> {
-    // Compression is off: OCaml without zstd
-    flags.compressed = false;
+pub fn extern_value(heap: &Heap, v: Value, flags: Flags) -> Res<(Vec<u8>, Vec<u8>)> {
     let mut s = State {
         heap,
         flags,

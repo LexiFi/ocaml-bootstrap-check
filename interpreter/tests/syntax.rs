@@ -131,15 +131,12 @@ fn stdlib() {
         let path = entry.unwrap().path();
         let name = path.to_str().unwrap().to_string();
         let file: Bytes = name.as_bytes().into();
-        let read = || std::fs::read(&path).unwrap();
-        let text = if name.ends_with(".ml") || name.ends_with(".mli") { read() } else { continue };
-        if name.ends_with(".ml") {
-            parse_implementation(&text, &file).unwrap_or_else(|e| panic!("{e}"));
-        } else if name.ends_with(".mli") {
-            parse_interface(&text, &file).unwrap_or_else(|e| panic!("{e}"));
-        } else {
-            continue;
-        }
+        let parse = match path.extension().and_then(|e| e.to_str()) {
+            Some("ml") => |t: &[u8], f: &Bytes| parse_implementation(t, f).map(drop),
+            Some("mli") => |t: &[u8], f: &Bytes| parse_interface(t, f).map(drop),
+            _ => continue,
+        };
+        parse(&std::fs::read(&path).unwrap(), &file).unwrap_or_else(|e| panic!("{e}"));
         n += 1;
     }
     assert!(n > 100, "{n} files");

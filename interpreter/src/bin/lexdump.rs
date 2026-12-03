@@ -20,16 +20,11 @@ fn escaped(s: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// Up to the first NUL, as C's %s prints.
-fn c_string(s: &[u8]) -> &[u8] {
-    &s[..s.iter().position(|&c| c == 0).unwrap_or(s.len())]
-}
-
 fn describe(t: &Token, positions: bool, given: &Bytes, out: &mut Vec<u8>) {
     if positions {
-        let file: &[u8] = if Rc::ptr_eq(&t.file, given) { b"-" } else { c_string(&t.file) };
+        let file: &[u8] = if Rc::ptr_eq(&t.file, given) { b"-" } else { &t.file };
         write!(out, "{}:{}-{} ", t.line, t.col, t.end_col).unwrap();
-        out.extend_from_slice(file);
+        escaped(file, out);
         write!(out, " {}", t.kind.name()).unwrap();
     } else {
         write!(out, "{}:{} {}", t.line, t.col, t.kind.name()).unwrap();
@@ -38,7 +33,7 @@ fn describe(t: &Token, positions: bool, given: &Bytes, out: &mut Vec<u8>) {
         match t.kind {
             Kind::INT | Kind::FLOAT => {
                 out.push(b' ');
-                out.extend_from_slice(c_string(text));
+                escaped(text, out);
                 out.push(b' ');
                 out.push(if t.modifier != 0 { t.modifier } else { b'-' });
             }
@@ -49,18 +44,18 @@ fn describe(t: &Token, positions: bool, given: &Bytes, out: &mut Vec<u8>) {
                     None => out.extend_from_slice(b" -"),
                     Some(d) => {
                         out.extend_from_slice(b" |");
-                        out.extend_from_slice(c_string(d));
+                        escaped(d, out);
                         out.push(b'|');
                     }
                 }
             }
             Kind::QUOTED_STRING_EXPR | Kind::QUOTED_STRING_ITEM => {
                 out.push(b' ');
-                out.extend_from_slice(c_string(t.ext.as_deref().unwrap()));
+                escaped(t.ext.as_deref().unwrap(), out);
                 out.push(b' ');
                 escaped(text, out);
                 out.extend_from_slice(b" |");
-                out.extend_from_slice(c_string(t.delim.as_deref().unwrap()));
+                escaped(t.delim.as_deref().unwrap(), out);
                 out.push(b'|');
             }
             _ => {

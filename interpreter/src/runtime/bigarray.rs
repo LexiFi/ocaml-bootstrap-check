@@ -355,18 +355,18 @@ pub fn hash(heap: &Heap, v: Value) -> i64 {
         CHAR | SINT8 | UINT8 => {
             num_elts = num_elts.min(256);
             for c in p[..num_elts].chunks(4) {
-                h = hash::mix_uint32(h, word(c) as u32);
+                h = hash::mix(h, word(c) as u32);
             }
         }
         SINT16 | UINT16 => {
             num_elts = num_elts.min(128);
             for c in p[..2 * num_elts].chunks(4) {
-                h = hash::mix_uint32(h, word(c) as u32);
+                h = hash::mix(h, word(c) as u32);
             }
         }
         INT32 => {
             for c in p.as_chunks::<4>().0.iter().take(64) {
-                h = hash::mix_uint32(h, word(c) as u32);
+                h = hash::mix(h, word(c) as u32);
             }
         }
         CAML_INT | NATIVE_INT => {

@@ -25,11 +25,11 @@ struct Item {
     size: usize,
 }
 
-/// > 0 if v1 is greater, 0 if equal, < 0 and > UNORDERED if less, and
-/// > UNORDERED if they cannot be compared. With `total`, NaN is equal to
-/// > itself and less than any other float (for `compare`); without, NaN is
-/// > unordered (for =, <...), and physically equal values are still compared
-/// > (a NaN is not equal to itself).
+/// The comparison: positive if v1 is greater, 0 if equal, negative and
+/// above UNORDERED if less, and UNORDERED if they cannot be compared. With
+/// `total`, NaN is equal to itself and less than any other float (for
+/// `compare`); without, NaN is unordered (for =, <...), and physically
+/// equal values are still compared (a NaN is not equal to itself).
 pub fn compare_val(heap: &Heap, mut v1: Value, mut v2: Value, total: bool) -> Res<i64> {
     let mut stack: Vec<Item> = Vec::new();
     'compare: loop {

@@ -94,23 +94,10 @@ impl Entry {
             _ => None,
         }
     }
-
-    pub fn same(&self, other: &Entry) -> bool {
-        match (self, other) {
-            (Entry::Null, Entry::Null) => true,
-            (Entry::Value(a), Entry::Value(b)) => a == b,
-            (Entry::Constructor(a), Entry::Constructor(b)) => Rc::ptr_eq(a, b),
-            (Entry::Field(a), Entry::Field(b)) => Rc::ptr_eq(a, b),
-            (Entry::Type(a), Entry::Type(b)) => Rc::ptr_eq(a, b),
-            (Entry::Module(a), Entry::Module(b)) => Rc::ptr_eq(a, b),
-            _ => false,
-        }
-    }
 }
 
-/// A table that remembers the order in which keys were added (as a
-/// Python dict). Small tables (most: an item of a structure binds one
-/// name) are searched in order.
+/// A table that remembers the order in which keys were added. Small tables
+/// (most: an item of a structure binds one name) are searched in order.
 #[derive(Default, Clone)]
 pub struct Table {
     entries: Vec<(Key, Entry)>,
@@ -156,19 +143,11 @@ impl Table {
         }
     }
 
-    /// All the entries of `from` (Python's update).
+    /// All the entries of `from` (replacing those of the same key).
     pub fn update(&mut self, from: &Table) {
         for (k, v) in &from.entries {
             self.set(k.clone(), v.clone());
         }
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
     }
 
     pub fn entries(&self) -> &[(Key, Entry)] {
@@ -310,7 +289,7 @@ pub fn short_name(name: &[u8]) -> &[u8] {
     }
 }
 
-/// A path without the extension of its file name (Python's splitext).
+/// A path without the extension of its file name.
 pub fn strip_extension(path: &[u8]) -> Bytes {
     let base = path.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1);
     let mut b = base;

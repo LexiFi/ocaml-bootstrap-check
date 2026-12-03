@@ -230,7 +230,7 @@ fn update_dummy(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 
 /// caml_update_dummy_lazy(dummy, newval)
 fn update_dummy_lazy(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let t = if a[1].is_int() { 1000 } else { rt.heap.tag(a[1]) as i64 };
+    let t = crate::runtime::obj::obj_tag(rt, a[1]);
     if t == tag::LAZY as i64 || t == tag::FORCING as i64 || t == tag::FORWARD as i64 {
         update_dummy(rt, a)
     } else {

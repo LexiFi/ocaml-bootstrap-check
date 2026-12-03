@@ -5,7 +5,7 @@
 use crate::runtime::fail::{Fail, Res, failwith};
 use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::Value;
-use crate::runtime::{compare, ffi, floats, hash, ints, intern, r#extern};
+use crate::runtime::{compare, ffi, floats, hash, ints, intern, printf, r#extern};
 
 fn int(v: Value) -> i64 {
     v.int()
@@ -315,7 +315,7 @@ macro_rules! float_test {
 
 const FLOATS: &[(&str, Prim)] = &[
     ("caml_format_float", |rt, a| {
-        let s = floats::format_float(rt.heap.bytes(a[0]), rt.double(a[1]))?;
+        let s = printf::format_float(rt.heap.bytes(a[0]), rt.double(a[1]))?;
         string(rt, &s)
     }),
     ("caml_hexstring_of_float", |rt, a| {
