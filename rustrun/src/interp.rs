@@ -1,7 +1,7 @@
 //! The interpreter's state, and the values it makes that are not plain
 //! data.
 //!
-//! Values are OCaml's own, in the runtime's heap (see value.rs):
+//! Values are OCaml's own, in the runtime's heap (see mlvalues.rs):
 //!
 //!   OCaml                      here
 //!   int, char, bool, unit      tagged integers
@@ -55,10 +55,10 @@ use std::rc::Rc;
 
 use crate::ast::{Bytes, Loc, Name};
 use crate::env::{Env, RecordType};
-use crate::fail::Fail;
+use crate::runtime::fail::Fail;
 use crate::modules::Module;
 use crate::runtime::Runtime;
-use crate::value::{Value, closinfo, tag};
+use crate::runtime::mlvalues::{Value, closinfo, tag};
 
 pub use crate::compile::{Compiled, FunCode, Shared};
 pub use crate::disambiguate::Resolved;

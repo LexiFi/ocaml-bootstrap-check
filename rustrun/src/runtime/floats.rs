@@ -1,8 +1,8 @@
 //! Floats: a port of runtime/floats.c (float_of_string, Printf's %f %e %g
 //! and %h, and the float primitives that are not arithmetic).
 
-use crate::fail::{Res, failwith};
-use crate::printf;
+use crate::runtime::fail::{Res, failwith};
+use crate::runtime::printf;
 
 /// caml_format_float
 pub fn format_float(fmt: &[u8], d: f64) -> Res<Vec<u8>> {

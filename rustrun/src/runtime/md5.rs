@@ -2,10 +2,10 @@
 //! and the compiler for the CRCs of interfaces, and BLAKE2b
 //! (runtime/blake2.c, RFC 7693), for Digest.BLAKE*.
 
-use crate::fail::{Fail, Res};
-use crate::io::chan;
+use crate::runtime::fail::{Fail, Res};
+use crate::runtime::io::chan;
 use crate::runtime::{Prim, Runtime};
-use crate::value::Value;
+use crate::runtime::mlvalues::Value;
 
 // -- MD5 --------------------------------------------------------------------------------
 

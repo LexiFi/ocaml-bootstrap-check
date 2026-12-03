@@ -1,7 +1,7 @@
 //! OCaml values, encoded as in runtime/caml/mlvalues.h (64 bits).
 
 /// A value: the integer n is `(n << 1) | 1`; a block is the address, in
-/// the heap (see heap.rs), of its first field: a multiple of 8, never 0.
+/// the heap (see alloc.rs), of its first field: a multiple of 8, never 0.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Value(pub u64);
 

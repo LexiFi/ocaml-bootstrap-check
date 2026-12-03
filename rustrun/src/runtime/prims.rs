@@ -2,10 +2,10 @@
 //! (compare.c, hash.c), marshalling to strings (extern.c, intern.c), the
 //! boxed integers (ints.c) and floats (floats.c).
 
-use crate::fail::{Fail, Res, failwith};
+use crate::runtime::fail::{Fail, Res, failwith};
 use crate::runtime::{Prim, Runtime};
-use crate::value::Value;
-use crate::{compare, floats, hash, input, ints, output};
+use crate::runtime::mlvalues::Value;
+use crate::runtime::{compare, floats, hash, ints, intern, r#extern};
 
 fn int(v: Value) -> i64 {
     v.int()
@@ -46,16 +46,16 @@ const COMPARE: &[(&str, Prim)] = &[
 // -- Marshalling to and from strings ----------------------------------------------
 
 fn output_value_to_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let flags = output::Flags::of_list(&rt.heap, a[1]);
-    let s = output::output_value_to_bytes(&rt.heap, a[0], flags)?;
+    let flags = r#extern::Flags::of_list(&rt.heap, a[1]);
+    let s = r#extern::output_value_to_bytes(&rt.heap, a[0], flags)?;
     string(rt, &s)
 }
 
 /// caml_output_value_to_buffer(buf, ofs, len, v, flags)
 fn output_value_to_buffer(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let (ofs, len) = (int(a[1]) as usize, int(a[2]) as usize);
-    let flags = output::Flags::of_list(&rt.heap, a[4]);
-    let s = output::output_value_to_bytes(&rt.heap, a[3], flags)?;
+    let flags = r#extern::Flags::of_list(&rt.heap, a[4]);
+    let s = r#extern::output_value_to_bytes(&rt.heap, a[3], flags)?;
     if s.len() > len {
         return failwith("Marshal.to_buffer: buffer overflow");
     }
@@ -65,15 +65,15 @@ fn output_value_to_buffer(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 
 fn input_value_from_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let s = rt.bytes_of(a[0]);
-    input::input_val_from_bytes(&mut rt.heap, &s, int(a[1]) as usize)
+    intern::input_val_from_bytes(&mut rt.heap, &s, int(a[1]) as usize)
 }
 
 /// caml_marshal_data_size(buff, ofs): the size of the data after the 16
 /// bytes that Marshal.header_size says the header has.
 fn marshal_data_size(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let s = rt.heap.bytes(a[0]);
-    let mut r = input::Reader::new(s.get(int(a[1]) as usize..).unwrap_or(&[]));
-    let h = input::parse_header(&mut r, "Marshal.data_size").map_err(|e| match e {
+    let mut r = intern::Reader::new(s.get(int(a[1]) as usize..).unwrap_or(&[]));
+    let h = intern::parse_header(&mut r, "Marshal.data_size").map_err(|e| match e {
         // (the C reads past the end without checking; the result is the
         // same as a bad object)
         Fail::Failure(m) if m.contains("truncated") => Fail::Failure("Marshal.data_size: bad object".into()),

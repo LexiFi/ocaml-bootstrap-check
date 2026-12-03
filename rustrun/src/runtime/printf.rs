@@ -4,7 +4,7 @@
 //! floats are converted exactly and rounded half to even (on the exact
 //! binary value), "-nan" for a NaN with its sign bit set.
 
-use crate::fail::{Res, invalid_argument};
+use crate::runtime::fail::{Res, invalid_argument};
 
 /// The length modifier of an integer conversion: the size of the
 /// argument printf reads.

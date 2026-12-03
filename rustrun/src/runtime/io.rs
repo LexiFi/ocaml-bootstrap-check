@@ -10,12 +10,12 @@ use std::fs::File;
 use std::io::{self, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsFd;
 
-use crate::custom::CustomOps;
-use crate::fail::{Fail, Res, failwith, strerror};
-use crate::input::{self, Reader};
-use crate::output::{self, Flags};
+use crate::runtime::custom::CustomOps;
+use crate::runtime::fail::{Fail, Res, failwith, strerror};
+use crate::runtime::intern::{self, Reader};
+use crate::runtime::r#extern::{self, Flags};
 use crate::runtime::{Prim, Runtime};
-use crate::value::Value;
+use crate::runtime::mlvalues::Value;
 
 /// IO_BUFFER_SIZE
 pub const IO_BUFFER_SIZE: usize = 65536;
@@ -519,26 +519,26 @@ fn input_value(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
         return failwith("input_value: truncated object");
     }
     let hlen = match u32::from_be_bytes(header[..4].try_into().unwrap()) {
-        output::INTEXT_MAGIC_NUMBER_BIG => 32,
-        output::INTEXT_MAGIC_NUMBER_COMPRESSED => (header[4] & 0x3F) as usize,
+        r#extern::INTEXT_MAGIC_NUMBER_BIG => 32,
+        r#extern::INTEXT_MAGIC_NUMBER_COMPRESSED => (header[4] & 0x3F) as usize,
         _ => 20,
     };
     if hlen <= 5 || rt.io.really_getblock(ch, &mut header[5..hlen])? < hlen - 5 {
         return failwith("input_value: truncated object");
     }
-    let h = input::parse_header(&mut Reader::new(&header[..hlen]), "input_value")?;
+    let h = intern::parse_header(&mut Reader::new(&header[..hlen]), "input_value")?;
     let mut data = vec![0; h.data_len as usize];
     if rt.io.really_getblock(ch, &mut data)? < data.len() {
         return failwith("input_value: truncated object");
     }
-    input::intern(&mut rt.heap, &data, &h, "input_value")
+    intern::intern(&mut rt.heap, &data, &h, "input_value")
 }
 
 /// caml_output_value(chan, v, flags)
 fn output_value(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let ch = chan(rt, a[0]);
     let flags = Flags::of_list(&rt.heap, a[2]);
-    let (header, data) = output::extern_value(&rt.heap, a[1], flags)?;
+    let (header, data) = r#extern::extern_value(&rt.heap, a[1], flags)?;
     rt.io.really_putblock(ch, &header)?;
     rt.io.really_putblock(ch, &data)?;
     unit(rt.io.flush_if_unbuffered(ch))
@@ -654,13 +654,13 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     ("caml_ml_input_bigarray", |rt, a| {
         let ch = chan(rt, a[0]);
         let (pos, len) = (int(a[2]) as usize, int(a[3]) as usize);
-        let buf = &mut crate::bigarray::data_mut(&mut rt.heap, a[1])[pos..pos + len];
+        let buf = &mut crate::runtime::bigarray::data_mut(&mut rt.heap, a[1])[pos..pos + len];
         Ok(Value::of_int(rt.io.getblock(ch, buf)? as i64))
     }),
     ("caml_ml_output_bigarray", |rt, a| {
         let ch = chan(rt, a[0]);
         let (pos, len) = (int(a[2]) as usize, int(a[3]) as usize);
-        let buf = &crate::bigarray::data(&rt.heap, a[1])[pos..pos + len];
+        let buf = &crate::runtime::bigarray::data(&rt.heap, a[1])[pos..pos + len];
         rt.io.really_putblock(ch, buf)?;
         Ok(Value::UNIT)
     }),

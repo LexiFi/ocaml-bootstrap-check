@@ -2,9 +2,9 @@
 //! OCaml code that calls the blits and fills; here an out-of-bounds index
 //! panics, where the C would write anywhere.)
 
-use crate::fail::{Res, bound_error, invalid_argument};
+use crate::runtime::fail::{Res, bound_error, invalid_argument};
 use crate::runtime::{Prim, Runtime};
-use crate::value::{Value, header};
+use crate::runtime::mlvalues::{Value, header};
 
 fn int(v: Value) -> i64 {
     v.int()

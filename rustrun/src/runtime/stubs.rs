@@ -4,9 +4,9 @@
 //! memprof, runtime events, finalisers (never run), named values, the
 //! bytecode toplevel and Dynlink (not supported), effects (not supported).
 
-use crate::fail::{Res, bound_error, failwith, sys_error};
+use crate::runtime::fail::{Res, bound_error, failwith, sys_error};
 use crate::runtime::{Prim, Runtime};
-use crate::value::{Value, tag};
+use crate::runtime::mlvalues::{Value, tag};
 
 fn unit(_: &mut Runtime, _: &[Value]) -> Res<Value> {
     Ok(Value::UNIT)

@@ -2,13 +2,13 @@
 //! by the real OCaml (tests/oracle.ml), say what OCaml computes on the
 //! values marshalled in oracle.bin: hashes, comparisons, marshalling.
 
-use rustrun::compare;
-use rustrun::fail::Fail;
-use rustrun::hash;
-use rustrun::heap::Heap;
-use rustrun::input::input_val_from_bytes;
-use rustrun::output::{Flags, output_value_to_bytes};
-use rustrun::value::{Value, closinfo, tag};
+use rustrun::runtime::compare;
+use rustrun::runtime::fail::Fail;
+use rustrun::runtime::hash;
+use rustrun::runtime::alloc::Heap;
+use rustrun::runtime::intern::input_val_from_bytes;
+use rustrun::runtime::r#extern::{Flags, output_value_to_bytes};
+use rustrun::runtime::mlvalues::{Value, closinfo, tag};
 
 fn data(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));

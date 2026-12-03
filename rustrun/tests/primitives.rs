@@ -2,9 +2,9 @@
 //! real OCaml's results (tests/data/oracle_prims.txt, written by
 //! tests/oracle_prims.ml), and channels on a file.
 
-use rustrun::fail::{Fail, Res};
+use rustrun::runtime::fail::{Fail, Res};
 use rustrun::runtime::{Runtime, primitive, primitive_names};
-use rustrun::value::Value;
+use rustrun::runtime::mlvalues::Value;
 
 fn runtime() -> Runtime {
     Runtime::new(&[b"test".to_vec()], b"test", b"/usr/lib/ocaml")

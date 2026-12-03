@@ -6,11 +6,11 @@
 //! read (refresh an object's identifier, shift an infix pointer, check a
 //! closure).
 
-use crate::custom::CustomOps;
-use crate::fail::{Fail, Res, failwith};
-use crate::heap::Heap;
-use crate::output::*;
-use crate::value::{Value, closinfo, header, tag};
+use crate::runtime::custom::CustomOps;
+use crate::runtime::fail::{Fail, Res, failwith};
+use crate::runtime::alloc::Heap;
+use crate::runtime::r#extern::*;
+use crate::runtime::mlvalues::{Value, closinfo, header, tag};
 
 /// The bytes being read.
 pub struct Reader<'a> {

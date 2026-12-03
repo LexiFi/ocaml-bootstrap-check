@@ -8,9 +8,9 @@
 
 use std::collections::HashMap;
 
-use crate::fail::{Fail, Res, failwith, invalid_argument};
-use crate::heap::Heap;
-use crate::value::{Value, closinfo, header, tag};
+use crate::runtime::fail::{Fail, Res, failwith, invalid_argument};
+use crate::runtime::alloc::Heap;
+use crate::runtime::mlvalues::{Value, closinfo, header, tag};
 
 // The codes of the format (runtime/caml/intext.h)
 pub const INTEXT_MAGIC_NUMBER_SMALL: u32 = 0x8495A6BE;

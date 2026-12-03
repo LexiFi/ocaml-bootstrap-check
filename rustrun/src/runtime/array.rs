@@ -3,9 +3,9 @@
 //! the empty array is the atom of tag 0, whatever its type. The "uniform"
 //! primitives are those on arrays known not to be float arrays.
 
-use crate::fail::{Res, bound_error, invalid_argument};
+use crate::runtime::fail::{Res, bound_error, invalid_argument};
 use crate::runtime::{Prim, Runtime};
-use crate::value::{Value, header, tag};
+use crate::runtime::mlvalues::{Value, header, tag};
 
 fn int(v: Value) -> i64 {
     v.int()
@@ -153,7 +153,7 @@ fn gather(rt: &mut Runtime, slices: &[(Value, usize, usize)], float: Option<bool
     });
     let mut total: usize = 0;
     for &(_, _, len) in slices {
-        total = total.checked_add(len).ok_or(crate::fail::Fail::InvalidArgument("Array.concat".into()))?;
+        total = total.checked_add(len).ok_or(crate::runtime::fail::Fail::InvalidArgument("Array.concat".into()))?;
     }
     if total == 0 {
         return Ok(rt.heap.atom(0));

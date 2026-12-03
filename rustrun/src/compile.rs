@@ -56,12 +56,12 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::disambiguate::*;
 use crate::env::*;
-use crate::fail::{Fail, Res};
-use crate::hash::hash_variant;
+use crate::runtime::fail::{Fail, Res};
+use crate::runtime::hash::hash_variant;
 use crate::interp::*;
 use crate::modules::Module;
 use crate::translprim::Special;
-use crate::value::{Value, tag};
+use crate::runtime::mlvalues::{Value, tag};
 
 pub use crate::disambiguate::Resolved;
 
@@ -3031,7 +3031,7 @@ impl Interp {
     }
 
     fn match_const(&self, k: &Constant, v: Value) -> bool {
-        use crate::custom::CustomOps;
+        use crate::runtime::custom::CustomOps;
         let heap = &self.rt.heap;
         let custom = |ops: CustomOps| v.is_block() && heap.tag(v) == tag::CUSTOM && heap.custom_ops(v) == ops;
         match k {

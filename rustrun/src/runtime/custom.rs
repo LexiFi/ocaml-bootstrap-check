@@ -3,10 +3,10 @@
 //! CustomOps, and the operations are its methods. Those of Int32, Int64
 //! and Nativeint are runtime/ints.c's, those of channels io.c's.
 
-use crate::fail::{Res, failwith};
-use crate::heap::Heap;
-use crate::input::Reader;
-use crate::value::Value;
+use crate::runtime::fail::{Res, failwith};
+use crate::runtime::alloc::Heap;
+use crate::runtime::intern::Reader;
+use crate::runtime::mlvalues::Value;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CustomOps {
@@ -78,7 +78,7 @@ impl CustomOps {
             CustomOps::Nativeint => cmp(heap.nativeint_val(v1), heap.nativeint_val(v2)),
             // (the C compares the pointers to the channels)
             CustomOps::Channel => cmp(heap.raw_field(v1, 1), heap.raw_field(v2, 1)),
-            CustomOps::Bigarray => crate::bigarray::compare(heap, v1, v2),
+            CustomOps::Bigarray => crate::runtime::bigarray::compare(heap, v1, v2),
         }
     }
 
@@ -97,7 +97,7 @@ impl CustomOps {
                 (n >> 32) ^ (n >> 63) ^ n
             }
             CustomOps::Channel => heap.raw_field(v, 1) as i64,
-            CustomOps::Bigarray => crate::bigarray::hash(heap, v),
+            CustomOps::Bigarray => crate::runtime::bigarray::hash(heap, v),
         }
     }
 

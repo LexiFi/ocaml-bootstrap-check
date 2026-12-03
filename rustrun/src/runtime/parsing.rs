@@ -3,10 +3,10 @@
 //! returns what to do next (read a token, compute a semantic action...);
 //! the C's labels are the states of a loop here.
 
-use crate::fail::Res;
-use crate::printf;
+use crate::runtime::fail::Res;
+use crate::runtime::printf;
 use crate::runtime::{Prim, Runtime};
-use crate::value::{Value, tag};
+use crate::runtime::mlvalues::{Value, tag};
 
 /// The fields of Parsing.parse_tables.
 mod tables {

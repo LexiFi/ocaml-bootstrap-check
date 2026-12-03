@@ -13,7 +13,7 @@ use std::rc::Rc;
 use crate::ast::{Bytes, ConstructorDecl, ModExpr, ModType, Name, SigItem, StrItem};
 use crate::disambiguate::{ARITY_UNKNOWN, constructor};
 use crate::env::*;
-use crate::fail::Res;
+use crate::runtime::fail::Res;
 use crate::interp::{Interp, fatal};
 
 /// A module, at run time:
@@ -119,7 +119,7 @@ fn subpath(path: Option<&[u8]>, name: &[u8]) -> Option<Bytes> {
 impl Interp {
     /// The value of `external name : type = "prim"`, where the type has
     /// the given parameters ((label, optional) pairs).
-    fn make_external(&mut self, prim: &[u8], params: &'static [(Name, bool)]) -> Res<crate::value::Value> {
+    fn make_external(&mut self, prim: &[u8], params: &'static [(Name, bool)]) -> Res<crate::runtime::mlvalues::Value> {
         if params.is_empty() {
             if let Some(kind) = prim.strip_prefix(b"%loc_") {
                 return Ok(self.loc_prim(kind));

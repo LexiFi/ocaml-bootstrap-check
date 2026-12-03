@@ -3,9 +3,9 @@
 //! The comparison walks both values with an explicit stack of the blocks
 //! whose remaining fields are still to compare, as the C does.
 
-use crate::fail::{Fail, Res, invalid_argument};
-use crate::heap::Heap;
-use crate::value::{Value, tag};
+use crate::runtime::fail::{Fail, Res, invalid_argument};
+use crate::runtime::alloc::Heap;
+use crate::runtime::mlvalues::{Value, tag};
 
 const LESS: i64 = -1;
 const EQUAL: i64 = 0;

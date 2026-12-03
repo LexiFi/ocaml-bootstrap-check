@@ -2,15 +2,15 @@
 //! .cmi files, .cmo files and bytecode executables (their DATA, CRCS
 //! and SYMB sections) with input_value, writes it back with
 //! output_value, and checks that the bytes are those of the file: a test
-//! of input.rs and output.rs on what the compiler writes.
+//! of intern.rs and extern.rs on what the compiler writes.
 
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
 
-use rustrun::heap::Heap;
-use rustrun::input::{input_val_from_bytes, total_size};
-use rustrun::output::{Flags, output_value_to_bytes};
+use rustrun::runtime::alloc::Heap;
+use rustrun::runtime::intern::{input_val_from_bytes, total_size};
+use rustrun::runtime::r#extern::{Flags, output_value_to_bytes};
 
 fn be32(b: &[u8], at: usize) -> usize {
     u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as usize

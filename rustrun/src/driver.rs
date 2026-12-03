@@ -26,11 +26,11 @@ use crate::ast::*;
 use crate::deps::free_module_names;
 use crate::disambiguate::{set_file_units, set_unit_file};
 use crate::env::*;
-use crate::fail::{Fail, Res};
+use crate::runtime::fail::{Fail, Res};
 use crate::interp::*;
 use crate::modules::*;
 use crate::parser::{ParseError, parse_implementation, parse_interface};
-use crate::value::Value;
+use crate::runtime::mlvalues::Value;
 
 /// A source file: its path and text.
 pub struct Source {

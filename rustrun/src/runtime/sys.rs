@@ -9,10 +9,10 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
-use crate::fail::{Fail, Res, invalid_argument, strerror, sys_io_error};
-use crate::io::chan;
+use crate::runtime::fail::{Fail, Res, invalid_argument, strerror, sys_io_error};
+use crate::runtime::io::chan;
 use crate::runtime::{Prim, Runtime};
-use crate::value::{Value, header};
+use crate::runtime::mlvalues::{Value, header};
 
 fn int(v: Value) -> i64 {
     v.int()
@@ -294,7 +294,7 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     ("caml_sys_const_word_size", |_, _| Ok(Value::of_int(64))),
     ("caml_sys_const_int_size", |_, _| Ok(Value::of_int(63))),
     ("caml_sys_const_max_wosize", |_, _| Ok(Value::of_int(header::MAX_WOSIZE as i64))),
-    ("caml_sys_io_buffer_size", |_, _| Ok(Value::of_int(crate::io::IO_BUFFER_SIZE as i64))),
+    ("caml_sys_io_buffer_size", |_, _| Ok(Value::of_int(crate::runtime::io::IO_BUFFER_SIZE as i64))),
     ("caml_sys_const_ostype_unix", |_, _| Ok(Value::TRUE)),
     ("caml_sys_const_ostype_win32", |_, _| Ok(Value::FALSE)),
     ("caml_sys_const_ostype_cygwin", |_, _| Ok(Value::FALSE)),

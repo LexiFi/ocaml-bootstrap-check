@@ -2,8 +2,8 @@
 //! (int_of_string, Int32/Int64/Nativeint.of_string, Printf's %d...).
 //! OCaml integers are 63 bits, Int32 32, Int64 and Nativeint 64.
 
-use crate::fail::{Res, failwith, invalid_argument};
-use crate::printf;
+use crate::runtime::fail::{Res, failwith, invalid_argument};
+use crate::runtime::printf;
 
 /// The sign, the base, whether the number is signed (decimal without
 /// 0u), and where its digits start (parse_sign_and_base).

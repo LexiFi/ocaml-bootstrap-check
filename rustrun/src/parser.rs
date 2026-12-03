@@ -55,7 +55,7 @@
 use std::fmt;
 
 use crate::ast::*;
-use crate::floats;
+use crate::runtime::floats;
 use crate::lexer::{Kind, LexError, Token, tokenize};
 
 /// A syntax error (or a lexical one): its message, with the position.

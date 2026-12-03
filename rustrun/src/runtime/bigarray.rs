@@ -11,12 +11,12 @@
 //! that bigarray (one that holds its elements: blocks don't move, and are
 //! never freed) and the byte offset of its own elements there.
 
-use crate::custom::CustomOps;
-use crate::fail::{Res, bound_error, failwith, invalid_argument};
-use crate::hash;
-use crate::heap::Heap;
+use crate::runtime::custom::CustomOps;
+use crate::runtime::fail::{Res, bound_error, failwith, invalid_argument};
+use crate::runtime::hash;
+use crate::runtime::alloc::Heap;
 use crate::runtime::{Prim, Runtime};
-use crate::value::{Value, tag};
+use crate::runtime::mlvalues::{Value, tag};
 
 pub const MAX_NUM_DIMS: usize = 16;
 
@@ -146,7 +146,7 @@ fn alloc(heap: &mut Heap, flags: u64, dims: &[usize]) -> Res<Value> {
     }
     let size = dims.iter().try_fold(element_size(kind), |acc, &d| acc.checked_mul(d));
     let Some(size) = size.filter(|&s| s < 1 << 40) else {
-        return Err(crate::fail::Fail::OutOfMemory);
+        return Err(crate::runtime::fail::Fail::OutOfMemory);
     };
     let v = heap.alloc_custom(CustomOps::Bigarray, 8 * (2 + dims.len()) + size);
     let d = heap.custom_data_mut(v);

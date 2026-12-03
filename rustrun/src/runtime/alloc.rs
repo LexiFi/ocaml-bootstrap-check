@@ -1,5 +1,5 @@
 //! The heap: OCaml blocks laid out as by OCaml's runtime (a header word,
-//! then the fields; see value.rs), in one byte vector that only grows.
+//! then the fields; see mlvalues.rs), in one byte vector that only grows.
 //! Nothing is freed: each compilation is a process of its own.
 //!
 //! Words are little-endian whatever the host, so the bytes of strings and
@@ -9,8 +9,8 @@
 //! panics; reading past the end of a block (a bug of the interpreter) is
 //! caught by debug assertions only, as the check costs a header read.
 
-use crate::custom::CustomOps;
-use crate::value::{Value, header, tag};
+use crate::runtime::custom::CustomOps;
+use crate::runtime::mlvalues::{Value, header, tag};
 
 pub struct Heap {
     mem: Vec<u8>,

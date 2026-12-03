@@ -3,7 +3,7 @@
 //! the same tables, the same inputs, the same driver as there.
 
 use rustrun::runtime::{Runtime, primitive};
-use rustrun::value::Value;
+use rustrun::runtime::mlvalues::Value;
 
 fn runtime() -> Runtime {
     Runtime::new(&[b"test".to_vec()], b"test", b"/usr/lib/ocaml")
@@ -93,7 +93,7 @@ fn lex(rt: &mut Runtime, tables: Value, state0: i64, memsize: usize, eof_action:
                     break;
                 }
             }
-            Err(rustrun::fail::Fail::Failure(m)) => {
+            Err(rustrun::runtime::fail::Fail::Failure(m)) => {
                 steps.push(format!("!{}", hex(m.as_bytes())));
                 break;
             }

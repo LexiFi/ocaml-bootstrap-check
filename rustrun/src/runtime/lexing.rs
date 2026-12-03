@@ -2,9 +2,9 @@
 //! runtime/lexing.c. The tables are strings of 16-bit little-endian
 //! integers.
 
-use crate::fail::{Res, failwith};
+use crate::runtime::fail::{Res, failwith};
 use crate::runtime::{Prim, Runtime};
-use crate::value::Value;
+use crate::runtime::mlvalues::Value;
 
 /// The fields of Lexing.lexbuf.
 mod lexbuf {

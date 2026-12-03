@@ -7,9 +7,9 @@
 
 use std::collections::HashSet;
 
-use crate::fail::{Res, invalid_argument};
+use crate::runtime::fail::{Res, invalid_argument};
 use crate::runtime::{Prim, Runtime};
-use crate::value::{Value, closinfo, tag};
+use crate::runtime::mlvalues::{Value, closinfo, tag};
 
 fn int(v: Value) -> i64 {
     v.int()
@@ -121,7 +121,7 @@ const EPHE_FIRST_KEY: usize = 2;
 
 fn ephe_create(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let size = int(a[0]).wrapping_add(2);
-    if size < EPHE_FIRST_KEY as i64 || size as u64 > crate::value::header::MAX_WOSIZE {
+    if size < EPHE_FIRST_KEY as i64 || size as u64 > crate::runtime::mlvalues::header::MAX_WOSIZE {
         return invalid_argument("Weak.create");
     }
     let e = rt.heap.alloc(size as usize, tag::ABSTRACT);

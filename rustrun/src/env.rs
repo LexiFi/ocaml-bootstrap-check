@@ -19,10 +19,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast::{Bytes, ConstructorDecl, FieldDecl, Name, Path, TypeDecl};
-use crate::hash::hash_variant;
+use crate::runtime::hash::hash_variant;
 use crate::interp::{Interp, PREDEFINED_ARITIES, PREDEFINED_NAMES, fatal, show};
 use crate::modules::{Module, resolve_module};
-use crate::value::Value;
+use crate::runtime::mlvalues::Value;
 
 // -- Keys and tables ---------------------------------------------------------------
 

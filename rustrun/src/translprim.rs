@@ -16,11 +16,11 @@
 use std::rc::Rc;
 
 use crate::ast::Name;
-use crate::fail::{Fail, Res, bound_error};
+use crate::runtime::fail::{Fail, Res, bound_error};
 use crate::interp::{CLOSURE_FIELDS, Function, Interp, Predefined, fatal, show};
-use crate::ints::int_of_float;
+use crate::runtime::ints::int_of_float;
 use crate::runtime::{Prim, primitive};
-use crate::value::{Value, tag};
+use crate::runtime::mlvalues::{Value, tag};
 
 /// The primitives the evaluator treats specially when fully applied (see
 /// compile.rs, compile_apply).

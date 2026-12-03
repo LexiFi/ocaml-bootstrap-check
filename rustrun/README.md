@@ -8,7 +8,7 @@ It does not link OCaml's C runtime: the runtime is rustrun's own, a port
 of the C (`runtime/` in the OCaml sources). Values
 have OCaml's representation, in a heap of its own: blocks with a header,
 in a byte vector that only grows, and a value is either a tagged integer
-or the address of a block (`src/value.rs`, `src/heap.rs`). So the
+or the address of a block (`src/runtime/mlvalues.rs`, `src/runtime/alloc.rs`). So the
 runtime's algorithms, which walk blocks, can follow the C line by line,
 and produce the same results: the same hashes, the same order in
 comparisons, the same marshalled bytes. The interpreter's own data (syntax
@@ -25,16 +25,16 @@ The core of the runtime, the parts that must give exactly OCaml's results:
 
 | File | Port of | |
 |---|---|---|
-| `src/compare.rs` | `runtime/compare.c` | `compare`, `=`, `<`... |
-| `src/hash.rs` | `runtime/hash.c` | `Hashtbl.hash`, `String.hash`, polymorphic variants |
-| `src/output.rs` | `runtime/extern.c` | `output_value` (Marshal) |
-| `src/input.rs` | `runtime/intern.c` | `input_value` |
-| `src/custom.rs` | `runtime/ints.c` | `Int32`, `Int64`, `Nativeint` |
-| `src/ints.rs` | `runtime/ints.c` | `int_of_string`, `Printf`'s `%d`, `%x`... |
-| `src/floats.rs` | `runtime/floats.c` | `float_of_string`, `Printf`'s `%f`, `%e`, `%g`, `%h`, `frexp`... |
-| `src/printf.rs` | glibc's `printf` | one conversion, as `caml_alloc_sprintf` formats it |
+| `src/runtime/compare.rs` | `runtime/compare.c` | `compare`, `=`, `<`... |
+| `src/runtime/hash.rs` | `runtime/hash.c` | `Hashtbl.hash`, `String.hash`, polymorphic variants |
+| `src/runtime/extern.rs` | `runtime/extern.c` | `output_value` (Marshal) |
+| `src/runtime/intern.rs` | `runtime/intern.c` | `input_value` |
+| `src/runtime/custom.rs` | `runtime/ints.c` | `Int32`, `Int64`, `Nativeint` |
+| `src/runtime/ints.rs` | `runtime/ints.c` | `int_of_string`, `Printf`'s `%d`, `%x`... |
+| `src/runtime/floats.rs` | `runtime/floats.c` | `float_of_string`, `Printf`'s `%f`, `%e`, `%g`, `%h`, `frexp`... |
+| `src/runtime/printf.rs` | glibc's `printf` | one conversion, as `caml_alloc_sprintf` formats it |
 
-The runtime formats numbers with C's `printf`, so `src/printf.rs`
+The runtime formats numbers with C's `printf`, so `src/runtime/printf.rs`
 re-implements glibc's: floats are converted exactly and rounded half to
 even, as glibc does, down to its quirks (`"%#g"` of 999999.5 is
 `"1.e+06"`). `strtod` is emulated on top of Rust's parser of decimal
@@ -45,21 +45,21 @@ zstd (which the bootstrap configures).
 
 Around this core, the rest of the runtime's primitives, each a function
 `fn(&mut Runtime, &[Value]) -> Res<Value>` in a table by name
-(`src/runtime.rs`, `primitive`):
+(`src/runtime/mod.rs`, `primitive`):
 
 | File | Port of | |
 |---|---|---|
-| `src/prims.rs` | `compare.c`, `extern.c`, `ints.c`, `floats.c`... | the primitives of the core |
-| `src/strings.rs` | `str.c` | strings and bytes |
-| `src/arrays.rs` | `array.c` | arrays, float arrays, recursive definitions' dummies |
-| `src/obj.rs` | `obj.c`, `lazy.c`, `weak.c`, `atomic.c` | `Obj`, lazy values, weak arrays and ephemerons (never cleared) |
-| `src/io.rs` | `io.c` | channels, with the C's buffers |
-| `src/sys.rs` | `sys.c`, `signals.c` | files, `Sys`, the environment |
-| `src/lexing.rs` | `lexing.c` | the engines of `ocamllex`'s lexers |
-| `src/parsing.rs` | `parsing.c` | the pushdown automaton of `ocamlyacc`'s parsers |
-| `src/md5.rs` | `md5.c`, `blake2.c` | `Digest` |
-| `src/bigarray.rs` | `bigarray.c`, `prng.c` | `Bigarray`, `Random`'s generator |
-| `src/stubs.rs` | | the garbage collector, domains, mutexes, backtraces... as one domain without a GC has them |
+| `src/runtime/prims.rs` | `compare.c`, `extern.c`, `ints.c`, `floats.c`... | the primitives of the core |
+| `src/runtime/str.rs` | `str.c` | strings and bytes |
+| `src/runtime/array.rs` | `array.c` | arrays, float arrays, recursive definitions' dummies |
+| `src/runtime/obj.rs` | `obj.c`, `lazy.c`, `weak.c`, `atomic.c` | `Obj`, lazy values, weak arrays and ephemerons (never cleared) |
+| `src/runtime/io.rs` | `io.c` | channels, with the C's buffers |
+| `src/runtime/sys.rs` | `sys.c`, `signals.c` | files, `Sys`, the environment |
+| `src/runtime/lexing.rs` | `lexing.c` | the engines of `ocamllex`'s lexers |
+| `src/runtime/parsing.rs` | `parsing.c` | the pushdown automaton of `ocamlyacc`'s parsers |
+| `src/runtime/md5.rs` | `md5.c`, `blake2.c` | `Digest` |
+| `src/runtime/bigarray.rs` | `bigarray.c`, `prng.c` | `Bigarray`, `Random`'s generator |
+| `src/runtime/stubs.rs` | | the garbage collector, domains, mutexes, backtraces... as one domain without a GC has them |
 
 `cargo run --bin primitives` lists them: all those of `boot/ocamlc` and
 `boot/ocamllex` but `caml_ml_gc_ramp_up`, which calls an OCaml function

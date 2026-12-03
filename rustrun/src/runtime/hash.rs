@@ -3,8 +3,8 @@
 //! which Hashtbl.iter sees the bindings, which ends up in what the
 //! compiler writes.
 
-use crate::heap::Heap;
-use crate::value::{Value, closinfo, header, tag};
+use crate::runtime::alloc::Heap;
+use crate::runtime::mlvalues::{Value, closinfo, header, tag};
 
 fn mix(mut h: u32, mut d: u32) -> u32 {
     d = d.wrapping_mul(0xcc9e2d51);

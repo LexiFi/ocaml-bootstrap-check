@@ -2,15 +2,66 @@
 //! that OCaml code calls through `external` (caml_string_get,
 //! caml_ml_open_descriptor_in...), here Rust functions with the same name,
 //! from the value of each argument to the value of the result.
+//!
+//! The runtime is rustrun's own, a port of OCaml's C runtime (runtime/ in
+//! the OCaml sources): each file here is named after the C file it ports.
+//! Reading order:
+//!
+//!   mlvalues.rs the encoding of values (runtime/caml/mlvalues.h)
+//!   fail.rs     the exceptions the runtime raises (fail.c)
+//!   alloc.rs    the heap: blocks, strings, floats (alloc.c, memory.c)
+//!   custom.rs   custom blocks: Int32, Int64, Nativeint (custom.c, ints.c)
+//!   compare.rs  structural comparison (compare.c)
+//!   hash.rs     Hashtbl.hash (hash.c)
+//!   extern.rs   output_value (extern.c)
+//!   intern.rs   input_value (intern.c)
+//!   mod.rs      the runtime's state, the table of primitives (this file)
+//!   prims.rs    the primitives on values and numbers
+//!   str.rs      strings and bytes (str.c)
+//!   array.rs    arrays (array.c)
+//!   obj.rs      Obj, lazy values, weak arrays (obj.c, weak.c)
+//!   io.rs       channels (io.c)
+//!   sys.rs      Sys (sys.c)
+//!   lexing.rs   ocamllex's automaton (lexing.c)
+//!   parsing.rs  ocamlyacc's automaton (parsing.c)
+//!   md5.rs      Digest (md5.c, blake2.c)
+//!   bigarray.rs bigarrays, for Random and the compiler (bigarray.c, prng.c)
+//!   stubs.rs    the GC, domains, backtraces...: not much of them
+//!   printf.rs   C's printf, for one integer or float conversion (glibc's)
+//!   ints.rs     int_of_string, Printf's %d... (ints.c)
+//!   floats.rs   float_of_string, Printf's %f %e %g %h (floats.c)
+
+pub mod alloc;
+pub mod array;
+pub mod bigarray;
+pub mod compare;
+pub mod custom;
+pub mod r#extern;
+pub mod fail;
+pub mod floats;
+pub mod hash;
+pub mod intern;
+pub mod ints;
+pub mod io;
+pub mod lexing;
+pub mod md5;
+pub mod mlvalues;
+pub mod obj;
+pub mod parsing;
+pub mod printf;
+pub mod prims;
+pub mod str;
+pub mod stubs;
+pub mod sys;
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use crate::fail::Res;
-use crate::heap::Heap;
-use crate::io::Io;
-use crate::value::{Value, tag};
+use crate::runtime::fail::Res;
+use crate::runtime::alloc::Heap;
+use crate::runtime::io::Io;
+use crate::runtime::mlvalues::{Value, tag};
 
 /// A primitive: its arguments, as many as the `external` says.
 pub type Prim = fn(&mut Runtime, &[Value]) -> Res<Value>;
@@ -139,18 +190,18 @@ impl Runtime {
 /// The tables of the modules, as (name, primitive).
 fn tables() -> Vec<&'static [(&'static str, Prim)]> {
     let mut t = vec![
-        crate::strings::PRIMITIVES,
-        crate::arrays::PRIMITIVES,
-        crate::io::PRIMITIVES,
-        crate::sys::PRIMITIVES,
-        crate::lexing::PRIMITIVES,
-        crate::parsing::PRIMITIVES,
-        crate::md5::PRIMITIVES,
-        crate::bigarray::PRIMITIVES,
+        crate::runtime::str::PRIMITIVES,
+        crate::runtime::array::PRIMITIVES,
+        crate::runtime::io::PRIMITIVES,
+        crate::runtime::sys::PRIMITIVES,
+        crate::runtime::lexing::PRIMITIVES,
+        crate::runtime::parsing::PRIMITIVES,
+        crate::runtime::md5::PRIMITIVES,
+        crate::runtime::bigarray::PRIMITIVES,
     ];
-    t.extend_from_slice(crate::prims::PRIMITIVES);
-    t.extend_from_slice(crate::obj::PRIMITIVES);
-    t.extend_from_slice(crate::stubs::PRIMITIVES);
+    t.extend_from_slice(crate::runtime::prims::PRIMITIVES);
+    t.extend_from_slice(crate::runtime::obj::PRIMITIVES);
+    t.extend_from_slice(crate::runtime::stubs::PRIMITIVES);
     t
 }
 

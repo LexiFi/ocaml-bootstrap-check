@@ -2,7 +2,7 @@
 //! interpreter turns them into OCaml's predefined exceptions. An exception
 //! raised by OCaml code is `Raise`, with its value.
 
-use crate::value::Value;
+use crate::runtime::mlvalues::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fail {
