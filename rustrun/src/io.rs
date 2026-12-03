@@ -188,7 +188,7 @@ impl Io {
             }
             Ok(end)
         })();
-        r.or_else(|e| Err(Fail::SysError(strerror(&e))))
+        r.map_err(|e| Fail::SysError(strerror(&e)))
     }
 
     // -- Output --------------------------------------------------------------

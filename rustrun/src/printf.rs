@@ -243,8 +243,8 @@ impl Decimal {
             return Decimal { digits: vec![], point: 0 };
         }
         let mut digits: Vec<u8> = m.to_string().bytes().map(|c| c - b'0').collect();
-        let point;
-        if e >= 0 {
+        
+        let point = if e >= 0 {
             // m 2^e, by 2^28 at a time
             let mut k = e;
             while k > 0 {
@@ -252,7 +252,7 @@ impl Decimal {
                 mul_small(&mut digits, 1 << s);
                 k -= s;
             }
-            point = digits.len() as i32;
+            digits.len() as i32
         } else {
             // m 2^e = m 5^-e / 10^-e, by 5^12 at a time
             let mut k = -e;
@@ -261,8 +261,8 @@ impl Decimal {
                 mul_small(&mut digits, 5u64.pow(s as u32));
                 k -= s;
             }
-            point = digits.len() as i32 + e;
-        }
+            digits.len() as i32 + e
+        };
         while digits.last() == Some(&0) {
             digits.pop();
         }

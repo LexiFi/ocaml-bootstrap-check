@@ -279,8 +279,8 @@ pub fn module_path<N: AsRef<[u8]>>(env: &Rc<Env>, names: &[N]) -> Rc<Module> {
 /// The component `ns name` of a module: None if it has none.
 pub fn find_component(m: &Module, ns: Ns, name: &[u8]) -> Option<Entry> {
     let vars = m.vars()?; // (a functor)
-    let e = vars.borrow().get(&key(ns, name)).cloned();
-    e
+    
+    vars.borrow().get(&key(ns, name)).cloned()
 }
 
 pub fn lookup_component(m: &Module, ns: Ns, name: &[u8]) -> Entry {
@@ -504,11 +504,10 @@ fn has_tag(t: &Rc<TypeInfo>, tag: Value, seen: &mut Vec<*const TypeInfo>) -> boo
     seen.push(Rc::as_ptr(t));
     for p in &t.includes {
         let u = env_lookup_in(&t.env, Ns::Type, &join_path_bytes(p)).type_info();
-        if let Some(u) = u {
-            if !seen.contains(&Rc::as_ptr(&u)) && has_tag(&u, tag, seen) {
+        if let Some(u) = u
+            && !seen.contains(&Rc::as_ptr(&u)) && has_tag(&u, tag, seen) {
                 return true;
             }
-        }
     }
     seen.pop();
     false
@@ -597,12 +596,11 @@ fn inline_record(decl: &ConstructorDecl, offset: usize, vars: &mut Table, unboxe
 pub fn declare_types(decls: &[TypeDecl], env: &Rc<Env>, path: Option<&[u8]>) -> Rc<Env> {
     // (the path of the types in their unit, e.g. "Compiler_pass.t")
     let mut prefix = Vec::new();
-    if let Some(p) = path {
-        if let Some(dot) = p.iter().position(|&c| c == b'.') {
+    if let Some(p) = path
+        && let Some(dot) = p.iter().position(|&c| c == b'.') {
             prefix.extend_from_slice(&p[dot + 1..]);
             prefix.push(b'.');
         }
-    }
     // (types can be recursive: paths are looked up in the new env)
     let new = new_env(new_vars(Table::new()), Some(env.clone()));
     for decl in decls {

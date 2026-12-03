@@ -327,11 +327,10 @@ pub fn eval_module_type(mtype: &'static ModType, env: &Rc<Env>) -> Option<Rc<Mod
                 None => None,
             };
             let mut env = env.clone();
-            if let (Some(p), Some(sig)) = (param, &param_sig) {
-                if &**p != b"_" && matches!(**sig, Module::Signature(_)) {
+            if let (Some(p), Some(sig)) = (param, &param_sig)
+                && &**p != b"_" && matches!(**sig, Module::Signature(_)) {
                     env = env1(key(Ns::Module, p), Entry::Module(sig.clone()), &env);
                 }
-            }
             let result_sig = eval_module_type(result, &env);
             Some(Rc::new(Module::FunctorSig { param_sig, result_sig }))
         }
@@ -394,11 +393,10 @@ pub fn eval_signature(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
                 let k = key(Ns::Module, name);
                 let sig = eval_module_type(mtype, &env);
                 vars.set(k.clone(), sig.clone().map_or(Entry::Null, Entry::Module));
-                if let Some(s) = sig {
-                    if matches!(*s, Module::Signature(_)) {
+                if let Some(s) = sig
+                    && matches!(*s, Module::Signature(_)) {
                         env = env1(k, Entry::Module(s), &env);
                     }
-                }
             }
             SigItem::SigModuleType { name, mtype } => {
                 let k = key(Ns::ModType, name);
@@ -559,11 +557,10 @@ pub fn coerce(m: &Rc<Module>, sig: Option<&Rc<Module>>) -> Rc<Module> {
             let mut component = component.clone();
             if ns == Ns::Constructor as u8 {
                 let exception_key = key(Ns::Exception, key_name(k));
-                if sig_vars.has(&exception_key) {
-                    if let Some(e) = mvars.get(&exception_key) {
+                if sig_vars.has(&exception_key)
+                    && let Some(e) = mvars.get(&exception_key) {
                         component = e.clone();
                     }
-                }
             }
             vars.set(k.clone(), component);
         }

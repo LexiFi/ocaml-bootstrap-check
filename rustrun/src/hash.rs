@@ -71,11 +71,10 @@ pub fn mix_float(hash: u32, d: f32) -> u32 {
 /// the length.
 pub fn mix_string(mut h: u32, s: &[u8]) -> u32 {
     let len = s.len();
-    let mut chunks = s.chunks_exact(4);
-    for w in &mut chunks {
-        h = mix(h, u32::from_le_bytes(w.try_into().unwrap()));
+    let (chunks, rest) = s.as_chunks::<4>();
+    for w in chunks {
+        h = mix(h, u32::from_le_bytes(*w));
     }
-    let rest = chunks.remainder();
     if !rest.is_empty() {
         let mut w = 0u32;
         for (i, &b) in rest.iter().enumerate() {

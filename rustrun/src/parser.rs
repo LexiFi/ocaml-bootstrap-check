@@ -1282,21 +1282,21 @@ impl Parser {
     /// `f = fun p1 ... pn -> e`).
     fn parse_let_binding(&mut self) -> Res<Binding> {
         let pat = self.parse_pattern()?;
-        let binding;
-        if matches!(pat.desc, PatDesc::PVar { .. }) && self.kind(0) != Kind::EQUAL && self.kind(0) != Kind::COLON {
+        
+        let binding = if matches!(pat.desc, PatDesc::PVar { .. }) && self.kind(0) != Kind::EQUAL && self.kind(0) != Kind::COLON {
             let params = self.parse_params()?;
             let typ = self.parse_optional_type_annotation()?;
             self.expect(Kind::EQUAL)?;
             let mut body = self.parse_seq_expr()?;
             annotate(&mut body, &typ);
-            binding = Binding { pat, expr: make_fun(params, body) };
+            Binding { pat, expr: make_fun(params, body) }
         } else {
             let typ = self.parse_optional_type_annotation()?;
             self.expect(Kind::EQUAL)?;
             let mut expr = self.parse_seq_expr()?;
             annotate(&mut expr, &typ);
-            binding = Binding { pat, expr };
-        }
+            Binding { pat, expr }
+        };
         self.skip_item_attributes()?;
         Ok(binding)
     }

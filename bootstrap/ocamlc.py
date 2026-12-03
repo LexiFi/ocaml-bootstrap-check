@@ -55,11 +55,17 @@ def read(name):
 
 
 def make_variable(name):
-    """The value of a variable of the OCaml Makefile."""
+    """The value of a variable of the OCaml Makefile. (Not in the
+    environment of a make running this, e.g. the build of stage 1 without
+    a server: its MAKEFLAGS would print directories, or ask its jobserver.)
+    """
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")}
     out = subprocess.run(
         ["make", "-s", "--no-print-directory", "--eval",
          "printvar: ; @echo $(%s)" % name, "printvar"],
-        cwd=OCAML, check=True, capture_output=True, text=True).stdout
+        cwd=OCAML, check=True, capture_output=True, text=True,
+        env=env).stdout
     return out.split()
 
 
@@ -185,7 +191,8 @@ def serve(socket_path):
 
 
 def can_serve():
-    return hasattr(os, "fork") and hasattr(socket, "AF_UNIX")
+    return hasattr(os, "fork") and hasattr(socket, "AF_UNIX") \
+        and interpreter.can_serve()
 
 
 class Server:

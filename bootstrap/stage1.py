@@ -125,8 +125,11 @@ def build(jobs, targets):
             "BOOT_OCAMLC=$(ROOTDIR)/boot/ocamlc",
             "BOOT_OCAMLLEX=$(ROOTDIR)/boot/ocamllex"]
     start = time.time()
-    with ocamlc.Server() as server:
-        env = dict(os.environ, CAMLPYRUN_OCAMLC_SOCKET=server.socket)
+    with (ocamlc.Server() if ocamlc.can_serve() else ocamlc.NoServer()) \
+            as server:
+        env = dict(os.environ)
+        if hasattr(server, "socket"):
+            env["CAMLPYRUN_OCAMLC_SOCKET"] = server.socket
         for target in targets:
             status = run(make + [target], cwd=STAGE1, env=env)
             print("[%s: status %d, %.0f s so far]"

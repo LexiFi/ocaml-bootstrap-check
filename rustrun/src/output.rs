@@ -320,14 +320,13 @@ impl State<'_> {
                     break 'next_item;
                 }
                 // Already written?
-                if !self.flags.no_sharing {
-                    if let Some(pos) = self.lookup_position(v) {
+                if !self.flags.no_sharing
+                    && let Some(pos) = self.lookup_position(v) {
                         // #4056: absolute references compress better
                         let d = if self.flags.compressed { pos } else { self.obj_counter - pos };
                         self.extern_shared_reference(d);
                         break 'next_item;
                     }
-                }
                 // The contents of the object
                 match tag {
                     tag::STRING => {

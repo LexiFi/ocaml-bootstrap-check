@@ -674,7 +674,7 @@ impl<'a> Lexer<'a> {
                 end = Some(p + 2);
             } else if self.all_of(p + 1, 3, is_digit) {
                 if self.at(p + 4) == b'\'' {
-                    c = self.char_for_code(self.digits_value(p + 1, 3, 10), &self.excerpt(p + 1, 3).to_vec())?;
+                    c = self.char_for_code(self.digits_value(p + 1, 3, 10), self.excerpt(p + 1, 3))?;
                 }
                 end = Some(p + 4);
             } else if e == b'o' && self.all_of(p + 2, 3, is_octal) {

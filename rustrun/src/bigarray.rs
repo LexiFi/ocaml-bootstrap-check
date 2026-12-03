@@ -1,11 +1,15 @@
 //! Bigarrays: a part of runtime/bigarray.c, enough for Random (whose
-//! states are bigarrays of 4 int64s) and simple uses: create, get, set,
-//! blit, fill, the dimensions. A bigarray is a custom block that holds its
-//! data itself, so sub-arrays, slices and reshapes, which share the data
-//! of another bigarray, are not supported, nor are float16 elements.
+//! states are bigarrays of 4 int64s), the compiler's buffers of bytecode
+//! (bytecomp/emitcode.ml) and simple uses: create, get, set, blit, fill,
+//! the dimensions, sub-arrays, slices, reshapes, changes of layout. Not
+//! supported: float16 elements, mapping files.
 //!
-//! The custom data: the flags (kind | layout), the number of dimensions,
-//! the dimensions, then the elements, as in C on a little-endian machine.
+//! The custom data: the flags (kind | layout | CAML_BA_SUBARRAY), the
+//! number of dimensions, the dimensions, then the elements, as in C on a
+//! little-endian machine. A sub-array (and a slice, a reshape...) shares
+//! the elements of the bigarray it comes from: instead of elements, it has
+//! that bigarray (one that holds its elements: blocks don't move, and are
+//! never freed) and the byte offset of its own elements there.
 
 use crate::custom::CustomOps;
 use crate::fail::{Res, bound_error, failwith, invalid_argument};
@@ -34,6 +38,8 @@ const FLOAT16: u64 = 13;
 
 const KIND_MASK: u64 = 0xFF;
 const FORTRAN_LAYOUT: u64 = 0x100;
+/// CAML_BA_SUBARRAY: the data is another bigarray's
+const SUBARRAY: u64 = 0x800;
 
 /// caml_ba_element_size
 fn element_size(kind: u64) -> usize {
@@ -89,17 +95,47 @@ impl Ba {
     }
 }
 
+/// Where the elements of v are: the bigarray that holds them, and the
+/// range of their bytes in its custom data.
+fn location(heap: &Heap, v: Value) -> (Value, std::ops::Range<usize>) {
+    let b = Ba::of_value(heap, v);
+    let len = b.num_elts() * element_size(b.kind());
+    let start = b.data_start();
+    if b.flags & SUBARRAY == 0 {
+        return (v, start..start + len);
+    }
+    let d = heap.custom_data(v);
+    let word = |i: usize| u64::from_le_bytes(d[start + 8 * i..start + 8 * i + 8].try_into().unwrap());
+    let (base, offset) = (Value(word(0)), word(1) as usize);
+    let base_start = Ba::of_value(heap, base).data_start() + offset;
+    (base, base_start..base_start + len)
+}
+
 /// The bytes of the elements of v.
 pub fn data(heap: &Heap, v: Value) -> &[u8] {
-    let b = Ba::of_value(heap, v);
-    let start = b.data_start();
-    &heap.custom_data(v)[start..start + b.num_elts() * element_size(b.kind())]
+    let (base, range) = location(heap, v);
+    &heap.custom_data(base)[range]
 }
 
 pub fn data_mut(heap: &mut Heap, v: Value) -> &mut [u8] {
-    let b = Ba::of_value(heap, v);
-    let start = b.data_start();
-    &mut heap.custom_data_mut(v)[start..start + b.num_elts() * element_size(b.kind())]
+    let (base, range) = location(heap, v);
+    &mut heap.custom_data_mut(base)[range]
+}
+
+/// A bigarray sharing the elements of v, from byte `offset` (caml_ba_alloc
+/// with CAML_BA_SUBARRAY).
+fn alloc_sub(heap: &mut Heap, v: Value, flags: u64, dims: &[usize], offset: usize) -> Value {
+    let (base, range) = location(heap, v);
+    let base_offset = range.start - Ba::of_value(heap, base).data_start() + offset;
+    let r = heap.alloc_custom(CustomOps::Bigarray, 8 * (2 + dims.len()) + 16);
+    let d = heap.custom_data_mut(r);
+    let mut words = vec![flags | SUBARRAY, dims.len() as u64];
+    words.extend(dims.iter().map(|&x| x as u64));
+    words.extend([base.0, base_offset as u64]);
+    for (i, w) in words.iter().enumerate() {
+        d[8 * i..8 * i + 8].copy_from_slice(&w.to_le_bytes());
+    }
+    r
 }
 
 /// caml_ba_alloc: a new bigarray, its elements 0.
@@ -282,10 +318,10 @@ pub fn compare(heap: &Heap, v1: Value, v2: Value) -> i64 {
                 return 1;
             }
             if e1 != e2 {
-                if e1 == e1 {
+                if !e1.is_nan() {
                     return 1;
                 }
-                if e2 == e2 {
+                if !e2.is_nan() {
                     return -1;
                 }
             }
@@ -329,27 +365,27 @@ pub fn hash(heap: &Heap, v: Value) -> i64 {
             }
         }
         INT32 => {
-            for c in p.chunks_exact(4).take(64) {
+            for c in p.as_chunks::<4>().0.iter().take(64) {
                 h = hash::mix_uint32(h, word(c) as u32);
             }
         }
         CAML_INT | NATIVE_INT => {
-            for c in p.chunks_exact(8).take(64) {
+            for c in p.as_chunks::<8>().0.iter().take(64) {
                 h = hash::mix_intnat(h, word(c) as i64);
             }
         }
         INT64 => {
-            for c in p.chunks_exact(8).take(32) {
+            for c in p.as_chunks::<8>().0.iter().take(32) {
                 h = hash::mix_int64(h, word(c) as i64);
             }
         }
         FLOAT32 | COMPLEX32 => {
-            for c in p.chunks_exact(4).take(64) {
+            for c in p.as_chunks::<4>().0.iter().take(64) {
                 h = hash::mix_float(h, f32::from_bits(word(c) as u32));
             }
         }
         _ => {
-            for c in p.chunks_exact(8).take(32) {
+            for c in p.as_chunks::<8>().0.iter().take(32) {
                 h = hash::mix_double(h, f64::from_bits(word(c)));
             }
         }
@@ -403,8 +439,87 @@ fn dim(rt: &Runtime, v: Value, n: usize) -> Res<Value> {
     }
 }
 
-fn unsupported(_: &mut Runtime, _: &[Value]) -> Res<Value> {
-    failwith("Bigarray: sub-arrays, slices and reshapes are not supported by rustrun")
+/// caml_ba_sub: a sub-array of the same number of dimensions.
+fn ba_sub(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
+    let b = Ba::of_value(&rt.heap, a[0]);
+    let (mut ofs, len) = (a[1].int(), a[2].int());
+    let nd = b.dims.len();
+    // C layout: the first dimension is reduced; Fortran: the last one
+    let (mul, changed_dim): (usize, usize) = if b.flags & FORTRAN_LAYOUT == 0 {
+        (b.dims[1.min(nd)..].iter().product(), 0)
+    } else {
+        ofs -= 1; // Fortran arrays start at 1
+        (b.dims[..nd.saturating_sub(1)].iter().product(), nd.saturating_sub(1))
+    };
+    if nd == 0 || ofs < 0 || len < 0 || ofs + len > b.dims[changed_dim] as i64 {
+        return invalid_argument("Bigarray.sub: bad sub-array");
+    }
+    let mut dims = b.dims.clone();
+    dims[changed_dim] = len as usize;
+    let offset = ofs as usize * mul * element_size(b.kind());
+    Ok(alloc_sub(&mut rt.heap, a[0], b.flags, &dims, offset))
+}
+
+/// caml_ba_slice: fix the first indices (the last ones, in Fortran
+/// layout).
+fn ba_slice(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
+    let b = Ba::of_value(&rt.heap, a[0]);
+    let num_inds = rt.heap.wosize(a[1]);
+    let nd = b.dims.len();
+    if num_inds > nd {
+        return invalid_argument("Bigarray.slice: too many indices");
+    }
+    let inds: Vec<i64> = (0..num_inds).map(|i| rt.heap.field(a[1], i).int()).collect();
+    let (index, sub_dims): (Vec<i64>, &[usize]) = if b.flags & FORTRAN_LAYOUT == 0 {
+        let mut index = inds;
+        index.resize(nd, 0);
+        (index, &b.dims[num_inds..])
+    } else {
+        let mut index = vec![1; nd - num_inds];
+        index.extend(inds);
+        (index, &b.dims[..nd - num_inds])
+    };
+    let offset = b.offset(&index)?;
+    let sub_dims = sub_dims.to_vec();
+    Ok(alloc_sub(&mut rt.heap, a[0], b.flags, &sub_dims, offset * element_size(b.kind())))
+}
+
+/// caml_ba_reshape: the same elements, other dimensions.
+fn ba_reshape(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
+    let b = Ba::of_value(&rt.heap, a[0]);
+    let num_dims = rt.heap.wosize(a[1]);
+    if num_dims > MAX_NUM_DIMS {
+        return invalid_argument("Bigarray.reshape: bad number of dimensions");
+    }
+    let mut dims = Vec::new();
+    let mut num_elts: usize = 1;
+    for i in 0..num_dims {
+        let d = rt.heap.field(a[1], i).int();
+        if d < 0 {
+            return invalid_argument("Bigarray.reshape: negative dimension");
+        }
+        match num_elts.checked_mul(d as usize) {
+            Some(n) => num_elts = n,
+            None => return invalid_argument("Bigarray.reshape: size mismatch"),
+        }
+        dims.push(d as usize);
+    }
+    if num_elts != b.num_elts() {
+        return invalid_argument("Bigarray.reshape: size mismatch");
+    }
+    Ok(alloc_sub(&mut rt.heap, a[0], b.flags, &dims, 0))
+}
+
+/// caml_ba_change_layout: the same elements, the dimensions reversed, if
+/// the layout changes.
+fn ba_change_layout(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
+    let b = Ba::of_value(&rt.heap, a[0]);
+    let layout = (a[1].int() as u64) << 8;
+    if layout == b.flags & FORTRAN_LAYOUT {
+        return Ok(a[0]);
+    }
+    let dims: Vec<usize> = b.dims.iter().rev().copied().collect();
+    Ok(alloc_sub(&mut rt.heap, a[0], (b.flags & KIND_MASK) | layout, &dims, 0))
 }
 
 /// caml_lxm_next (prng.c): the next number of a Random state, the L64X128
@@ -476,9 +591,9 @@ pub const PRIMITIVES: &[(&str, Prim)] = &[
     ("caml_ba_layout", |rt, a| Ok(Value::of_int((Ba::of_value(&rt.heap, a[0]).flags >> 8 & 1) as i64))),
     ("caml_ba_blit", ba_blit),
     ("caml_ba_fill", ba_fill),
-    ("caml_ba_sub", unsupported),
-    ("caml_ba_slice", unsupported),
-    ("caml_ba_reshape", unsupported),
-    ("caml_ba_change_layout", unsupported),
+    ("caml_ba_sub", ba_sub),
+    ("caml_ba_slice", ba_slice),
+    ("caml_ba_reshape", ba_reshape),
+    ("caml_ba_change_layout", ba_change_layout),
     ("caml_lxm_next", lxm_next),
 ];

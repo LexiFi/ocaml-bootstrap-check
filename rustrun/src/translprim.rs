@@ -494,11 +494,10 @@ impl Interp {
         if t == tag::FORWARD {
             return Ok(self.field(v, 0));
         }
-        if let Some(force) = self.force_lazy_block {
-            if t == tag::LAZY || t == tag::FORCING {
+        if let Some(force) = self.force_lazy_block
+            && (t == tag::LAZY || t == tag::FORCING) {
                 return self.apply(force, &[v], None);
             }
-        }
         if t == tag::FORCING {
             let undefined = match self.undefined {
                 Some(u) => u,

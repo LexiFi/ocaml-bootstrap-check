@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """ocamlc for the OCaml build (BOOT_OCAMLC): the interpreted ocamlc, through
 the server whose socket is $CAMLPYRUN_OCAMLC_SOCKET if set (see
-bootstrap/stage1.py), else started afresh (slow). The interpreter is
-camlpyrun or byterun: see bootstrap/interpreter.py.
+bootstrap/stage1.py), else started afresh (slow, except with rustrun,
+which has no server but starts in half a second). The interpreter is
+camlpyrun, byterun or rustrun: see bootstrap/interpreter.py.
 
     ocamlc [--argv0 NAME] ARG...
 

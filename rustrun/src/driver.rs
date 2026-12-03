@@ -367,12 +367,11 @@ impl Interp {
             m = coerce(&m, Some(&eval_signature(i.sigs, &env)));
         }
         let placeholder = units.borrow().get(&k).and_then(|e| e.module());
-        if let Some(placeholder) = placeholder {
-            if placeholder.is_lazy() {
+        if let Some(placeholder) = placeholder
+            && placeholder.is_lazy() {
                 // (see declare_interfaces) for whoever has it already
                 placeholder.resolve_to(m.clone());
             }
-        }
         units.borrow_mut().set(k, Entry::Module(m.clone()));
         let component = |n: &[u8]| match lookup_component(&m, Ns::Value, n) {
             Entry::Value(v) => v,

@@ -154,12 +154,26 @@ recursive, as camlpyrun's: `astdump` runs it on a stack of 1 GB, enough
 for 100,000 nested parentheses. `tests/syntax.rs` checks a few trees, and
 parses the standard library.
 
+## Stage 1
+
+    cargo build --release
+    BOOTSTRAP_INTERPRETER=rustrun python3 bootstrap/stage1.py
+
+(from the root of the repository) builds the standard library, ocamlc
+and ocamllex with the interpreted ocamlc, run by rustrun, and compares
+the compiled files with those of the reference build: all 1,035 are
+identical (OCaml 5.5.2, in 159 s with 8 jobs). rustrun has no server
+(byterun's forks, and passes file descriptors over a socket, which safe
+Rust with the standard library alone cannot do): each run of ocamlc
+initialises the compiler afresh, in about half a second.
+
 ## Plan
 
 1. ~~The rest of the runtime that the compiler uses~~ (done, above).
 2. ~~The lexer and the parser~~ (done, above).
 3. ~~Environments, disambiguation, modules, the compiler to closures: the
    tests of `tests/` (`byterun/run_tests.py`)~~ (done, above).
-4. The standard library, then stage 1 identical to the reference build.
+4. ~~The standard library, then stage 1 identical to the reference
+   build~~ (done: below).
 5. The bootstrap (`BOOTSTRAP_INTERPRETER=rustrun`), then trunk and 5.1 to
    5.6.

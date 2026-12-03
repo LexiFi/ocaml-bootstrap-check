@@ -186,16 +186,14 @@ fn hinted_constructor(name: &[u8], where_: Option<&Loc>) -> Option<Rc<Constructo
                     if *t.name != *h.type_ && !t.name.ends_with(&dot_type) {
                         continue;
                     }
-                    if let Some((tag, arity)) = h.repr {
-                        if x.tag != tag || representation_arity(x) != arity {
+                    if let Some((tag, arity)) = h.repr
+                        && (x.tag != tag || representation_arity(x) != arity) {
                             continue;
                         }
-                    }
-                    if let Some(f) = &found {
-                        if f.tag != x.tag || f.arity != x.arity {
+                    if let Some(f) = &found
+                        && (f.tag != x.tag || f.arity != x.arity) {
                             distinct = false;
                         }
-                    }
                     found = Some(x.clone());
                 }
                 (found, distinct)
@@ -241,11 +239,10 @@ struct Use<'a> {
 /// Error e -> ... | _ -> ...`)
 fn variant_fits(u: &Use) -> bool {
     let hint = u.hint.unwrap();
-    if let Hint::Names(names) = &**hint {
-        if names.iter().all(|n| &**n == u.short) {
+    if let Hint::Names(names) = &**hint
+        && names.iter().all(|n| &**n == u.short) {
             return false;
         }
-    }
     with_constructors(u.short, |all| all.iter().any(|y| y.slot.is_none() && has_type(y, hint)))
 }
 
@@ -339,11 +336,10 @@ fn resolve_constructor(
     }
     if (hint.is_some() || arity != ARITY_UNKNOWN) && !matches!(&c, Some(c) if fits(&u, c, false)) {
         // an exception hidden by a type declared after it
-        if let Some(Entry::Constructor(e)) = env_find_in(env, Ns::Exception, name) {
-            if !matches!(&c, Some(c) if Rc::ptr_eq(c, &e)) && fits(&u, &e, true) {
+        if let Some(Entry::Constructor(e)) = env_find_in(env, Ns::Exception, name)
+            && !matches!(&c, Some(c) if Rc::ptr_eq(c, &e)) && fits(&u, &e, true) {
                 return e;
             }
-        }
         let origin = applied_in.and_then(|m| unit_file(m));
         let all = with_constructors(u.short, |all| all.to_vec());
         for g in [Group::SameFile, Group::Mentioned, Group::OfUnit, Group::Everywhere] {
@@ -354,18 +350,16 @@ fn resolve_constructor(
                     if !in_group(g, y, c.as_ref(), where_, origin.as_ref()) || !fits(&u, y, exact) {
                         continue;
                     }
-                    if let Some(l) = last {
-                        if l.tag != y.tag || l.arity != y.arity {
+                    if let Some(l) = last
+                        && (l.tag != y.tag || l.arity != y.arity) {
                             distinct = false;
                         }
-                    }
                     last = Some(y);
                 }
-                if let Some(l) = last {
-                    if distinct {
+                if let Some(l) = last
+                    && distinct {
                         return l.clone();
                     }
-                }
             }
         }
     }
@@ -437,10 +431,13 @@ pub struct Resolved {
     state: RefCell<ResolvedState>,
 }
 
+/// The last resolution: environment, hint, arity, and the constructor.
+type LastResolution = (Rc<Env>, Option<Rc<Hint>>, i64, Rc<Constructor>);
+
 #[derive(Default)]
 struct ResolvedState {
     resolutions: Vec<Resolution>,
-    last: Option<(Rc<Env>, Option<Rc<Hint>>, i64, Rc<Constructor>)>,
+    last: Option<LastResolution>,
 }
 
 fn same_hint(a: Option<&Rc<Hint>>, b: Option<&Rc<Hint>>) -> bool {
@@ -471,11 +468,10 @@ impl Resolved {
 /// with its cache: this is on the hot path.
 pub fn node_constructor(r: &Resolved, hint: Option<&Rc<Hint>>, env: &Rc<Env>, where_: Option<&Loc>) -> Rc<Constructor> {
     let generation = generation();
-    if let Some((e, h, g, result)) = &r.state.borrow().last {
-        if Rc::ptr_eq(e, env) && same_hint(h.as_ref(), hint) && *g == generation {
+    if let Some((e, h, g, result)) = &r.state.borrow().last
+        && Rc::ptr_eq(e, env) && same_hint(h.as_ref(), hint) && *g == generation {
             return result.clone();
         }
-    }
     let found = match &r.key {
         Some(k) => env_find(env, k),
         None => env_find_in(env, Ns::Constructor, &r.name),
@@ -542,11 +538,10 @@ fn find_field(env: &Rc<Env>, name: &[u8], size: i64) -> Option<Rc<Field>> {
         Some(Entry::Field(f)) => Some(f),
         _ => None,
     };
-    if let Some(f) = &in_scope {
-        if size < 0 || f.record.unboxed || f.record.size() as i64 == size {
+    if let Some(f) = &in_scope
+        && (size < 0 || f.record.unboxed || f.record.size() as i64 == size) {
             return in_scope;
         }
-    }
     with_fields(short_name(name), |all| {
         let mut last: Option<&Rc<Field>> = None;
         let mut distinct = true;
@@ -554,18 +549,16 @@ fn find_field(env: &Rc<Env>, name: &[u8], size: i64) -> Option<Rc<Field>> {
             if size >= 0 && (x.record.unboxed || x.record.size() as i64 != size) {
                 continue;
             }
-            if let Some(l) = last {
-                if l.index != x.index {
+            if let Some(l) = last
+                && l.index != x.index {
                     distinct = false;
                 }
-            }
             last = Some(x);
         }
-        if let Some(l) = last {
-            if distinct {
+        if let Some(l) = last
+            && distinct {
                 return Some(l.clone());
             }
-        }
         if in_scope.is_some() {
             return in_scope;
         }
@@ -605,11 +598,10 @@ fn record_fits(r: &RecordType, names: &[Name], exact: bool, size: i64) -> bool {
 /// the fields `names`) or pattern (it must have them all, and `size`
 /// fields if not -1: that of the value matched).
 pub fn record_type(env: &Rc<Env>, names: &[Name], exact: bool, size: i64) -> Rc<RecordType> {
-    if let Some(f) = find_field(env, &names[0], -1) {
-        if record_fits(&f.record, names, exact, size) {
+    if let Some(f) = find_field(env, &names[0], -1)
+        && record_fits(&f.record, names, exact, size) {
             return f.record.clone();
         }
-    }
     let found = with_fields(short_name(&names[0]), |all| {
         all.iter().rev().find(|x| record_fits(&x.record, names, exact, size)).map(|x| x.record.clone())
     });

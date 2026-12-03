@@ -298,7 +298,9 @@ pub fn frexp(x: f64) -> (f64, i32) {
 
 /// glibc's cbrt (sysdeps/ieee754/dbl-64/s_cbrt.c): a polynomial, then a
 /// step of Halley's method. (Rust's own is correctly rounded, glibc's is
-/// not always: they differ by an ulp at times.)
+/// not always: they differ by an ulp at times.) The constants are glibc's,
+/// digit for digit.
+#[allow(clippy::excessive_precision)]
 pub fn cbrt(x: f64) -> f64 {
     const CBRT2: f64 = 1.2599210498948731648; // 2^(1/3)
     const SQR_CBRT2: f64 = 1.5874010519681994748; // 2^(2/3)
@@ -363,5 +365,5 @@ pub fn classify_float(x: f64) -> i64 {
 /// caml_float_compare: compare on floats (NaN equal to itself and less
 /// than any other float).
 pub fn float_compare(f: f64, g: f64) -> i64 {
-    (f > g) as i64 - (f < g) as i64 + (f == f) as i64 - (g == g) as i64
+    (f > g) as i64 - (f < g) as i64 + (!f.is_nan()) as i64 - (!g.is_nan()) as i64
 }

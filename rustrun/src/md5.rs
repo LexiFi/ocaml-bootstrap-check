@@ -45,7 +45,7 @@ impl Md5 {
     }
 
     fn transform(&mut self, block: &[u8]) {
-        let m: Vec<u32> = block.chunks_exact(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect();
+        let m: Vec<u32> = block.as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect();
         let [mut a, mut b, mut c, mut d] = self.buf;
         for i in 0..64 {
             let (f, g) = match i / 16 {
@@ -77,11 +77,11 @@ impl Md5 {
             self.pending = block;
             self.pending.clear();
         }
-        let mut blocks = data.chunks_exact(64);
-        for block in &mut blocks {
+        let (blocks, rest) = data.as_chunks::<64>();
+        for block in blocks {
             self.transform(block);
         }
-        self.pending.extend_from_slice(blocks.remainder());
+        self.pending.extend_from_slice(rest);
     }
 
     pub fn finish(mut self) -> [u8; 16] {
@@ -210,7 +210,7 @@ impl Blake2 {
         if is_last_block {
             v[14] = !v[14];
         }
-        let m: Vec<u64> = data.chunks_exact(8).map(|w| u64::from_le_bytes(w.try_into().unwrap())).collect();
+        let m: Vec<u64> = data.as_chunks::<8>().0.iter().map(|w| u64::from_le_bytes(*w)).collect();
         let mix = |v: &mut [u64; 16], a: usize, b: usize, c: usize, d: usize, x: u64, y: u64| {
             v[a] = v[a].wrapping_add(v[b]).wrapping_add(x);
             v[d] = (v[d] ^ v[a]).rotate_right(32);

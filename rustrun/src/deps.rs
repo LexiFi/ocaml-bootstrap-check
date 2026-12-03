@@ -104,11 +104,7 @@ pub fn free_module_names(strs: &[StrItem], sigs: &[SigItem]) -> Vec<Name> {
                     aliases.insert(name.clone(), path[0].clone());
                 }
                 StrItem::SModule { mexpr, .. } => stack.push(Node::ModExpr(mexpr)),
-                StrItem::SException { alias, .. } => {
-                    if let Some(a) = alias {
-                        names.add_dotted(a);
-                    }
-                }
+                StrItem::SException { alias: Some(a), .. } => names.add_dotted(a),
                 StrItem::SModuleType { mtype: Some(t), .. } => stack.push(Node::ModType(t)),
                 StrItem::SRecModules(bindings) => {
                     for (_, t, m) in bindings {

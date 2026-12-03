@@ -26,10 +26,10 @@ struct Item {
 }
 
 /// > 0 if v1 is greater, 0 if equal, < 0 and > UNORDERED if less, and
-/// UNORDERED if they cannot be compared. With `total`, NaN is equal to
-/// itself and less than any other float (for `compare`); without, NaN is
-/// unordered (for =, <...), and physically equal values are still compared
-/// (a NaN is not equal to itself).
+/// > UNORDERED if they cannot be compared. With `total`, NaN is equal to
+/// > itself and less than any other float (for `compare`); without, NaN is
+/// > unordered (for =, <...), and physically equal values are still compared
+/// > (a NaN is not equal to itself).
 pub fn compare_val(heap: &Heap, mut v1: Value, mut v2: Value, total: bool) -> Res<i64> {
     let mut stack: Vec<Item> = Vec::new();
     'compare: loop {
@@ -44,23 +44,17 @@ pub fn compare_val(heap: &Heap, mut v1: Value, mut v2: Value, total: bool) -> Re
                 if v2.is_int() {
                     return Ok(v1.int() - v2.int());
                 }
-                match heap.tag(v2) {
-                    tag::FORWARD => {
-                        v2 = heap.field(v2, 0);
-                        continue 'compare;
-                    }
-                    // (Custom_tag: no custom operations here have compare_ext)
-                    _ => {}
+                // (Custom_tag: no custom operations here have compare_ext)
+                if heap.tag(v2) == tag::FORWARD {
+                    v2 = heap.field(v2, 0);
+                    continue 'compare;
                 }
                 return Ok(LESS); // v1 long < v2 block
             }
             if v2.is_int() {
-                match heap.tag(v1) {
-                    tag::FORWARD => {
-                        v1 = heap.field(v1, 0);
-                        continue 'compare;
-                    }
-                    _ => {}
+                if heap.tag(v1) == tag::FORWARD {
+                    v1 = heap.field(v1, 0);
+                    continue 'compare;
                 }
                 return Ok(GREATER); // v1 block > v2 long
             }
