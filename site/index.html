@@ -76,6 +76,7 @@
   }
   section > h2 { font-size: 1rem; margin: 0; padding: 14px 16px 6px; }
   .pad { padding: 4px 16px 14px; }
+  .legend { margin: 0; padding: 9px 16px; border-top: 1px solid var(--line); font-size: 0.85em; }
 
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 9px 10px; border-top: 1px solid var(--line); vertical-align: middle; }
@@ -151,78 +152,108 @@
 <main>
   <section>
     <table>
-      <thead><tr><th>Branch</th><th>Status</th><th>Bootstrap commit</th><th class="hide-narrow">Checked</th><th></th></tr></thead>
+      <thead>
+        <tr>
+          <th>Branch</th>
+          <th>Status</th>
+          <th>Bootstrap commit</th>
+          <th class="hide-narrow">Checked</th>
+          <th></th>
+        </tr>
+      </thead>
       <tbody id="branches"></tbody>
     </table>
+    <p class="muted legend">
+      Verified: rebuilt and identical. Mismatch: rebuilt and different.
+      Not verified: the interpreter could not get through these sources (it
+      supports what OCaml uses up to a point, and new versions may need work
+      on it), so nothing is known about the binaries. Checking: being checked
+      now.
+    </p>
+    <p class="muted legend" id="badge-all" hidden>Badge of all the branches (each
+      branch has its own, in its details):</p>
   </section>
 
   <details class="history" id="history-section" hidden>
     <summary id="history-title">History</summary>
     <table>
-      <thead><tr><th>Result</th><th>Branch</th><th>Bootstrap commit</th><th class="hide-narrow">Committed</th><th class="hide-narrow">Checked</th><th></th></tr></thead>
+      <thead>
+        <tr>
+          <th>Result</th>
+          <th>Branch</th>
+          <th>Bootstrap commit</th>
+          <th class="hide-narrow">Committed</th>
+          <th class="hide-narrow">Checked</th>
+          <th></th>
+        </tr>
+      </thead>
       <tbody id="history"></tbody>
     </table>
   </details>
 
   <details class="how" id="how">
     <summary>How this works</summary>
-    <p><strong>The bootstrap.</strong> OCaml's compiler is written in OCaml.
-    To build it from scratch, its repository contains a compiled compiler,
-    as bytecode: <code>boot/ocamlc</code> (and <code>boot/ocamllex</code>).
-    Every build of OCaml starts by running it, and from time to time
-    <code>make bootstrap</code> replaces it with a new one, built with
-    the previous one. Each OCaml compiler thus descends from a chain of
-    binaries that goes back decades; the sources are there to read, but the
-    binaries that start the chain are not something anyone can read.</p>
-    <p><strong>Trusting trust.</strong> In his Turing Award lecture,
-    <a href="https://doi.org/10.1145/358198.358210">&ldquo;Reflections on
-    Trusting Trust&rdquo;</a> (1984), Ken Thompson showed why this matters: a
-    compiler binary can be made to insert a backdoor into the programs it
-    compiles, and to insert this same trick into any compiler it compiles
-    from clean sources. The sources stay clean, so reading them reveals
-    nothing, and rebuilding from them with the compromised binary carries
-    the attack on. <code>boot/ocamlc</code> is exactly such a binary: it
-    compiles every OCaml compiler built from the sources.</p>
-    <p><strong>Diverse double-compiling.</strong> David A. Wheeler
-    proposed a countermeasure,
-    <a href="https://dwheeler.com/trusting-trust/">diverse
-    double-compiling</a>: compile the compiler's sources with a second,
-    independent compiler, then compile them again with the result. If this
-    gives exactly the original binary, bit for bit, then the binary is what
-    its sources say it is, unless the second compiler was compromised too,
-    and in a matching way.</p>
-    <p><strong>What this page does.</strong> Here the second compiler is an
-    <a href="https://github.com/__REPOSITORY__">interpreter of OCaml written
-    independently, in Rust</a>: no OCaml binary is involved in building it
-    (its runtime is a hand-written port of OCaml's C runtime). It runs the
-    compiler's own sources to compile the standard library and the
-    compiler (stage&nbsp;1); that compiler then bootstraps itself with
-    OCaml's Makefile (<code>make coreboot</code>, stage&nbsp;2). The result is
-    compared, byte for byte, with the binaries of the last commit that
-    changed <code>boot/ocamlc</code> on each branch: trunk and the release
-    branches (from 5.1). The checked-in binaries are never run.</p>
-    <p><strong>Why this helps.</strong> When the binaries are identical,
-    whatever <code>boot/ocamlc</code> does follows from its sources, where
-    it can be reviewed. A hidden backdoor would need an attacker to have
-    compromised both OCaml and this independent interpreter, consistently,
-    so that both produce the same bytes: a much taller order than
-    compromising one binary. The interpreter does not need to be trusted
-    absolutely, only to be independent. (This is in the spirit of
-    <a href="https://bootstrappable.org/">bootstrappable builds</a>.)</p>
-    <p><strong>What is still trusted:</strong> the Rust compiler (for the
-    interpreter), the C compiler (for OCaml's runtime, <code>ocamlrun</code>,
-    which runs stage&nbsp;2, built from its C sources), Python (for the
-    scripts that drive the build), the OCaml sources themselves, and the
-    machine doing the check (GitHub Actions). An attack hidden in those
-    tools would have to know about both OCaml and this interpreter.</p>
-    <p><strong>Verified</strong>: rebuilt and identical.
-    <strong>Mismatch</strong>: rebuilt and different. <strong>Not
-    verified</strong>: the checker could not get through these sources
-    (it supports what OCaml uses up to a point, and new versions may need
-    work on it); nothing is known about the binaries.</p>
-    <p>Each branch has a badge for shields.io (in its details); the badge
-    of all the branches together is
-    <code>https://img.shields.io/endpoint?url=<span id="site-url"></span>badge.json</code>.</p>
+    <p>
+      The OCaml compiler is written in OCaml. To build it from scratch, its
+      repository contains a compiled bytecode compiler (<code>boot/ocamlc</code>
+      and <code>boot/ocamllex</code>), called the <em>bootstrap
+      compiler</em>. Every build of OCaml starts by building the <em>current
+      compiler</em> using the bootstrap compiler. From time to time the
+      bootstrap compiler is replaced by the current compiler which was built
+      using it. Each OCaml compiler thus descends from a chain of binaries that
+      goes back decades. In other words, building the current compiler
+      ultimately relies not only on its source code, but also on the bootstrap
+      compiler, which is a binary blob and thus opaque.
+    </p>
+    <p>
+      In his 1984 Turing Award lecture, <a
+      href="https://doi.org/10.1145/358198.358210"><em>Reflections on Trusting
+      Trust</em></a>, Ken Thompson showed that a compiler binary can be made
+      to insert a backdoor into a specific program it compiles, and also to
+      insert this same trick into any compiler it compiles, even from clean
+      sources. The source code stays clean, so reading it reveals nothing, but
+      rebuilding from it with the compromised binary carries the attack on to
+      the next version of the compiler. All bootstrapped compilers (including
+      OCaml's) are in principle vulnerable to this kind of attack.
+    </p>
+    <p>
+      In 2005, David A. Wheeler proposed a countermeasure to this attack, called
+      <a href="https://dwheeler.com/trusting-trust/"><em>diverse
+      double-compiling</em></a>: compile the compiler's sources with a second,
+      independent compiler, then use the result of <em>that</em> to compile
+      the compiler's sources a second time. If this gives exactly the original
+      binary, bit for bit, then one can be confident that the binary compiler
+      blob matches its sources and does not contain a Trusting Trust-style
+      backdoor, unless the second compiler was compromised too, and in a
+      matching way.
+    </p>
+    <p>
+      Here the second compiler is an
+      <a href="https://github.com/__REPOSITORY__">interpreter of OCaml written
+      independently, in Rust</a>: no OCaml binary is involved in building it,
+      and its runtime is a hand-written port of OCaml's C runtime. It runs the
+      compiler sources to compile the standard library and the compiler. That
+      compiler is then used in place of the bootstrap compiler to bootstrap the
+      same sources once more (<code>make coreboot</code>). The result is
+      compared, bit for bit, with the committed binaries (which are never run).
+      This is done for the last commit that changed <code>boot/ocamlc</code>
+      on trunk and on each release branch since 5.1.
+    </p>
+    <p>
+      If the binaries are identical, then any backdoor in the bootstrap
+      compiler, <code>boot/ocamlc</code>, must be present in the source code,
+      which can be reviewed independently, or else the interpreter must have
+      been compromised too, consistently with it. The interpreter does not need
+      to be trusted absolutely, only to be independent.
+    </p>
+    <p>
+      What is still trusted: the Rust compiler (for the interpreter), the C
+      compiler (for OCaml's runtime, <code>ocamlrun</code>, which runs the
+      second bootstrap), Python (for the scripts that drive the build), the
+      OCaml sources themselves, and the machine doing the check (GitHub
+      Actions). An attack hidden in those tools would have to know about both
+      OCaml and this interpreter.
+    </p>
   </details>
 </main>
 
@@ -259,10 +290,11 @@ function show(status, history) {
   var refs = Object.keys(all);
 
   var STATES = {
-    verified: { mark: "✔", title: "VERIFIED" },
-    mismatch: { mark: "✘", title: "MISMATCH" },
-    unverified: { mark: "!", title: "NOT VERIFIED" },
-    checking: { mark: "…", title: "CHECKING" }
+    verified: { mark: "✔", title: "VERIFIED", tip: "Rebuilt and identical" },
+    mismatch: { mark: "✘", title: "MISMATCH", tip: "Rebuilt and different" },
+    unverified: { mark: "!", title: "NOT VERIFIED",
+                  tip: "The interpreter could not get through these sources: nothing is known about the binaries" },
+    checking: { mark: "…", title: "CHECKING", tip: "Being checked now" }
   };
 
   function el(tag, attrs, children) {
@@ -277,6 +309,20 @@ function show(status, history) {
   function short(sha) { return sha ? sha.slice(0, 10) : "?"; }
   function commitLink(sha) {
     return el("a", { href: REPO + "/commit/" + sha, "class": "mono", text: short(sha) });
+  }
+  // A shields.io badge (of the endpoint `json`, on this site) and a button
+  // that copies its Markdown
+  function badge(json, label) {
+    var url = "https://img.shields.io/endpoint?url=" + encodeURIComponent(SITE + json);
+    var markdown = "[![" + label + "](" + url + ")](" + SITE + ")";
+    var copy = el("button", { "class": "copy", type: "button", text: "copy Markdown" });
+    copy.addEventListener("click", function (e) {
+      e.stopPropagation();
+      try {
+        navigator.clipboard.writeText(markdown).then(function () { copy.textContent = "copied"; });
+      } catch (err) { window.prompt("Markdown", markdown); }
+    });
+    return el("span", {}, [el("img", { src: url, alt: label, height: "20", style: "vertical-align: middle" }), copy]);
   }
   function ago(iso) {
     if (!iso) return "";
@@ -299,7 +345,8 @@ function show(status, history) {
     return el("span", { title: date(iso) }, [date(iso) + " ", el("span", { "class": "muted", text: "(" + ago(iso) + ")" })]);
   }
   function pill(state) {
-    return el("span", { "class": "pill " + state, text: (STATES[state] || {}).title || state || "?" });
+    var s = STATES[state] || {};
+    return el("span", { "class": "pill " + state, title: s.tip || "", text: s.title || state || "?" });
   }
   // A branch being checked counts with its previous result, if any
   function settled(s) {
@@ -396,16 +443,7 @@ function show(status, history) {
       links.forEach(function (a, i) { if (i) span.appendChild(text(" · ")); span.appendChild(a); });
       fact("More", span);
     }
-    var badgeUrl = "https://img.shields.io/endpoint?url=" + encodeURIComponent(SITE + "badges/" + ref + ".json");
-    var markdown = "[![OCaml " + ref + " bootstrap](" + badgeUrl + ")](" + SITE + ")";
-    var copy = el("button", { "class": "copy", type: "button", text: "copy Markdown" });
-    copy.addEventListener("click", function (e) {
-      e.stopPropagation();
-      try {
-        navigator.clipboard.writeText(markdown).then(function () { copy.textContent = "copied"; });
-      } catch (err) { window.prompt("Markdown", markdown); }
-    });
-    fact("Badge", el("span", {}, [el("img", { src: badgeUrl, alt: "badge of " + ref, height: "20", style: "vertical-align: middle" }), copy]));
+    fact("Badge", badge("badges/" + ref + ".json", "OCaml " + ref + " bootstrap"));
     var cell = el("td", { colspan: "5" }, [facts]);
     if (s.failed_step) {
       cell.appendChild(el("details", { "class": "error-box" }, [
@@ -431,7 +469,10 @@ function show(status, history) {
   if (!refs.length) {
     body.appendChild(el("tr", {}, [el("td", { colspan: "5", "class": "muted", text: "Nothing has been checked yet." })]));
   }
-  document.getElementById("site-url").textContent = SITE;
+  var badgeAll = document.getElementById("badge-all");
+  badgeAll.appendChild(text(" "));
+  badgeAll.appendChild(badge("badge.json", "OCaml bootstrap"));
+  badgeAll.hidden = false;
 
   // The history
   if (history.length) {
