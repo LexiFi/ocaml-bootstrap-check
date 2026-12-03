@@ -23,9 +23,10 @@ sources and those of an independent interpreter, consistently.
 ## Reading the code
 
 The interpreter is in `interpreter/` (see
-[`interpreter/README.md`](interpreter/README.md)): safe Rust
-(`#![forbid(unsafe_code)]`), the standard library only, with a runtime of
-its own. Its crate documentation, [`interpreter/src/lib.rs`](interpreter/src/lib.rs),
+[`interpreter/README.md`](interpreter/README.md)): Rust, the standard
+library only, with a runtime of its own, and no `unsafe` code but the
+calls to the C library's `printf`, `strtod` and mathematical functions
+(`interpreter/src/runtime/ffi.rs`). Its crate documentation, [`interpreter/src/lib.rs`](interpreter/src/lib.rs),
 gives a reading order: each module starts with a comment that says what
 it does and how it fits with the others. Run a program with
 

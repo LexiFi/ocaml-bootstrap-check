@@ -39,15 +39,11 @@ fn table() {
     }
 }
 
-/// The float functions whose last bit may differ from glibc's, which Rust
-/// computes itself.
-const OWN_FLOAT_FUNCTIONS: [&str; 3] = ["asinh", "acosh", "atanh"];
-
 #[test]
 fn oracle_prims() {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/oracle_prims.txt")).unwrap();
     let mut rt = runtime();
-    let (mut checked, mut failed, mut own) = (0, 0, 0);
+    let (mut checked, mut failed) = (0, 0);
     for line in text.lines() {
         let f: Vec<&str> = line.split(' ').collect();
         let s = |rt: &mut Runtime, i: usize| rt.string(&unhex(f[i]));
@@ -99,18 +95,7 @@ fn oracle_prims() {
                 let args: Vec<Value> = (2..f.len() - 1).map(|i| float(&mut rt, i)).collect();
                 let r = call(&mut rt, &name, &args).unwrap();
                 let got = format!("{:016x}", rt.double(r).to_bits());
-                let expected = f[f.len() - 1];
-                if OWN_FLOAT_FUNCTIONS.contains(&f[1]) {
-                    // (the same within an ulp: count those that differ)
-                    let (a, b) = (rt.double(r), f64::from_bits(u64::from_str_radix(expected, 16).unwrap()));
-                    if got != expected {
-                        own += 1;
-                        let ulps = (a.to_bits() as i64 - b.to_bits() as i64).abs();
-                        assert!(a.is_nan() && b.is_nan() || ulps <= 1, "{line}: got {got}");
-                    }
-                    continue;
-                }
-                (got, expected.to_string())
+                (got, f[f.len() - 1].to_string())
             }
             k => panic!("unknown test {k}"),
         };
@@ -122,7 +107,7 @@ fn oracle_prims() {
             }
         }
     }
-    eprintln!("{checked} checked, {own} of asinh, acosh, atanh off by an ulp");
+    eprintln!("{checked} checked");
     assert_eq!(failed, 0, "{failed} of {checked} differ");
 }
 

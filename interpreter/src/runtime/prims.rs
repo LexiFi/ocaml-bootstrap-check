@@ -5,7 +5,7 @@
 use crate::runtime::fail::{Fail, Res, failwith};
 use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::Value;
-use crate::runtime::{compare, floats, hash, ints, intern, r#extern};
+use crate::runtime::{compare, ffi, floats, hash, ints, intern, r#extern};
 
 fn int(v: Value) -> i64 {
     v.int()
@@ -347,7 +347,7 @@ const FLOATS: &[(&str, Prim)] = &[
     float1!("caml_log10_float", f64::log10),
     float1!("caml_log2_float", f64::log2),
     float1!("caml_log1p_float", f64::ln_1p),
-    float1!("caml_cbrt_float", floats::cbrt),
+    float1!("caml_cbrt_float", |x| ffi::cbrt(x)),
     float2!("caml_hypot_float", f64::hypot),
     float1!("caml_sin_float", f64::sin),
     float1!("caml_cos_float", f64::cos),
@@ -359,20 +359,19 @@ const FLOATS: &[(&str, Prim)] = &[
     float1!("caml_sinh_float", f64::sinh),
     float1!("caml_cosh_float", f64::cosh),
     float1!("caml_tanh_float", f64::tanh),
-    // (Rust computes these three itself, where C calls libm: the last bit
-    // may differ)
-    float1!("caml_asinh_float", f64::asinh),
-    float1!("caml_acosh_float", f64::acosh),
-    float1!("caml_atanh_float", f64::atanh),
-    ("caml_erf_float", |_, _| failwith("Float.erf: not implemented by this interpreter")),
-    ("caml_erfc_float", |_, _| failwith("Float.erfc: not implemented by this interpreter")),
+    // (the C library's: Rust computes these itself)
+    float1!("caml_asinh_float", |x| ffi::asinh(x)),
+    float1!("caml_acosh_float", |x| ffi::acosh(x)),
+    float1!("caml_atanh_float", |x| ffi::atanh(x)),
+    float1!("caml_erf_float", |x| ffi::erf(x)),
+    float1!("caml_erfc_float", |x| ffi::erfc(x)),
     float1!("caml_ceil_float", f64::ceil),
     float1!("caml_floor_float", f64::floor),
     float1!("caml_trunc_float", f64::trunc),
     // (C's round: half away from zero, as Rust's)
     float1!("caml_round_float", f64::round),
     float2!("caml_copysign_float", f64::copysign),
-    float2!("caml_nextafter_float", floats::nextafter),
+    float2!("caml_nextafter_float", |x, y| ffi::nextafter(x, y)),
     ("caml_fma_float", |rt, a| {
         let r = rt.double(a[0]).mul_add(rt.double(a[1]), rt.double(a[2]));
         Ok(rt.box_double(r))

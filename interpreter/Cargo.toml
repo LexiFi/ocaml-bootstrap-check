@@ -2,7 +2,7 @@
 name = "interpreter"
 version = "0.1.0"
 edition = "2024"
-description = "An OCaml interpreter in safe Rust, to bootstrap OCaml (see README.md)"
+description = "An OCaml interpreter in Rust, to bootstrap OCaml (see README.md)"
 license = "LGPL-2.1-only WITH OCaml-LGPL-linking-exception"
 publish = false
 

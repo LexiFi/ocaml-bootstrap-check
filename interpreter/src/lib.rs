@@ -1,4 +1,4 @@
-//! An interpreter of OCaml in safe Rust, to bootstrap the OCaml
+//! An interpreter of OCaml in Rust, to bootstrap the OCaml
 //! compiler without trusting an OCaml binary (see README.md).
 //!
 //! The runtime is its own, a port of OCaml's C runtime (runtime/ in
@@ -31,7 +31,7 @@
 //!               it uses, running it, reporting how it ended
 //!   bin/interpreter.rs   the command line
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)] // but in runtime/ffi.rs: the C library's functions
 
 pub mod ast;
 pub mod driver;

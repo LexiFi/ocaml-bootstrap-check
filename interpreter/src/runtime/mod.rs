@@ -27,7 +27,8 @@
 //!   md5.rs      Digest (md5.c, blake2.c)
 //!   bigarray.rs bigarrays, for Random and the compiler (bigarray.c, prng.c)
 //!   stubs.rs    the GC, domains, backtraces...: not much of them
-//!   printf.rs   C's printf, for one integer or float conversion (glibc's)
+//!   printf.rs   C's printf, for one integer or float conversion
+//!   ffi.rs      the C library's printf, strtod and mathematical functions
 //!   ints.rs     int_of_string, Printf's %d... (ints.c)
 //!   floats.rs   float_of_string, Printf's %f %e %g %h (floats.c)
 
@@ -38,6 +39,7 @@ pub mod compare;
 pub mod custom;
 pub mod r#extern;
 pub mod fail;
+pub mod ffi;
 pub mod floats;
 pub mod hash;
 pub mod intern;

@@ -1,6 +1,6 @@
 # The interpreter
 
-An interpreter of OCaml in safe Rust, to bootstrap the OCaml compiler
+An interpreter of OCaml in Rust, to bootstrap the OCaml compiler
 (see `../README.md`): it runs the compiler's sources, without types, and
 gives exactly the results of the compiled compiler.
 
@@ -15,8 +15,11 @@ comparisons, the same marshalled bytes. The interpreter's own data (syntax
 tree, compiled code, environments) is ordinary typed Rust; heap values
 refer to it by number (a closure's code, an environment, a module).
 
-The crate forbids `unsafe` code (`#![forbid(unsafe_code)]`) and depends on
-the standard library only. Nothing is freed (there is no garbage
+The crate depends on the standard library only, and has no `unsafe` code
+(`#![deny(unsafe_code)]`) but in `src/runtime/ffi.rs`: the functions of
+the C library that OCaml's runtime calls, and whose results must be the
+same (`printf`'s conversions of numbers, `strtod`, the mathematical
+functions), are glibc's, which `ocamlrun` uses too. Nothing is freed (there is no garbage
 collector): each compilation is a process of its own.
 
 ## The runtime
@@ -32,13 +35,14 @@ The core of the runtime, the parts that must give exactly OCaml's results:
 | `src/runtime/custom.rs` | `runtime/ints.c` | `Int32`, `Int64`, `Nativeint` |
 | `src/runtime/ints.rs` | `runtime/ints.c` | `int_of_string`, `Printf`'s `%d`, `%x`... |
 | `src/runtime/floats.rs` | `runtime/floats.c` | `float_of_string`, `Printf`'s `%f`, `%e`, `%g`, `%h`, `frexp`... |
-| `src/runtime/printf.rs` | glibc's `printf` | one conversion, as `caml_alloc_sprintf` formats it |
+| `src/runtime/printf.rs` | `caml_alloc_sprintf` | one conversion of `printf`, its format checked |
+| `src/runtime/ffi.rs` | glibc | `snprintf`, `strtod`, `cbrt`, `erf`... |
 
-The runtime formats numbers with C's `printf`, so `src/runtime/printf.rs`
-re-implements glibc's: floats are converted exactly and rounded half to
-even, as glibc does, down to its quirks (`"%#g"` of 999999.5 is
-`"1.e+06"`). `strtod` is emulated on top of Rust's parser of decimal
-floats, which is correctly rounded as glibc's is.
+The mathematical functions are bound by their names for `_Float64`
+(`cbrtf64`...: glibc 2.27 and later), the same functions: Rust's
+`compiler_builtins` defines some of the usual names itself (`cbrt`,
+correctly rounded where glibc's is not always), and the linker would
+take those.
 
 Compressed marshalled data is not supported, as by an OCaml built without
 zstd (which the bootstrap configures).
@@ -64,8 +68,7 @@ Around this core, the rest of the runtime's primitives, each a function
 `cargo run --bin primitives` lists them: all those of `boot/ocamlc` and
 `boot/ocamllex` but `caml_ml_gc_ramp_up`, which calls an OCaml function
 and so belongs to the interpreter. Not supported: effects, the bytecode
-toplevel, Dynlink, `Condition.wait`, `erf` and `erfc`, and marshalling
-bigarrays.
+toplevel, Dynlink, `Condition.wait`, and marshalling bigarrays.
 
 ## The interpreter
 
@@ -124,9 +127,8 @@ formats and in hexadecimal, conversions of floats to integers, `frexp`,
 `modf`, `Float.succ`, and `int_of_string`, `Int32.of_string`... and
 `float_of_string` on 161 strings, ill-formed ones included: 19,455
 results, all identical. `tests/oracle_prims.ml` does it for MD5,
-BLAKE2, `Random`'s generator and the float functions (4,792 results;
-`asinh`, `acosh` and `atanh` are Rust's own and may differ from glibc's in
-the last bit). `tests/oracle_engines.ml` generates a lexer and a parser
+BLAKE2, `Random`'s generator and the float functions (5,072 results,
+all identical). `tests/oracle_engines.ml` generates a lexer and a parser
 with `ocamllex` and `ocamlyacc` (`tests/engines/`), runs OCaml's engines
 on them step by step, the lexer on 23 inputs and the parser on 15 token
 sequences (errors and recoveries, stacks that grow), and records each
@@ -157,9 +159,8 @@ builds the standard library, ocamlc and ocamllex with the interpreted
 ocamlc, run by the interpreter, and compares the compiled files with those of the
 reference build: all 1,035 are identical (OCaml 5.5.2, in about 150 s
 with 8 jobs). Each run of ocamlc initialises the compiler afresh, in
-about half a second (there is no server: one would fork, and pass file
-descriptors over a socket, which safe Rust with the standard library
-alone cannot do).
+about half a second (there is no server, which would initialise it once
+and fork for each run, as byterun did).
 
 `OCAML_ORACLE=FILE` (the output of `../tools/oracle_constructors.ml`)
 checks each resolution of a constructor against the type checker's, and

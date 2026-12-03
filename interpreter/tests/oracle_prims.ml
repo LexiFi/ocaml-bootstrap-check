@@ -92,6 +92,7 @@ let f1 =
    "cbrt", Float.cbrt; "sin", sin; "cos", cos; "tan", tan; "asin", asin;
    "acos", acos; "atan", atan; "sinh", sinh; "cosh", cosh; "tanh", tanh;
    "asinh", Float.asinh; "acosh", Float.acosh; "atanh", Float.atanh;
+   "erf", Float.erf; "erfc", Float.erfc;
    "ceil", ceil; "floor", floor; "trunc", Float.trunc; "round", Float.round]
 
 let f2 =

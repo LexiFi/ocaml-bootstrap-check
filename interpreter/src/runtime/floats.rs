@@ -4,38 +4,11 @@
 use crate::runtime::fail::{Res, failwith};
 use crate::runtime::printf;
 
+pub use crate::runtime::ffi::{cbrt, frexp, ldexp, modf, nextafter};
+
 /// caml_format_float
 pub fn format_float(fmt: &[u8], d: f64) -> Res<Vec<u8>> {
     printf::format_float(fmt, d)
-}
-
-/// x 2^n, rounded once (C's ldexp, as musl's scalbn).
-pub fn ldexp(mut y: f64, mut n: i32) -> f64 {
-    let p2 = |e: i32| f64::from_bits(((0x3FF + e) as u64) << 52);
-    if n > 1023 {
-        y *= p2(1023);
-        n -= 1023;
-        if n > 1023 {
-            y *= p2(1023);
-            n -= 1023;
-            if n > 1023 {
-                n = 1023;
-            }
-        }
-    } else if n < -1022 {
-        // (scaled by 2^-1022 2^53, not 2^-1022 alone, so that the result is
-        // rounded once, when it is subnormal)
-        y *= p2(-1022) * p2(53);
-        n += 1022 - 53;
-        if n < -1022 {
-            y *= p2(-1022) * p2(53);
-            n += 1022 - 53;
-            if n < -1022 {
-                n = -1022;
-            }
-        }
-    }
-    y * p2(n)
 }
 
 /// caml_float_of_hex: the digits after "0x" (no sign); None if
@@ -136,68 +109,6 @@ fn is_c_space(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r')
 }
 
-/// strtoull with base 0 (0x: hexadecimal, 0: octal, decimal otherwise),
-/// on the whole of s, saturated; None if it does not read all of s.
-fn strtoull0(s: &[u8]) -> Option<u64> {
-    let (base, digits) = match s {
-        [b'0', b'x' | b'X', rest @ ..] if rest.first().is_some_and(|c| c.is_ascii_hexdigit()) => (16, rest),
-        [b'0', ..] => (8, s),
-        _ => (10, s),
-    };
-    if digits.is_empty() {
-        return None;
-    }
-    let mut n: u64 = 0;
-    for &c in digits {
-        let d = (c as char).to_digit(base)? as u64;
-        n = n.saturating_mul(base as u64).saturating_add(d);
-    }
-    Some(n)
-}
-
-/// strtod, on the whole of s (None if it does not read all of it).
-fn strtod(s: &[u8]) -> Option<f64> {
-    let s = &s[s.iter().position(|&c| !is_c_space(c)).unwrap_or(s.len())..];
-    let (neg, body) = match s.first() {
-        Some(b'-') => (true, &s[1..]),
-        Some(b'+') => (false, &s[1..]),
-        _ => (false, s),
-    };
-    let lower: Vec<u8> = body.to_ascii_lowercase();
-    let x = if lower == b"inf" || lower == b"infinity" {
-        f64::INFINITY
-    } else if lower.starts_with(b"nan") {
-        // nan, or nan(n-char-sequence)
-        let rest = &body[3..];
-        if rest.is_empty() {
-            f64::NAN
-        } else {
-            let [b'(', chars @ .., b')'] = rest else {
-                return None;
-            };
-            if !chars.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_') {
-                return None;
-            }
-            // glibc puts the number, if it is one, in the mantissa, below
-            // the quiet bit
-            let payload = strtoull0(chars).unwrap_or(0);
-            f64::from_bits(f64::NAN.to_bits() | (payload & ((1 << 51) - 1)))
-        }
-    } else if lower.starts_with(b"0x") {
-        // (strtod's hexadecimal floats: those after spaces)
-        float_of_hex(&body[2..])?
-    } else {
-        // Decimal: digits, a point, digits (one at least), an exponent
-        let ok_char = |c: &u8| c.is_ascii_digit() || matches!(c, b'.' | b'e' | b'E' | b'+' | b'-');
-        // (and no second sign, which Rust's parse would take)
-        if body.is_empty() || matches!(body[0], b'+' | b'-') || !body.iter().all(ok_char) {
-            return None;
-        }
-        std::str::from_utf8(body).ok()?.parse::<f64>().ok()?
-    };
-    Some(if neg { -x } else { x })
-}
-
 /// caml_float_of_string
 pub fn float_of_string(s: &[u8]) -> Res<f64> {
     // Remove the '_' characters
@@ -214,7 +125,7 @@ pub fn float_of_string(s: &[u8]) -> Res<f64> {
     let d = if rest.len() >= 2 && rest[0] == b'0' && (rest[1] == b'x' || rest[1] == b'X') {
         float_of_hex(&rest[2..]).map(|d| sign * d)
     } else {
-        strtod(&buf)
+        crate::runtime::ffi::strtod(&buf)
     };
     match d {
         Some(d) => Ok(d),
@@ -277,76 +188,6 @@ pub fn hexstring_of_float(x: f64, prec: i64, style: u8) -> String {
     }
     s.push_str(&format!("p{exp:+}"));
     s
-}
-
-/// Float.frexp: (m, e) with x = m 2^e, 0.5 <= |m| < 1 (or x itself if 0,
-/// infinite or NaN).
-pub fn frexp(x: f64) -> (f64, i32) {
-    if x == 0.0 || !x.is_finite() {
-        return (x, 0);
-    }
-    let bits = x.to_bits();
-    let biased = ((bits >> 52) & 0x7FF) as i32;
-    if biased == 0 {
-        // subnormal: scale it up first
-        let (m, e) = frexp(x * f64::from_bits((0x3FF + 64) << 52));
-        return (m, e - 64);
-    }
-    let m = f64::from_bits((bits & !(0x7FF << 52)) | (0x3FE << 52));
-    (m, biased - 0x3FE)
-}
-
-/// glibc's cbrt (sysdeps/ieee754/dbl-64/s_cbrt.c): a polynomial, then a
-/// step of Halley's method. (Rust's own is correctly rounded, glibc's is
-/// not always: they differ by an ulp at times.) The constants are glibc's,
-/// digit for digit.
-#[allow(clippy::excessive_precision)]
-pub fn cbrt(x: f64) -> f64 {
-    const CBRT2: f64 = 1.2599210498948731648; // 2^(1/3)
-    const SQR_CBRT2: f64 = 1.5874010519681994748; // 2^(2/3)
-    const FACTOR: [f64; 5] = [1.0 / SQR_CBRT2, 1.0 / CBRT2, 1.0, CBRT2, SQR_CBRT2];
-    // x = xm 2^xe, xm in [0.5, 1)
-    let (xm, xe) = frexp(x.abs());
-    if x == 0.0 || !x.is_finite() {
-        return x + x;
-    }
-    let u = 0.354895765043919860
-        + (1.50819193781584896
-            + (-2.11499494167371287
-                + (2.44693122563534430
-                    + (-1.83469277483613086 + (0.784932344976639262 - 0.145263899385486377 * xm) * xm) * xm)
-                    * xm)
-                * xm)
-            * xm;
-    let t2 = u * u * u;
-    let ym = u * (t2 + 2.0 * xm) / (2.0 * t2 + xm) * FACTOR[(2 + xe % 3) as usize];
-    ldexp(if x > 0.0 { ym } else { -ym }, xe / 3)
-}
-
-/// Float.modf: the fractional and integral parts, with the sign of x.
-pub fn modf(x: f64) -> (f64, f64) {
-    if x.is_infinite() {
-        return (0.0f64.copysign(x), x);
-    }
-    let i = x.trunc();
-    ((x - i).copysign(x), i)
-}
-
-/// C's nextafter.
-pub fn nextafter(x: f64, y: f64) -> f64 {
-    if x.is_nan() || y.is_nan() {
-        return x + y;
-    }
-    if x == y {
-        return y;
-    }
-    if x == 0.0 {
-        // the smallest subnormal, with the sign of y
-        return f64::from_bits(1).copysign(y);
-    }
-    let bits = x.to_bits();
-    let away = (y > x) == (x > 0.0);
-    f64::from_bits(if away { bits + 1 } else { bits - 1 })
 }
 
 /// Float.classify_float: FP_normal, FP_subnormal, FP_zero, FP_infinite,
