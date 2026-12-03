@@ -1,9 +1,8 @@
 """Verify OCaml's bootstrap binaries: rebuild boot/ocamlc and boot/ocamllex
-from the sources, with camlpyrun (never running them), and compare.
+from the sources, with an OCaml interpreter written in Rust (rustrun/),
+never running them, and compare.
 
-    python3 bootstrap/verify.py [-j N]
-                                [--interpreter camlpyrun|byterun|rustrun]
-                                [--json FILE] [--log FILE]
+    python3 bootstrap/verify.py [-j N] [--json FILE] [--log FILE]
 
 ocaml/ must be a git checkout of the commit to check: one where boot/ is
 what `make bootstrap` makes from the sources of that commit, i.e. the last
@@ -12,10 +11,8 @@ after that, until the next bootstrap). The steps, from scratch:
 
   configure   ocaml/: ./configure (without zstd), and the C programs that
               are needed: runtime/primitives (a list), yacc/ocamlyacc
-  byterun     with --interpreter byterun: build byterun (C, byterun/),
-              with the runtime library of these sources
-  rustrun     with --interpreter rustrun: build rustrun (Rust, rustrun/,
-              with cargo: on the PATH, or in ~/.cargo/bin)
+  rustrun     build rustrun (rustrun/, with cargo: on the PATH, or in
+              ~/.cargo/bin)
   ocamllex    bootstrap ocamllex from its sources (bootstrap/ocamllex.py)
   prepare     generate the sources that the build generates
               (bootstrap/ocamlc.py prepare)
@@ -29,10 +26,8 @@ The result (also written as JSON with --json) is one of:
 
   verified    the rebuilt binaries are identical to the commit's
   mismatch    they are different
-  unverified  a step failed (e.g. camlpyrun does not handle something
+  unverified  a step failed (e.g. rustrun does not handle something
               in these sources): nothing is known about the binaries
-
-The interpreter is camlpyrun by default (see bootstrap/interpreter.py).
 
 The exit status is 0 unless something went wrong in this script itself.
 """
@@ -50,7 +45,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
 
 import bootversion  # noqa: E402
-import interpreter  # noqa: E402
 OCAML = os.path.join(ROOT, "ocaml")
 BUILD = os.path.join(ROOT, "bootstrap", "_build")
 STAGE2 = os.path.join(BUILD, "stage2")
@@ -77,22 +71,13 @@ def now():
 def steps(jobs):
     """(name, command, directory) of each step."""
     python = sys.executable
-    byterun = []
-    if interpreter.name() == "rustrun":
-        cargo = shutil.which("cargo") or os.path.expanduser(
-            "~/.cargo/bin/cargo")
-        byterun = [("rustrun", [cargo, "build", "--release", "--quiet"],
-                    os.path.join(ROOT, "rustrun"))]
-    if interpreter.name() == "byterun":
-        byterun = [("byterun", [
-            "sh", "-c", "make -j%d runtime/libcamlrun.a runtime/prims.o && "
-            "make -C ../byterun clean && make -C ../byterun -j%d byterun"
-            % (jobs, jobs)], OCAML)]
+    cargo = shutil.which("cargo") or os.path.expanduser("~/.cargo/bin/cargo")
     return [
         ("configure", ["sh", "-c", "./configure -q %s && make -j%d "
                        "runtime/primitives yacc/ocamlyacc"
                        % (" ".join(CONFIGURE), jobs)], OCAML),
-    ] + byterun + [
+        ("rustrun", [cargo, "build", "--release", "--quiet"],
+         os.path.join(ROOT, "rustrun")),
         ("ocamllex", [python, "bootstrap/ocamllex.py"], ROOT),
         ("prepare", [python, "bootstrap/ocamlc.py", "prepare"], ROOT),
         ("stage1", [python, "bootstrap/stage1.py", "-j", str(jobs)], ROOT),
@@ -109,8 +94,7 @@ def run_step(name, command, cwd, log):
     log.flush()
     start = time.time()
     process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT,
-                               env=dict(os.environ, PYTHONPATH=ROOT))
+                               stderr=subprocess.STDOUT)
     tail = []
     for line in iter(process.stdout.readline, b""):
         sys.stdout.buffer.write(line)
@@ -131,11 +115,11 @@ def verify(jobs, log):
         "commit_subject": git("log", "-1", "--format=%s"),
         "boot": {tool: {"blob": git("rev-parse", "HEAD:boot/" + tool)}
                  for tool in TOOLS},
-        "camlpyrun_commit": subprocess.run(
+        "checker_commit": subprocess.run(
             ["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True,
             text=True).stdout.strip(),
         "python": sys.version.split()[0],
-        "interpreter": interpreter.name(),
+        "interpreter": "rustrun",
         "started": now(),
         "steps": {},
     }
@@ -185,9 +169,6 @@ def main(argv):
             json_file = args.pop(0)
         elif option == "--log" and args:
             log_file = args.pop(0)
-        elif option == "--interpreter" and args:
-            os.environ["BOOTSTRAP_INTERPRETER"] = args.pop(0)
-            interpreter.name()          # (checks it)
         else:
             print(__doc__)
             return 2

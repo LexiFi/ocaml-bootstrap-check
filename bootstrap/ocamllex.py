@@ -59,8 +59,7 @@ def ocamllex(lexer_ml, args, cwd):
         elif os.path.exists(os.path.join(LEX, unit + ".ml")):
             files.append(os.path.join(LEX, unit + ".ml"))
     start = time.time()
-    run(interpreter.command() + files + ["--"] + args, cwd=cwd,
-        env=interpreter.env())
+    run(interpreter.command() + files + ["--"] + args, cwd=cwd)
     print("  (%.1f s)" % (time.time() - start))
 
 

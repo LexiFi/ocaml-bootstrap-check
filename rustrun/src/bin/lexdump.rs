@@ -1,6 +1,5 @@
 //! lexdump [--positions] FILE...: prints the tokens of each FILE, one per
-//! line, as byterun's lexdump does (and `tools/compare_lexer.py --dump`):
-//! line:col KIND VALUE..., and with --positions, the column after the token
+//! line: line:col KIND VALUE..., and with --positions, the column after the token
 //! and its file (as set by line directives; - for the file given):
 //! line:col-end_col file KIND...
 

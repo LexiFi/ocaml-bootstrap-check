@@ -26,25 +26,34 @@
 //!   lexing.rs   ocamllex's automaton (runtime/lexing.c)
 //!   parsing.rs  ocamlyacc's automaton (runtime/parsing.c)
 //!   md5.rs      Digest (runtime/md5.c, blake2.c)
-//!   bigarray.rs bigarrays, for Random (runtime/bigarray.c, prng.c)
+//!   bigarray.rs bigarrays, for Random and the compiler (runtime/bigarray.c, prng.c)
 //!   stubs.rs    the GC, domains, backtraces...: not much of them
 //!   printf.rs   C's printf, for one integer or float conversion (glibc's)
 //!   ints.rs     int_of_string, Printf's %d... (runtime/ints.c)
 //!   floats.rs   float_of_string, Printf's %f %e %g %h (runtime/floats.c)
 //!
-//! The interpreter (camlpyrun's design, as byterun ports it):
+//! The interpreter. There is no type checker (the sources are those of a
+//! compiler that type-checks them): where OCaml's types decide what the
+//! program means, the interpreter works it out otherwise (see
+//! disambiguate.rs). From the source text to the whole program:
 //!
-//!   lexer.rs    the OCaml lexer (byterun/lexer.c)
-//!   ast.rs      the syntax tree (byterun/ast.h, camlpyrun/syntax.py)
-//!   parser.rs   the OCaml parser (byterun/parser.c)
-//!   interp.rs   the interpreter's state, values (byterun/values.c)
-//!   env.rs      environments, types, constructors (byterun/env.c)
-//!   disambiguate.rs  which constructor or field a name is (byterun/disambiguate.c)
-//!   modules.rs  modules, functors, signatures (byterun/modules.c)
-//!   translprim.rs    the % primitives (byterun/translprim.c)
-//!   compile.rs  expressions compiled to closures (byterun/compile.c)
-//!   deps.rs     the units a unit uses (byterun/deps.c)
-//!   driver.rs   loading units, the standard library (byterun/driver.c)
+//!   lexer.rs    the OCaml lexer, as parsing/lexer.mll
+//!   ast.rs      the syntax tree (a subset of the compiler's Parsetree)
+//!   parser.rs   the OCaml parser, as parsing/parser.mly; it also records
+//!               hints about types for disambiguate.rs
+//!   interp.rs   the interpreter's state; closures, exceptions, modules as
+//!               values
+//!   env.rs      environments: namespaces, the declarations of types,
+//!               constructors and record fields
+//!   disambiguate.rs  choosing a constructor or field without types
+//!   modules.rs  structures, modules, functors, signatures
+//!   translprim.rs    the primitives the compiler translates itself (%...)
+//!   compile.rs  expressions and patterns compiled to trees of code
+//!               (frames, flat closures, tail calls, labels, matching)
+//!   deps.rs     which modules a source file mentions
+//!   driver.rs   loading a program and the units of the standard library
+//!               it uses, running it, reporting how it ended
+//!   bin/rustrun.rs   the command line
 
 #![forbid(unsafe_code)]
 

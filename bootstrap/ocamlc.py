@@ -7,15 +7,10 @@ interpreter.
     python3 bootstrap/ocamlc.py run [-- ARG...]
         Run the interpreted ocamlc with the given arguments (in the
         current directory).
-    python3 bootstrap/ocamlc.py serve SOCKET
-        Serve the interpreted ocamlc on the Unix socket SOCKET (see
-        camlpyrun/server.py): `python3 -m camlpyrun.client SOCKET ARG...`
-        then runs it without paying for its initialisation (Unix only).
     python3 bootstrap/ocamlc.py hello
         Compile a hello world with the interpreted ocamlc, compiling the
         part of the standard library it needs first, and run it with
-        ocamlrun (in bootstrap/_build/hello). Uses a server where
-        possible.
+        ocamlrun (in bootstrap/_build/hello).
 
 Needs a configured OCaml tree (cd ocaml && ./configure) with
 runtime/primitives and runtime/ocamlrun (make runtime/ocamlrun) and
@@ -24,10 +19,8 @@ yacc/ocamlyacc (make yacc/ocamlyacc).
 
 import os
 import shutil
-import socket
 import subprocess
 import sys
-import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -56,8 +49,8 @@ def read(name):
 
 def make_variable(name):
     """The value of a variable of the OCaml Makefile. (Not in the
-    environment of a make running this, e.g. the build of stage 1 without
-    a server: its MAKEFLAGS would print directories, or ask its jobserver.)
+    environment of a make running this, e.g. the build of stage 1: its
+    MAKEFLAGS would print directories, or ask its jobserver.)
     """
     env = {k: v for k, v in os.environ.items()
            if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")}
@@ -150,7 +143,7 @@ def prepare():
             interpreter.command() + ["tools/make_opcodes.ml", "--",
                                      "-opcodes"],
             cwd=OCAML, stdin=stdin, check=True, capture_output=True,
-            text=True, env=interpreter.env()).stdout
+            text=True).stdout
     write("bytecomp/opcodes.ml", out)
 
 
@@ -161,7 +154,7 @@ def run(args, argv0=None):
     if argv0 is not None:
         command += ["--argv0", argv0]
     command += hints() + sources() + ["--"]
-    return subprocess.run(command + args, env=interpreter.env()).returncode
+    return subprocess.run(command + args).returncode
 
 
 def hints():
@@ -179,67 +172,32 @@ def ocamlc_command():
     return interpreter.command() + hints() + sources() + ["--"]
 
 
-def server_command(socket_path):
-    return interpreter.command() + hints() + ["--serve", socket_path] \
-        + sources()
+def read_source(path):
+    with open(path, "rb") as f:
+        return f.read().decode("latin-1")
 
 
-def serve(socket_path):
-    """Serve the interpreted ocamlc on a Unix socket (forever)."""
-    return subprocess.run(server_command(socket_path),
-                          env=dict(os.environ, PYTHONPATH=ROOT)).returncode
-
-
-def can_serve():
-    return hasattr(os, "fork") and hasattr(socket, "AF_UNIX") \
-        and interpreter.can_serve()
-
-
-class Server:
-    """A server for the interpreted ocamlc, in the background, for the
-    duration of a `with` block; `command` runs ocamlc through it."""
-
-    def __enter__(self):
-        # (in a temporary directory: the path of a Unix socket is short)
-        self.directory = tempfile.mkdtemp(prefix="camlpyrun-")
-        self.socket = os.path.join(self.directory, "ocamlc.sock")
-        self.process = subprocess.Popen(server_command(self.socket),
-                                        env=interpreter.env())
-        while not self.ready():
-            if self.process.poll() is not None:
-                raise RuntimeError("the ocamlc server failed to start")
-            time.sleep(0.1)
-        self.command = interpreter.client(self.socket)
-        return self
-
-    def ready(self):
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-                s.connect(self.socket)
-            return True
-        except OSError:
-            return False
-
-    def __exit__(self, *_):
-        self.process.terminate()
-        self.process.wait()
-        shutil.rmtree(self.directory)
-
-
-class NoServer:
-    def __enter__(self):
-        self.command = ocamlc_command()
-        return self
-
-    def __exit__(self, *_):
-        pass
+def expand_module_aliases(text):
+    """What stdlib/expand_module_aliases.awk does to stdlib.ml{,i}: after
+    the line (*MODULE_ALIASES*), `module List = List` becomes `module List
+    = Stdlib__List` (without the line directive and the documentation
+    comments that it adds)."""
+    out = []
+    aliases = False
+    for line in text.split("\n"):
+        words = line.split()
+        if not aliases:
+            aliases = "(*MODULE_ALIASES*)" in line
+            if aliases:
+                continue
+        elif words[:1] == ["module"]:
+            line = "module %s = Stdlib__%s" % (words[1], words[3])
+        out.append(line)
+    return "\n".join(out)
 
 
 def hello():
     """Compile and run hello world with the interpreted ocamlc."""
-    sys.path.insert(0, ROOT)
-    from camlpyrun.driver import Stdlib, expand_module_aliases, read_source
-    stdlib = Stdlib()
     directory = os.path.join(ROOT, "bootstrap", "_build", "hello")
     os.makedirs(directory, exist_ok=True)
 
@@ -250,7 +208,8 @@ def hello():
     for name in ("camlinternalFormatBasics.ml", "camlinternalFormatBasics.mli",
                  "std_exit.ml"):
         put(name, read_source(path("stdlib", name)))
-    put("stdlib.ml", stdlib.source("stdlib"))
+    put("stdlib.ml",
+        expand_module_aliases(read_source(path("stdlib", "stdlib.ml"))))
     put("stdlib.mli",
         expand_module_aliases(read_source(path("stdlib", "stdlib.mli"))))
     put("hello.ml", 'let () = print_endline "Hello, world!"\n')
@@ -270,15 +229,13 @@ def hello():
                      "stdlib.cmo", "hello.cmo", "std_exit.cmo",
                      "-o", "hello"],
     ]
-    with (Server() if can_serve() else NoServer()) as server:
-        for args in steps:
-            print("+ ocamlc " + " ".join(args), flush=True)
-            start = time.time()
-            if subprocess.run(server.command + args, cwd=directory,
-                              env=dict(os.environ, PYTHONPATH=ROOT)
-                              ).returncode != 0:
-                return 1
-            print("  (%.1f s)" % (time.time() - start), flush=True)
+    for args in steps:
+        print("+ ocamlc " + " ".join(args), flush=True)
+        start = time.time()
+        if subprocess.run(ocamlc_command() + args,
+                          cwd=directory).returncode != 0:
+            return 1
+        print("  (%.1f s)" % (time.time() - start), flush=True)
     return subprocess.run([path("runtime", "ocamlrun"), "./hello"],
                           cwd=directory).returncode
 
@@ -289,8 +246,6 @@ def main(argv):
     if argv[1:2] == ["prepare"]:
         prepare()
         return 0
-    if argv[1:2] == ["serve"] and len(argv) == 3:
-        return serve(argv[2])
     if argv[1:2] == ["run"]:
         args = argv[2:]
         if args[:1] == ["--"]:

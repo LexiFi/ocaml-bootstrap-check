@@ -9,7 +9,8 @@ older: it contains the version of an earlier development snapshot, e.g.
 sources, boot/ocamlc then differs only by that string.
 
 So we read the version from the binary being checked (Sys.ocaml_version,
-in its global data) and, if it is not that of the sources, generate
+in its global data: bootstrap/bootversion.ml, run by rustrun, which must
+have been built) and, if it is not that of the sources, generate
 stdlib/sys.ml with it, as configure would have for that version. This is
 only data taken from the binary: everything else must still be identical
 for the binary to be verified, and the result says which version was used.
@@ -21,58 +22,26 @@ prints the version found in it.
 
 import os
 import re
-import struct
+import subprocess
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 
-from camlpyrun.runtime.intern import caml_input_value_from_bytes  # noqa
-from camlpyrun.values import Block  # noqa: E402
+import interpreter  # noqa: E402
 
 VERSION = re.compile(rb"(\d+)\.(\d+)\.(\d+)(?:([+~])(.*))?")
-
-
-def sections(data):
-    """The sections of a bytecode executable, by name (see
-    bytecomp/bytesections.ml: a table of (name, length) at the end, before
-    a 16-byte trailer)."""
-    count = struct.unpack(">I", data[-16:-12])[0]
-    table = data[-16 - 8 * count:-16]
-    entries = [(table[8 * i:8 * i + 4].decode("ascii"),
-                struct.unpack(">I", table[8 * i + 4:8 * i + 8])[0])
-               for i in range(count)]
-    result, end = {}, len(data) - 16 - 8 * count
-    for name, length in reversed(entries):
-        result[name] = data[end - length:end]
-        end -= length
-    return result
-
-
-def strings(value):
-    """The strings reachable from an OCaml value."""
-    found, seen, stack = set(), set(), [value]
-    while stack:
-        v = stack.pop()
-        if type(v) is bytearray:
-            found.add(bytes(v))
-        elif type(v) is Block and id(v) not in seen:
-            seen.add(id(v))
-            stack.extend(f for f in v.fields
-                         if type(f) in (Block, bytearray))
-    return found
 
 
 def version_of(path):
     """The version string in the global data of the bytecode executable
     `path` (Sys.ocaml_version: the only string there that is a whole
     version), or None if there is not exactly one."""
-    with open(path, "rb") as f:
-        data = f.read()
-    globals_ = caml_input_value_from_bytes(bytearray(sections(data)["DATA"]),
-                                           0)
-    found = [s for s in strings(globals_) if VERSION.fullmatch(s)]
-    return found[0].decode("ascii") if len(found) == 1 else None
+    out = subprocess.run(
+        interpreter.command() + [os.path.join(HERE, "bootversion.ml"), "--",
+                                 os.path.abspath(path)],
+        check=True, capture_output=True, text=True).stdout.strip()
+    return out or None
 
 
 def set_sys_ml(path, version):

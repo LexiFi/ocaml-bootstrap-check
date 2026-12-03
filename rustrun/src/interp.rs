@@ -1,6 +1,5 @@
 //! The interpreter's state, and the values it makes that are not plain
-//! data: a port of byterun/values.c (itself a translation of
-//! camlpyrun/values.py).
+//! data.
 //!
 //! Values are OCaml's own, in the runtime's heap (see value.rs):
 //!
@@ -48,7 +47,7 @@
 //! What the interpreter keeps outside of the heap (environments, modules)
 //! is in tables here, and the heap refers to it by number: the frames of
 //! functions, which are OCaml values, hold environments that way. Nothing
-//! is ever freed, as in byterun.
+//! is ever freed.
 
 use std::collections::HashMap;
 use std::fmt::Display;
@@ -223,7 +222,7 @@ impl Interp {
     pub fn new(rt: Runtime) -> Interp {
         let mut rt = rt;
         // The predefined exceptions: what the runtime has as the first
-        // fields of caml_global_data (runtime.c in byterun), and Todo
+        // fields of caml_global_data (runtime/startup_aux.c), and Todo
         let mut predefined = [Value::UNIT; N_PREDEFINED];
         for (i, name) in PREDEFINED_NAMES.iter().enumerate() {
             let s = rt.string(name.as_bytes());
@@ -263,7 +262,7 @@ impl Interp {
 
     // -- Blocks ----------------------------------------------------------------
 
-    /// What camlpyrun calls a Block: a block with fields (tuples, records,
+    /// A block with fields (tuples, records,
     /// constructors, arrays, exception slots, lazy values...), not a
     /// string, a float, a function, a custom block.
     pub fn is_block(&self, v: Value) -> bool {

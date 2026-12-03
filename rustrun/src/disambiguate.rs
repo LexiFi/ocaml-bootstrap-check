@@ -1,15 +1,59 @@
-//! Type-directed disambiguation, without types: a port of
-//! byterun/disambiguate.c (a translation of camlpyrun/disambiguate.py, see
-//! its docstring for the rules).
+//! Type-directed disambiguation, without types.
 //!
 //! OCaml's type checker knows the type expected where a constructor or a
-//! record field is used, and may use it to pick a constructor or field
-//! that is not the one in scope. The interpreter has no types. It looks
-//! up the name in scope, and when that cannot be right, chooses among all
-//! the constructors or fields declared with that name so far (Declared in
-//! env.rs) using what it can see: the arity it is written with, the
-//! expected type when known (a Hint), the files involved, and hints from
-//! files (bootstrap/hints/).
+//! record field is used, and may use it to pick a constructor or field that
+//! is not the one in scope (type-directed disambiguation, warning 40: the
+//! compiler's own sources rely on it). The interpreter has no types. It
+//! looks up the name in scope, and when that cannot be right, chooses among
+//! all the constructors or fields declared with that name so far (Declared
+//! in env.rs) using what it can see. A wrong choice gives a wrong value: the
+//! bootstrap, which compares the result with OCaml's own, would show it.
+//!
+//! Constructors (`constructor`, `resolve_constructor`), in order:
+//!
+//!   1. A hint (bootstrap/hints/, see load_hints) for that use, if any:
+//!      where nothing else can tell. It always wins.
+//!   2. The constructor in scope, if it fits: it has arguments or not as
+//!      written (written_arity), and the type expected, if known (`hint`):
+//!        - the other constructors of a `match` or `function` (the parser
+//!          records them: PConstruct's siblings), whose type must have them
+//!          all; or "exception", for exception cases;
+//!        - the type of a constructor argument or record field that it is
+//!          in (argument_type, RecordType::field_type), or of a type
+//!          annotation (annotation_hint, the parser records annotations).
+//!   3. An exception hidden by a type declared after it (the Exception
+//!      namespace).
+//!   4. Among all the constructors of that name that fit, those whose
+//!      candidates all have the same representation (tag, arity), trying in
+//!      turn: those of the same file as the one in scope; those of the file
+//!      using it and the units it mentions (visible_origin); for `M.f C`,
+//!      those of the unit M (Construct's applied_in, recorded by the
+//!      parser); all. Each group is tried first with the exact number of
+//!      arguments, then allowing a tuple for a constructor with one
+//!      argument.
+//!   5. The constructor in scope anyway; else, out of scope, the only
+//!      candidate (or all with the same representation).
+//!
+//! node_constructor resolves the constructor of a node of the syntax tree,
+//! with two caches (the resolution is the same in the same environment, or
+//! for the same constructor in scope and candidates): this is on the hot
+//! path of the interpreter.
+//!
+//! Record fields (`field`, `record_type`): the field in scope if its record
+//! has the size of the block (when known); otherwise the fields of that name
+//! in records of that size. The record type of a record expression or
+//! pattern is that of its first field if all its fields belong to it,
+//! otherwise the most recently declared type that has them all (and the
+//! size of the value matched, for a pattern). compile.rs also uses the
+//! record type a block was built with (Interp::record_type_of), and the
+//! type of a parameter `(x : M.t)` for `x.f`.
+//!
+//! For development, the oracle: the real type checker's choices, to find
+//! the hints that are needed. tools/oracle_constructors.ml prints them for
+//! the .cmt files of the reference build; with that output in FILE,
+//! RUSTRUN_ORACLE=FILE makes rustrun check each of its resolutions against
+//! it (and use the oracle's), and write the hints that would fix the
+//! differences to RUSTRUN_ORACLE_LOG (default: oracle.log).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -40,6 +84,17 @@ struct State {
     unit_files: HashMap<Vec<u8>, Bytes>,
     /// "NAME:LINE:COLUMN" -> the hints
     hints: HashMap<Vec<u8>, Vec<FileHint>>,
+    /// the same, from the oracle (see the module's documentation), and
+    /// the file where to write the hints it finds
+    oracle: HashMap<Vec<u8>, Vec<FileHint>>,
+    oracle_log: Option<String>,
+}
+
+/// Hints, or the oracle's.
+#[derive(Clone, Copy)]
+enum Table {
+    Hints,
+    Oracle,
 }
 
 thread_local! {
@@ -100,8 +155,24 @@ fn hint_key(name: &[u8], line: i64, col: i64) -> Vec<u8> {
 /// meaning that the constructor NAME used at FILE:LINE:COLUMN (FILE: a
 /// suffix of the path) is that of the type PATH (e.g. t or M.t, possibly a
 /// suffix of its path) declared in the compilation unit UNIT; `#` starts a
-/// comment.
+/// comment. (For the oracle, lines also have TAG/ARITY, the
+/// representation of the constructor.)
 pub fn load_hints(path: &str) {
+    load_table(path, Table::Hints);
+}
+
+/// Use the oracle in `path` (see the module's documentation), writing
+/// the hints it finds to `log`.
+pub fn set_oracle(path: &str, log: &str) {
+    load_table(path, Table::Oracle);
+    STATE.with(|s| s.borrow_mut().oracle_log = Some(log.to_string()));
+}
+
+pub fn oracle_active() -> bool {
+    STATE.with(|s| s.borrow().oracle_log.is_some())
+}
+
+fn load_table(path: &str, table: Table) {
     let text = match std::fs::read(path) {
         Ok(t) => t,
         Err(_) => fatal(format!("cannot open {path}")),
@@ -140,7 +211,14 @@ pub fn load_hints(path: &str) {
             repr,
         };
         let k = hint_key(name, number(&where_[c1 + 1..c2]), number(&where_[c2 + 1..]));
-        STATE.with(|s| s.borrow_mut().hints.entry(k).or_default().push(h));
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let t = match table {
+                Table::Hints => &mut s.hints,
+                Table::Oracle => &mut s.oracle,
+            };
+            t.entry(k).or_default().push(h)
+        });
     }
 }
 
@@ -150,14 +228,20 @@ fn representation_arity(c: &Constructor) -> i64 {
     if c.record.is_some() { 1 } else { c.arity }
 }
 
-/// The constructor `name` used at `where_`, if there is a hint for it.
-fn hinted_constructor(name: &[u8], where_: Option<&Loc>) -> Option<Rc<Constructor>> {
-    let w = where_?;
+/// The constructor `name` used at `where_`, if `table` has a hint for it,
+/// and the hint line (as the oracle's log has it); an error if the hint
+/// does not designate a single constructor.
+fn hinted_constructor(table: Table, name: &[u8], where_: Option<&Loc>) -> Result<Option<(Rc<Constructor>, String)>, String> {
+    let Some(w) = where_ else { return Ok(None) };
     let s = short_name(name);
     let k = hint_key(s, w.line, w.col);
     STATE.with(|st| {
         let st = st.borrow();
-        let hints = st.hints.get(&k)?;
+        let hints = match table {
+            Table::Hints => st.hints.get(&k),
+            Table::Oracle => st.oracle.get(&k),
+        };
+        let Some(hints) = hints else { return Ok(None) };
         for h in hints {
             if !w.file.ends_with(&h.suffix) {
                 continue;
@@ -198,19 +282,79 @@ fn hinted_constructor(name: &[u8], where_: Option<&Loc>) -> Option<Rc<Constructo
                 }
                 (found, distinct)
             });
-            match found {
-                Some(f) if distinct => return Some(f),
-                _ => fatal(format!(
+            return match found {
+                Some(f) if distinct => {
+                    let type_name = f.type_info.as_ref().map_or(String::new(), |t| show(&t.name));
+                    let line = format!(
+                        "{}:{}:{} {} {}.{}",
+                        show(&h.suffix),
+                        w.line,
+                        w.col,
+                        show(s),
+                        show(&h.unit),
+                        type_name
+                    );
+                    Ok(Some((f, line)))
+                }
+                _ => Err(format!(
                     "hint {}.{} for {}: no single candidate (in {})",
                     show(&h.unit),
                     show(&h.type_),
                     show(name),
                     origin.map_or("?".to_string(), |o| show(&o))
                 )),
-            }
+            };
         }
-        None
+        Ok(None)
     })
+}
+
+fn oracle_log(line: &str) {
+    use std::io::Write;
+    let Some(path) = STATE.with(|s| s.borrow().oracle_log.clone()) else { return };
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut f| writeln!(f, "{line}"));
+    if written.is_err() {
+        fatal(format!("cannot write {path}"));
+    }
+}
+
+/// The constructor the oracle gives for `name` at `where_`, if any; logs
+/// the hint that would fix the resolution `result` (None if it failed)
+/// if it has another representation.
+fn check_with_oracle(name: &[u8], where_: Option<&Loc>, result: Result<Rc<Constructor>, String>) -> Rc<Constructor> {
+    let x = match hinted_constructor(Table::Oracle, name, where_) {
+        Ok(x) => x,
+        Err(e) => {
+            if let Some(w) = where_ {
+                oracle_log(&format!("# {}:{}:{}: {e}", show(&w.file), w.line, w.col));
+            }
+            None
+        }
+    };
+    let Some((x, line)) = x else {
+        return match result {
+            Ok(r) => r,
+            Err(_) => fatal_at(where_, format!("constructor {}: not found, and not in the oracle", show(name))),
+        };
+    };
+    let same = matches!(&result, Ok(r) if r.tag == x.tag && r.arity == x.arity && r.slot == x.slot);
+    if !same {
+        oracle_log(&line);
+    }
+    x
+}
+
+/// The result of resolve_constructor: with the oracle, checked against
+/// it; otherwise, an error is fatal.
+fn resolved(name: &[u8], where_: Option<&Loc>, result: Result<Rc<Constructor>, String>) -> Rc<Constructor> {
+    if oracle_active() {
+        return check_with_oracle(name, where_, result);
+    }
+    result.unwrap_or_else(|e| fatal_at(where_, e))
 }
 
 // -- Constructors ----------------------------------------------------------------------
@@ -306,16 +450,13 @@ fn in_group(
 
 /// A constructor `name` not in scope: the last one declared, if all those
 /// of that name are the same, as far as the representation of values goes.
-fn constructor_out_of_scope(name: &[u8], where_: Option<&Loc>) -> Rc<Constructor> {
+fn constructor_out_of_scope(name: &[u8]) -> Result<Rc<Constructor>, String> {
     with_constructors(short_name(name), |all| {
-        let Some(last) = all.last() else { fatal_at(where_, format!("Unbound constructor {}", show(name))) };
+        let Some(last) = all.last() else { return Err(format!("Unbound constructor {}", show(name))) };
         if all.iter().any(|x| x.tag != last.tag || x.arity != last.arity) {
-            fatal_at(
-                where_,
-                format!("ambiguous constructor {} (out of scope, {} candidates)", show(name), all.len()),
-            );
+            return Err(format!("ambiguous constructor {} (out of scope, {} candidates)", show(name), all.len()));
         }
-        last.clone()
+        Ok(last.clone())
     })
 }
 
@@ -329,16 +470,16 @@ fn resolve_constructor(
     arity: i64,
     where_: Option<&Loc>,
     applied_in: Option<&Name>,
-) -> Rc<Constructor> {
+) -> Result<Rc<Constructor>, String> {
     let u = Use { short: short_name(name), hint, arity };
-    if let Some(x) = hinted_constructor(name, where_) {
-        return x;
+    if let Some((x, _)) = hinted_constructor(Table::Hints, name, where_)? {
+        return Ok(x);
     }
     if (hint.is_some() || arity != ARITY_UNKNOWN) && !matches!(&c, Some(c) if fits(&u, c, false)) {
         // an exception hidden by a type declared after it
         if let Some(Entry::Constructor(e)) = env_find_in(env, Ns::Exception, name)
             && !matches!(&c, Some(c) if Rc::ptr_eq(c, &e)) && fits(&u, &e, true) {
-                return e;
+                return Ok(e);
             }
         let origin = applied_in.and_then(|m| unit_file(m));
         let all = with_constructors(u.short, |all| all.to_vec());
@@ -358,15 +499,15 @@ fn resolve_constructor(
                 }
                 if let Some(l) = last
                     && distinct {
-                        return l.clone();
+                        return Ok(l.clone());
                     }
             }
         }
     }
     if let Some(c) = c {
-        return c;
+        return Ok(c);
     }
-    constructor_out_of_scope(name, where_)
+    constructor_out_of_scope(name)
 }
 
 /// The constructor `name` used at `where_`, as the type checker would pick
@@ -381,7 +522,7 @@ pub fn constructor(
     where_: Option<&Loc>,
 ) -> Rc<Constructor> {
     let c = env_find_in(env, Ns::Constructor, name).and_then(|e| e.constructor());
-    resolve_constructor(env, name, c, hint, arity, where_, None)
+    resolved(name, where_, resolve_constructor(env, name, c, hint, arity, where_, None))
 }
 
 /// The number of arguments a constructor is written with: 0, n for a
@@ -498,7 +639,11 @@ pub fn node_constructor(r: &Resolved, hint: Option<&Rc<Hint>>, env: &Rc<Env>, wh
     let result = match cached {
         Some(result) => result,
         None => {
-            let result = resolve_constructor(env, &r.name, c.clone(), hint, r.arity, where_, r.applied_in.as_ref());
+            let result = resolved(
+                &r.name,
+                where_,
+                resolve_constructor(env, &r.name, c.clone(), hint, r.arity, where_, r.applied_in.as_ref()),
+            );
             let mut state = r.state.borrow_mut();
             let resolution = Resolution { hint: hint.cloned(), in_scope: c, candidates, result: result.clone() };
             match state.resolutions.iter().position(|x| same_hint(x.hint.as_ref(), hint)) {

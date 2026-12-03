@@ -1,7 +1,6 @@
 //! The heap: OCaml blocks laid out as by OCaml's runtime (a header word,
 //! then the fields; see value.rs), in one byte vector that only grows.
-//! Nothing is freed: each compilation is a process of its own, as with
-//! byterun (whose heap is the runtime's minor heap, never collected).
+//! Nothing is freed: each compilation is a process of its own.
 //!
 //! Words are little-endian whatever the host, so the bytes of strings and
 //! floats are where they would be on x86-64 or arm64. A value is the byte

@@ -6,9 +6,4 @@ tools/*.byte
 tools/*.cm*
 /bootstrap/_build/
 /ocaml_ref/
-/byterun/*.o
-/byterun/step1
-/byterun/lexdump
-/byterun/astdump
-/byterun/byterun
 /rustrun/target/

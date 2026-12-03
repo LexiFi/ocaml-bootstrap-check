@@ -1,15 +1,14 @@
-"""Test runner.
-
-First runs the unit tests (tests/test_*.py). Then the program tests, each
-with its expected standard output in tests/NAME.expected:
+"""The program tests, run with rustrun (which must have been built: `cargo
+build --release` in rustrun/). Each has its expected standard output, that
+of the real OCaml (tools/expected.py), in tests/NAME.expected:
 
   - a single file tests/NAME.ml;
   - or a directory tests/NAME/ of several files, whose file `files` lists
     the .ml files in link order (a .mli next to a .ml is its interface).
 
-A test passes when running `python3 -m camlpyrun FILE.ml...` in the
-directory of the test exits with status 0 and prints exactly the expected
-output.
+A test passes when running `rustrun FILE.ml...` in the directory of the
+test exits with status 0 and prints exactly the expected output. (The
+tests of rustrun's lexer and parser: `cargo test` in rustrun/.)
 
 Usage: python3 run_tests.py [SUBSTRING]   (only run tests whose name contains it)
 """
@@ -18,10 +17,10 @@ import difflib
 import os
 import subprocess
 import sys
-import unittest
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.join(ROOT, "tests")
+RUSTRUN = os.path.join(ROOT, "rustrun", "target", "release", "rustrun")
 
 
 def program_tests(pattern=""):
@@ -41,42 +40,31 @@ def program_tests(pattern=""):
 
 
 def run_test(directory, files, expected_path):
-    """Return None if the test passes, or a message explaining the failure."""
-    if not os.path.exists(expected_path):
-        return "missing " + os.path.relpath(expected_path, ROOT)
+    """None if the test passes, or a message explaining the failure."""
     with open(expected_path, "rb") as f:
         expected = f.read()
-    # Run in the directory of the test, on base names, as tools/expected.py
-    # does with ocamlc: file names in error locations (e.g. Match_failure)
-    # are then the same.
-    env = dict(os.environ, PYTHONPATH=ROOT)
-    proc = subprocess.run(
-        [sys.executable, "-m", "camlpyrun"] + files,
-        cwd=directory, env=env, capture_output=True, timeout=60,
-    )
+    try:
+        proc = subprocess.run([RUSTRUN] + files, cwd=directory,
+                              capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return "timeout"
     if proc.returncode != 0:
         return "exit status %d\n%s" % (
-            proc.returncode, proc.stderr.decode(errors="replace"))
+            proc.returncode, proc.stderr.decode(errors="replace")[-2000:])
     if proc.stdout != expected:
         diff = difflib.unified_diff(
             expected.decode(errors="replace").splitlines(keepends=True),
             proc.stdout.decode(errors="replace").splitlines(keepends=True),
             "expected", "actual")
-        return "wrong output\n" + "".join(diff)
+        return "wrong output\n" + "".join(list(diff)[:40])
     return None
 
 
-def run_unit_tests():
-    """Run tests/test_*.py; return the number of failures."""
-    suite = unittest.defaultTestLoader.discover(TESTS, top_level_dir=ROOT)
-    result = unittest.TextTestRunner(verbosity=0).run(suite)
-    return len(result.failures) + len(result.errors)
-
-
 def main(argv):
-    pattern = argv[1] if len(argv) > 1 else ""
-    unit_failures = run_unit_tests() if not pattern else 0
-    tests = program_tests(pattern)
+    if not os.path.exists(RUSTRUN):
+        print("%s: not built (cargo build --release in rustrun/)" % RUSTRUN)
+        return 2
+    tests = program_tests(argv[1] if len(argv) > 1 else "")
     failures = 0
     for name, directory, files, expected in tests:
         error = run_test(directory, files, expected)
@@ -86,10 +74,8 @@ def main(argv):
             failures += 1
             print("FAIL  " + name)
             print("      " + error.rstrip().replace("\n", "\n      "))
-    print("%d passed, %d failed%s" % (
-        len(tests) - failures, failures,
-        "; %d unit tests FAILED" % unit_failures if unit_failures else ""))
-    return 1 if failures or unit_failures else 0
+    print("%d passed, %d failed" % (len(tests) - failures, failures))
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

@@ -1,9 +1,11 @@
-//! Structures and modules: a port of byterun/modules.c (a translation of
-//! camlpyrun/modules.py, see its docstring). Evaluating the items of a
-//! structure into an environment and the components of a module, module
-//! expressions (paths, functors and their applications, constraints),
-//! module types and signatures, and the coercion of a module to a
-//! signature (which keeps only the components the signature lists).
+//! Structures and modules: evaluating the items of a structure into an
+//! environment and the components of a module, module expressions (paths,
+//! functors and their applications, constraints), module types and
+//! signatures, and the coercion of a module to a signature (which keeps only
+//! the components the signature lists).
+//!
+//! Values are compiled and evaluated by compile.rs; the environments and
+//! type declarations are those of env.rs.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,7 +16,7 @@ use crate::env::*;
 use crate::fail::Res;
 use crate::interp::{Interp, fatal};
 
-/// What camlpyrun has as five classes:
+/// A module, at run time:
 ///
 /// - Struct (Module): a module, its components in `vars`, with the same
 ///   keys as environments.

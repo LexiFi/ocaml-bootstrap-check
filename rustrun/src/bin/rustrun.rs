@@ -1,4 +1,4 @@
-//! The command line (a port of byterun/main.c):
+//! The command line:
 //!
 //!     rustrun [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]
 //!
@@ -7,6 +7,7 @@
 //! (default: ocaml/stdlib in the repository). The ARGs are the program's
 //! command-line arguments (Sys.argv; --argv0: the program name, by default
 //! the last file without .ml). --hints: see disambiguate.rs, load_hints.
+//! RUSTRUN_ORACLE and RUSTRUN_ORACLE_LOG (development): see disambiguate.rs.
 
 #![forbid(unsafe_code)]
 
@@ -65,6 +66,11 @@ fn main() {
             // (the interpreter's state, hints included, is per thread)
             if let Some(h) = &hints {
                 rustrun::disambiguate::load_hints(h);
+            }
+            // (development: see disambiguate.rs, the oracle)
+            if let Some(o) = std::env::var_os("RUSTRUN_ORACLE") {
+                let log = std::env::var("RUSTRUN_ORACLE_LOG").unwrap_or_else(|_| "oracle.log".to_string());
+                rustrun::disambiguate::set_oracle(&o.to_string_lossy(), &log);
             }
             let rt = Runtime::new(&argv, &name, &stdlib);
             let mut it = Interp::new(rt);

@@ -13,8 +13,8 @@ clone, from 5.1). Prints, as `key=value` lines (for $GITHUB_OUTPUT):
 `plan`, a JSON list with, for each branch, `ref`, `head` (its commit),
 `commit` (the commit to check: the last one of the branch that changed
 boot/ocamlc, or --commit, with a single branch) and `run` (true if it must
-be checked: not checked yet, or checked by an older camlpyrun that could
-not verify it, or --force); `matrix`, the branches to check (those with
+be checked: not checked yet, or checked by an older version of this checker
+that could not verify it, or --force); `matrix`, the branches to check (those with
 `run`), as a JSON list.
 
     python3 tools/bootstrap_status.py publish --site DIR --out DIR
@@ -81,8 +81,14 @@ def load(path, default):
         return default
 
 
-def camlpyrun_commit():
+def checker_commit():
     return git(ROOT, "rev-parse", "HEAD")
+
+
+def checker_commit_of(status):
+    """The commit of this repository that made a status (camlpyrun_commit
+    in those made before the interpreter was rustrun only)."""
+    return status.get("checker_commit", status.get("camlpyrun_commit"))
 
 
 def branch_key(ref):
@@ -136,7 +142,7 @@ def plan(upstream, site, refs=None, commit=None, force=False):
         run = (force or s.get("commit") != check
                or s.get("state") in (None, "checking")
                or (s.get("state") == "unverified"
-                   and s.get("camlpyrun_commit") != camlpyrun_commit()))
+                   and checker_commit_of(s) != checker_commit()))
         result.append({"ref": ref, "head": head, "commit": check,
                        "run": run})
     return result
@@ -179,7 +185,7 @@ def checking_status(upstream, commit, previous, run_url):
         "boot": {tool: {"blob": git(upstream, "rev-parse",
                                     "%s:boot/%s" % (commit, tool))}
                  for tool in ("ocamlc", "ocamllex")},
-        "camlpyrun_commit": camlpyrun_commit(),
+        "checker_commit": checker_commit(),
         "started": now(), "run_url": run_url}
     if previous.get("state") in ("verified", "mismatch", "unverified"):
         status["previous"] = {k: previous.get(k) for k in (
@@ -213,7 +219,7 @@ def publish(site, out, upstream, plan_file, checking=False, results=None,
                           "error": "the check did not finish (see the "
                                    "workflow run)"}
                 for k in ("commit_date", "commit_subject", "boot",
-                          "camlpyrun_commit", "started"):
+                          "checker_commit", "started"):
                     if s.get("commit") == commit and k in s:
                         result[k] = s[k]
                 result["finished"] = now()

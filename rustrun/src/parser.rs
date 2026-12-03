@@ -1,8 +1,56 @@
-//! The OCaml parser: a port of byterun/parser.c, itself a translation of
-//! camlpyrun/parser.py (recursive descent, with precedence climbing for
-//! infix operators; see its docstring for the grammar and the hints it
-//! records for the disambiguation of constructors and fields). The same
-//! functions, in the same order, with the same names.
+//! The OCaml parser: recursive descent, with precedence climbing for infix
+//! operators.
+//!
+//! The grammar follows parsing/parser.mly; precedences and associativities
+//! are those of the tables in the OCaml manual. For expressions, from
+//! loosest to tightest:
+//!
+//! ```text
+//! let match fun function try      (extend as far to the right as possible)
+//! ;                               right
+//! if
+//! <- :=                           right
+//! ,
+//! || or                           right
+//! && &                            right
+//! =... <... >... |... &... $... !=  left
+//! @... ^...                       right
+//! ::                              right
+//! +... -...                       left
+//! *... /... %... mod land lor lxor  left
+//! **... lsl lsr asr               right
+//! - -. (prefix)
+//! application, constructor application  left
+//! !... ~... (prefix)
+//! ```
+//!
+//! Expressions starting with a keyword (let, fun, if...) may appear wherever
+//! an operand is expected, e.g. `x + let y = 1 in y` or `f @@ fun x -> x`;
+//! they then extend as far to the right as possible.
+//!
+//! For patterns, from loosest to tightest:
+//!
+//! ```text
+//! as
+//! |                               left
+//! ,
+//! ::                              right
+//! constructor application
+//! ```
+//!
+//! Type expressions are parsed (to know where they end) and then dropped.
+//! Attributes ([@...], [@@...], [@@@...]) are skipped.
+//!
+//! Besides building the syntax tree, the parser records what it can see of
+//! types, for the disambiguation of constructors and record fields (there is
+//! no type checker, see disambiguate.rs): the other constructors of the
+//! cases of a match (record_siblings), exception cases
+//! (mark_exception_cases), type annotations (annotate), the module M of
+//! `M.f C` (application_hints), and the type constructors of the arguments
+//! of constructors and of the fields of records (type_name). See "Hints for
+//! disambiguation" at the end.
+//!
+//! The entry points are parse_implementation and parse_interface.
 
 use std::fmt;
 
@@ -2487,7 +2535,7 @@ fn split_exception_cases(cases: Vec<Case>) -> (Vec<Case>, Option<Vec<Case>>) {
                 desc => vals.push(Pat { desc, loc: a.loc }),
             }
         }
-        // (byterun shares the guard and the body between the two)
+        // (the guard and the body are shared between the two)
         if !vals.is_empty() {
             values.push(Case { pat: or_pattern(vals), guard: c.guard.clone(), body: c.body.clone() });
         }

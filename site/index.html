@@ -171,8 +171,8 @@
     (<code>boot/ocamlc</code>, <code>boot/ocamllex</code>), made by
     <code>make bootstrap</code>. Its sources are in the same repository, but
     rebuilding them needs&hellip; an OCaml compiler.</p>
-    <p>This page rebuilds them without one. <a href="https://github.com/__REPOSITORY__">camlpyrun</a>
-    is an interpreter of OCaml written in Python: it runs the compiler's own
+    <p>This page rebuilds them without one. <a href="https://github.com/__REPOSITORY__">Its
+    checker</a> has an interpreter of OCaml written in Rust: it runs the compiler's own
     sources to compile the standard library and the compiler
     (stage&nbsp;1), which then bootstraps itself with OCaml's Makefile
     (<code>make coreboot</code>, stage&nbsp;2). The result is compared, byte for
@@ -180,7 +180,8 @@
     <code>boot/ocamlc</code> on each branch: trunk and the 5.x branches
     (from 5.1).
     The checked-in binaries are never run.</p>
-    <p>What is trusted: Python, the C compiler (for the runtime,
+    <p>What is trusted: the Rust compiler (for the interpreter), Python (for
+    the scripts that drive the build), the C compiler (for the runtime,
     <code>ocamlrun</code>), the sources, and the machine doing the check
     (GitHub Actions). <strong>Verified</strong>: rebuilt and identical.
     <strong>Mismatch</strong>: rebuilt and different. <strong>Not
@@ -363,7 +364,8 @@ function show(status, history) {
     var links = [];
     if (s.log) links.push(el("a", { href: s.log, text: "log" }));
     if (s.run_url) links.push(el("a", { href: s.run_url, text: "workflow run" }));
-    if (s.camlpyrun_commit) links.push(el("a", { href: "https://github.com/__REPOSITORY__/commit/" + s.camlpyrun_commit, text: "checker " + s.camlpyrun_commit.slice(0, 7) }));
+    const checker = s.checker_commit || s.camlpyrun_commit;
+    if (checker) links.push(el("a", { href: "https://github.com/__REPOSITORY__/commit/" + checker, text: "checker " + checker.slice(0, 7) }));
     if (links.length) {
       var span = el("span");
       links.forEach(function (a, i) { if (i) span.appendChild(text(" · ")); span.appendChild(a); });

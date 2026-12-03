@@ -1,7 +1,6 @@
 //! The primitives that the compiler translates itself ("%addint",
 //! "%field0"...: lambda/translprim.ml, then bytecode instructions), as
-//! opposed to the functions of the runtime: a port of byterun/translprim.c
-//! (a translation of camlpyrun/translprim.py). Where the bytecode compiler
+//! opposed to the functions of the runtime. Where the bytecode compiler
 //! turns one into a call to the runtime (%array_safe_get is
 //! caml_array_get, %int32_add is caml_int32_add...), so do we; the others
 //! are written here, as the bytecode interpreter (runtime/interp.c) does

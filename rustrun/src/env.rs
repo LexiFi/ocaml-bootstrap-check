@@ -1,15 +1,18 @@
-//! Environments, and the declarations of types they hold: a port of
-//! byterun/env.c (a translation of camlpyrun/env.py, see its docstring).
+//! Environments, and the declarations of types they hold.
 //!
 //! An environment maps names to what they denote, in several namespaces:
 //! values (OCaml values), constructors, record fields, types, modules and
-//! module types (see modules.rs). It is a chain of frames, one per item of
-//! a structure (or `let open`, `let module`...), looked up innermost first,
-//! the compilation units last (see driver.rs).
+//! module types (see modules.rs). It is a chain of frames, one per item of a
+//! structure (or `let open`, `let module`...), looked up innermost first,
+//! the compilation units last (see driver.rs). The namespace is the first
+//! byte of a key (`Ns`), the name follows.
 //!
-//! The namespace is the first byte of a key (`Ns`), the name follows: the
-//! tables have the same keys as byterun's, where namespaces are prefixes of
-//! the keys ("constructor ", "module "...).
+//! What a type declaration brings into scope is described here: its
+//! constructors (Constructor: tag, arity, inline record...), its fields
+//! (Field, of a RecordType) and the type itself (TypeInfo). All of them are
+//! also recorded in registries, by name (Declared): the interpreter has no
+//! type checker, and when the name in scope is not the right one,
+//! disambiguate.rs looks for the right one there.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -244,7 +247,7 @@ pub fn env_lookup_in(env: &Rc<Env>, ns: Ns, name: &[u8]) -> Entry {
     }
 }
 
-/// As byterun says the namespace in messages.
+/// The namespace, as messages say it.
 pub fn ns_name(ns: Ns) -> &'static str {
     match ns {
         Ns::Value => "",
@@ -577,9 +580,8 @@ fn new_record_type(decls: &[FieldDecl], offset: usize, unboxed: bool) -> RecordT
 }
 
 /// The record type of the inline record argument of the constructor
-/// declaration `decl`, if it has one. Its fields are added to `vars`. (As
-/// in camlpyrun: in OCaml, the fields of an inline record are not in
-/// scope; resolving `r.x` then needs type information.)
+/// declaration `decl`, if it has one. Its fields are added to `vars`. (In
+/// OCaml, the fields of an inline record are not in scope; resolving `r.x` then needs type information.)
 fn inline_record(decl: &ConstructorDecl, offset: usize, vars: &mut Table, unboxed: bool) -> Option<Rc<RecordType>> {
     let fields = decl.record.as_ref()?;
     let r = Rc::new(new_record_type(fields, offset, unboxed));

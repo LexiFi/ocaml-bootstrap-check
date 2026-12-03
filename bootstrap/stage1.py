@@ -6,11 +6,10 @@ builds, in bootstrap/_build/stage1 (a clone of ocaml/, configured as
 ocaml/ is), the given targets of the OCaml Makefile (default: coldstart,
 i.e. the standard library, then ocamlc and ocamllex), with boot/ocamlc and
 boot/ocamllex (binaries) replaced by scripts running the interpreted
-ocamlc (bootstrap/bin/ocamlc, through a server, see camlpyrun/server.py)
-and the bootstrapped ocamllex (bootstrap/bin/ocamllex). They are run
-directly, not by boot/ocamlrun, but with the same program name (written
-in .cmt files). Then compares
-the compiled files with those of the reference build, if present.
+ocamlc (bootstrap/bin/ocamlc) and the bootstrapped ocamllex
+(bootstrap/bin/ocamllex). They are run directly, not by boot/ocamlrun, but
+with the same program name (written in .cmt files). Then compares the
+compiled files with those of the reference build, if present.
 
     python3 bootstrap/stage1.py reference
 
@@ -42,7 +41,6 @@ CONFIGURE = ["--disable-native-compiler", "--disable-ocamldoc",
 sys.path.insert(0, os.path.join(ROOT, "bootstrap"))
 
 import bootversion  # noqa: E402
-import ocamlc  # noqa: E402
 
 
 def run(cmd, **kwargs):
@@ -125,17 +123,12 @@ def build(jobs, targets):
             "BOOT_OCAMLC=$(ROOTDIR)/boot/ocamlc",
             "BOOT_OCAMLLEX=$(ROOTDIR)/boot/ocamllex"]
     start = time.time()
-    with (ocamlc.Server() if ocamlc.can_serve() else ocamlc.NoServer()) \
-            as server:
-        env = dict(os.environ)
-        if hasattr(server, "socket"):
-            env["CAMLPYRUN_OCAMLC_SOCKET"] = server.socket
-        for target in targets:
-            status = run(make + [target], cwd=STAGE1, env=env)
-            print("[%s: status %d, %.0f s so far]"
-                  % (target, status, time.time() - start), flush=True)
-            if status != 0:
-                return status
+    for target in targets:
+        status = run(make + [target], cwd=STAGE1)
+        print("[%s: status %d, %.0f s so far]"
+              % (target, status, time.time() - start), flush=True)
+        if status != 0:
+            return status
     return 0
 
 

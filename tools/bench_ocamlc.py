@@ -1,14 +1,13 @@
-"""Time the interpreted ocamlc on a few compilations of the standard
-library's first units, through a server (see bootstrap/ocamlc.py), and
-check that it writes the same files as the real ocamlc.
+"""Time the interpreted ocamlc (see bootstrap/ocamlc.py) on a few
+compilations of the standard library's first units, and check that it
+writes the same files as the real ocamlc.
 
     python3 tools/bench_ocamlc.py [mli|ml|fmt ...]     (default: mli ml)
 
 Needs `python3 bootstrap/ocamlc.py hello` (for the sources and the .cmi
 files they need) and the reference build in ocaml_ref/: OCaml's sources
 of the same version, built with `./configure --without-zstd` (a
-development aid, outside the checking chain). Set CAMLPYRUN_PROFILE=FILE
-to profile the compilations (the last one wins).
+development aid, outside the checking chain).
 """
 
 import filecmp
@@ -37,7 +36,7 @@ STEPS = {   # name -> (arguments, file written)
 
 
 def main(names):
-    work = tempfile.mkdtemp(prefix="camlpyrun-bench-")
+    work = tempfile.mkdtemp(prefix="ocamlc-bench-")
     reference = os.path.join(work, "reference")
     test = os.path.join(work, "test")
     for d in (reference, test):
@@ -52,22 +51,18 @@ def main(names):
         subprocess.run(real + args, cwd=reference, check=True)
         subprocess.run(real + args, cwd=test, check=True)
     status = 0
-    start = time.time()
-    with ocamlc.Server() as server:
-        print("server ready: %.1f s" % (time.time() - start), flush=True)
-        for name in names:
-            args, output = STEPS[name]
-            os.remove(os.path.join(test, output))
-            start = time.time()
-            r = subprocess.run(server.command + args, cwd=test,
-                               env=dict(os.environ, PYTHONPATH=ROOT))
-            same = r.returncode == 0 and filecmp.cmp(
-                os.path.join(test, output), os.path.join(reference, output),
-                shallow=False)
-            print("%s: %.1f s, %s" % (name, time.time() - start,
-                                      "same" if same else "DIFFERENT"),
-                  flush=True)
-            status = status or not same
+    for name in names:
+        args, output = STEPS[name]
+        os.remove(os.path.join(test, output))
+        start = time.time()
+        r = subprocess.run(ocamlc.ocamlc_command() + args, cwd=test)
+        same = r.returncode == 0 and filecmp.cmp(
+            os.path.join(test, output), os.path.join(reference, output),
+            shallow=False)
+        print("%s: %.1f s, %s" % (name, time.time() - start,
+                                  "same" if same else "DIFFERENT"),
+              flush=True)
+        status = status or not same
     shutil.rmtree(work)
     return status
 

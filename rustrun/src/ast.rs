@@ -1,13 +1,25 @@
-//! The syntax tree: a port of byterun/ast.h, itself a translation of
-//! camlpyrun/syntax.py (see its docstring: what is kept of OCaml's syntax,
-//! and why). Each class there is a variant here, with the same fields in
-//! the same order; the `astdump` binary prints a tree in the same text
-//! form as byterun's astdump and camlpyrun's compare_parser.py.
+//! The syntax tree.
 //!
-//! Where syntax.py's fields hold any node, the types here say which kind:
-//! expressions (`Expr`), patterns (`Pat`), module expressions (`ModExpr`)
-//! and types (`ModType`), signature and structure items, declarations.
-//! Python's None is `None`.
+//! It loosely follows the compiler's Parsetree (parsing/parsetree.mli), but
+//! only keeps what evaluation needs: types are parsed and dropped, attributes
+//! are dropped, and syntactic sugar is expanded by the parser (e.g. `a + b`
+//! becomes an application of the identifier `+`, `[a; b]` becomes
+//! `a :: b :: []`, and `function cases` becomes `fun x -> match x with
+//! cases`). The types say which kind of node a field holds: expressions
+//! (`Expr`), patterns (`Pat`), module expressions (`ModExpr`) and types
+//! (`ModType`), signature and structure items, declarations.
+//!
+//! Names of constructors and record fields may be qualified by a module
+//! path: "M.N.C" (dotted). For value identifiers (Var), the path is
+//! separate.
+//!
+//! Some nodes carry a location (`Loc`), used for the exceptions
+//! Match_failure and Assert_failure; identifiers (Var) also have their end
+//! column, for __LOC__ and the like. As in the compiler, the location of an
+//! expression or pattern in parentheses (or begin ... end) is extended to
+//! include the outermost parentheses.
+//!
+//! The `astdump` binary prints a tree as text, one node per line.
 
 use std::rc::Rc;
 

@@ -1,5 +1,4 @@
-//! Loading compilation units: a port of byterun/driver.c (a translation of
-//! camlpyrun/driver.py, see its docstring).
+//! Loading compilation units.
 //!
 //! A program is a list of .ml files, given in link order (each file may
 //! only refer to the files before it). A .mli file without an

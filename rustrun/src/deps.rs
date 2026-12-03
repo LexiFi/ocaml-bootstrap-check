@@ -1,5 +1,4 @@
-//! Dependencies between compilation units: a port of byterun/deps.c (a
-//! translation of camlpyrun/deps.py).
+//! Dependencies between compilation units.
 //!
 //! ocamlc links a unit of a library only if the program uses it. A unit
 //! uses another one when its code refers to one of its components (module

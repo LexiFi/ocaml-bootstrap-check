@@ -1,6 +1,4 @@
-//! The lexer and the parser: a few trees, and the standard library. (The
-//! full check is compare_dumps.py: the same tokens and trees as byterun's,
-//! hence camlpyrun's, on every source of OCaml and the tests.)
+//! The lexer and the parser: a few trees, and the standard library.
 
 use rustrun::ast::*;
 use rustrun::lexer::{Kind, tokenize};

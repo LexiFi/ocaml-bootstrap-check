@@ -1,12 +1,20 @@
-//! The OCaml lexer: a port of byterun/lexer.c, itself a translation of
-//! camlpyrun/lexer.py (which follows the token rules of
-//! parsing/lexer.mll). Same token kinds, same values, same positions; the
-//! `lexdump` binary prints the tokens of a file as byterun's lexdump does,
-//! to compare them.
+//! The OCaml lexer.
 //!
-//! Each regular expression of lexer.py is a scanning function here, with
-//! the same name in lower case (RE_IDENT: `match_ident`...), which returns
-//! the end of the match, or None. Positions are byte offsets in the text.
+//! It follows the token rules of the OCaml lexer (parsing/lexer.mll) as
+//! closely as possible, including ocamllex's "longest match, earliest rule
+//! wins ties" behaviour. Token kinds use the same names as the compiler's
+//! parser (LIDENT, INFIXOP0, MINUSGREATER...), which makes the parser easy
+//! to compare with parsing/parser.mly. Positions are byte offsets in the
+//! text; string literals are byte strings. Comments and docstrings are
+//! skipped. Each regular expression of lexer.mll is a scanning function
+//! here (`match_ident`...), which returns the end of the match, or None.
+//!
+//! Simplifications with respect to lexer.mll:
+//!   * non-ASCII (UTF-8) identifiers are accepted but not normalised or
+//!     validated (only Latin-9 capitals are recognised, see `is_capitalized`);
+//!   * warnings (e.g. illegal backslash in a string) are not reported.
+//!
+//! The `lexdump` binary prints the tokens of a file, one per line.
 
 use std::fmt;
 use std::rc::Rc;

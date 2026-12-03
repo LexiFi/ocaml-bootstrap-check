@@ -1,7 +1,6 @@
 //! astdump FILE...: parses each FILE (.ml or .mli) and prints its items,
-//! one per line, as byterun's astdump does (and compare_parser.py for
-//! camlpyrun): a node is Name(field=value,...), with the fields of its
-//! class in camlpyrun/syntax.py but `cache` and `shared`, in their order;
+//! one per line: a node is Name(field=value,...), with the fields of its
+//! variant in ast.rs, in their order;
 //! lists [...], tuples (...), sets {...} (sorted), strings "..." (bytes
 //! outside ! to ~, and the backslash, as \xx), byte strings b"...", floats
 //! F followed by their 64 bits in hexadecimal, None, True, False.

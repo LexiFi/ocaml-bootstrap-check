@@ -1,6 +1,4 @@
-//! Expressions and patterns compiled to trees of code: a port of
-//! byterun/compile.c (a translation of camlpyrun/compiler.py, whose
-//! docstring explains the scheme). In short:
+//! Expressions and patterns compiled to trees of code.
 //!
 //! `compile(expr, sc, tail)` turns an expression into a `Code`, which
 //! computes the value of the expression in a frame (`run`). The syntax

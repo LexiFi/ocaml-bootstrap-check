@@ -1,23 +1,38 @@
-# camlpyrun
+# ocaml-bootstrap-check
 
-An interpreter of OCaml written in Python, simple enough to read, to
-bootstrap the OCaml compiler without trusting an existing OCaml binary.
+Rebuild the OCaml compiler's bootstrap binaries from their sources,
+without trusting an existing OCaml binary, and compare them with those
+checked into OCaml's repository.
 
-It runs the compiler's own sources to build the standard library and the
-compiler (stage 1), which then bootstraps itself with OCaml's Makefile
-(stage 2). For OCaml's trunk and its branches 5.1 to 5.6, the result,
-`boot/ocamlc` and `boot/ocamllex`, is byte-identical to the bootstrap
-binaries checked into OCaml's repository: they are reproduced from the
-sources, without ever running them. What is trusted: Python (CPython
-3.11 or later), the C compiler (for the runtime, `ocamlrun`), and the
-sources.
+`boot/ocamlc` and `boot/ocamllex` are bytecode, made by `make bootstrap`
+from the sources of the same repository: rebuilding them needs an OCaml
+compiler. Here, an interpreter of OCaml written independently, in Rust
+(`rustrun/`), runs the compiler's own sources to build the standard
+library and the compiler (stage 1), which then bootstraps itself with
+OCaml's Makefile (stage 2). For OCaml's trunk and its branches 5.1 to
+5.6, the result is byte-identical to the checked-in binaries: they are
+reproduced from the sources, without ever running them.
+
+What is trusted: the Rust compiler (for the interpreter), the C compiler
+(for the runtime, `ocamlrun`, which runs stage 2), Python (for the
+scripts that drive the build), and the sources. The interpreter is not
+meant to be trusted absolutely either: for the binaries to be
+compromised, an attacker would have to have compromised both OCaml's
+sources and those of an independent interpreter, consistently.
 
 ## Reading the code
 
-The interpreter is in `camlpyrun/`. Its package docstring,
-[`camlpyrun/__init__.py`](camlpyrun/__init__.py), gives a reading order:
-each module starts with a docstring that says what it does and how it
-fits with the others. Run a program with `python3 -m camlpyrun FILE.ml`.
+The interpreter is in `rustrun/` (see
+[`rustrun/README.md`](rustrun/README.md)): safe Rust
+(`#![forbid(unsafe_code)]`), the standard library only, with a runtime of
+its own. Its crate documentation, [`rustrun/src/lib.rs`](rustrun/src/lib.rs),
+gives a reading order: each module starts with a comment that says what
+it does and how it fits with the others. Run a program with
+
+    (cd rustrun && cargo build --release)
+    rustrun/target/release/rustrun FILE.ml...
+
+The scripts of the bootstrap are in `bootstrap/`, each with a docstring.
 
 ## Verifying OCaml's bootstrap binaries
 
@@ -25,25 +40,14 @@ fits with the others. Run a program with `python3 -m camlpyrun FILE.ml`.
     git -C ocaml checkout 5.5.2
     python3 bootstrap/verify.py --json result.json
 
-(about 25 minutes with 8 cores) builds the C runtime and tools, rebuilds
-`boot/ocamlc` and `boot/ocamllex` from the sources, and compares them with
-those of the commit. The result is `verified`, `mismatch`, or
-`unverified` if camlpyrun could not get through the sources. For a
-branch, check the last commit that changed `boot/ocamlc` (on trunk, the
-sources usually change after it, until the next bootstrap).
-
-With `--interpreter byterun`, the interpreter is byterun, a translation of
-camlpyrun to C linked with OCaml's runtime (see
-[`byterun/README.md`](byterun/README.md)): the C compiler is then the
-only tool to trust, and the check takes 2 to 3 minutes. Compiling
-`parsing/parser.ml` needs about 6 GB of memory.
-
-With `--interpreter rustrun`, the interpreter is rustrun, a translation
-of byterun to safe Rust, with a runtime of its own (see
-[`rustrun/README.md`](rustrun/README.md)): the tools to trust are then
-the Rust compiler and the C compiler (for `ocamlrun`, which runs stage
-2), and the interpreter is memory-safe. The check takes about 4 minutes
-(cargo must be installed).
+(about 4 minutes with 8 cores; cargo must be installed) builds the C
+runtime and tools and rustrun, rebuilds `boot/ocamlc` and `boot/ocamllex`
+from the sources, and compares them with those of the commit. The result
+is `verified`, `mismatch`, or `unverified` if a step failed (e.g. rustrun
+could not get through the sources). For a branch, check the last commit
+that changed `boot/ocamlc` (on trunk, the sources usually change after
+it, until the next bootstrap). The largest file, `parsing/parser.ml`,
+needs about 3 GB of memory.
 
 ## Status page
 
@@ -71,14 +75,17 @@ without waiting for a check).
 
 ## Tests
 
+    (cd rustrun && cargo build --release && cargo test --release)
     python3 run_tests.py
 
-The expected outputs of the program tests (`tests/*.expected`) come from
-the real OCaml.
+`run_tests.py` runs the program tests (`tests/`) with rustrun; their
+expected outputs (`tests/*.expected`) come from the real OCaml
+(`tools/expected.py`). `cargo test` compares rustrun's runtime with the
+real OCaml's, and checks its parser (see `rustrun/README.md`).
 
 ## Development: the reference build
 
-Some development tools compare camlpyrun with the real OCaml compiler:
+Some development tools compare rustrun with the real OCaml compiler:
 `tools/bench_ocamlc.py`, the oracle for disambiguation hints
 (`tools/oracle_constructors.ml`), and `bootstrap/stage1.py` when
 debugging. They use a normal build of OCaml in `ocaml_ref/` (ignored by
@@ -89,3 +96,13 @@ git), which is never part of a check:
 
 (Without zstd, as the bootstrap configures OCaml, so that the outputs can be
 compared byte for byte.)
+
+## History
+
+The first interpreter was camlpyrun, in Python, written to be simple to
+read; then byterun, its translation to C linked with OCaml's runtime, for
+speed; then rustrun, a translation of byterun to safe Rust, with a runtime
+of its own. All three verified the same binaries; rustrun's lexer and
+parser were checked against byterun's on the 5,957 `.ml` and `.mli` files
+of the OCaml sources. The other two were then removed: they are in the
+history of this repository, up to commit d4a4d60.

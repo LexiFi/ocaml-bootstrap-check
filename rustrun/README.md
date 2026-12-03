@@ -1,11 +1,11 @@
 # rustrun
 
-An interpreter of OCaml in safe Rust, to bootstrap the OCaml compiler as
-camlpyrun and byterun do: memory-safe like camlpyrun, fast like byterun,
-and typed.
+An interpreter of OCaml in safe Rust, to bootstrap the OCaml compiler
+(see `../README.md`): it runs the compiler's sources, without types, and
+gives exactly the results of the compiled compiler.
 
-Unlike byterun, it does not link OCaml's C runtime: the runtime is
-rustrun's own, a port of the C (`runtime/` in the OCaml sources). Values
+It does not link OCaml's C runtime: the runtime is rustrun's own, a port
+of the C (`runtime/` in the OCaml sources). Values
 have OCaml's representation, in a heap of its own: blocks with a header,
 in a byte vector that only grows, and a value is either a tagged integer
 or the address of a block (`src/value.rs`, `src/heap.rs`). So the
@@ -16,10 +16,10 @@ tree, compiled code, environments) is ordinary typed Rust; heap values
 refer to it by number (a closure's code, an environment, a module).
 
 The crate forbids `unsafe` code (`#![forbid(unsafe_code)]`) and depends on
-the standard library only. Nothing is freed, as in byterun: each
-compilation is a process of its own.
+the standard library only. Nothing is freed (there is no garbage
+collector): each compilation is a process of its own.
 
-## Status
+## The runtime
 
 The core of the runtime, the parts that must give exactly OCaml's results:
 
@@ -58,7 +58,7 @@ Around this core, the rest of the runtime's primitives, each a function
 | `src/lexing.rs` | `lexing.c` | the engines of `ocamllex`'s lexers |
 | `src/parsing.rs` | `parsing.c` | the pushdown automaton of `ocamlyacc`'s parsers |
 | `src/md5.rs` | `md5.c`, `blake2.c` | `Digest` |
-| `src/bigarray.rs` | `bigarray.c`, `prng.c` | `Bigarray` (no slices), `Random`'s generator |
+| `src/bigarray.rs` | `bigarray.c`, `prng.c` | `Bigarray`, `Random`'s generator |
 | `src/stubs.rs` | | the garbage collector, domains, mutexes, backtraces... as one domain without a GC has them |
 
 `cargo run --bin primitives` lists them: all those of `boot/ocamlc` and
@@ -67,28 +67,32 @@ and so belongs to the interpreter. Not supported: effects, the bytecode
 toplevel, Dynlink, `Condition.wait`, `erf` and `erfc`, and marshalling
 bigarrays.
 
-The interpreter follows camlpyrun's design, through byterun's C: a module
-here for each module there, the same functions, in the same order.
+## The interpreter
 
-| File | Port of | |
-|---|---|---|
-| `src/lexer.rs` | `byterun/lexer.c` | the OCaml lexer: tokens, positions, line directives |
-| `src/ast.rs` | `byterun/ast.h` | the syntax tree, as `camlpyrun/syntax.py` (typed: expressions, patterns, modules...) |
-| `src/parser.rs` | `byterun/parser.c` | the OCaml parser, with the hints for disambiguation |
-| `src/interp.rs` | `byterun/values.c` | the interpreter's state, predefined exceptions, closures |
-| `src/env.rs` | `byterun/env.c` | environments, types, constructors, records |
-| `src/disambiguate.rs` | `byterun/disambiguate.c` | which constructor or field a name is, without types |
-| `src/modules.rs` | `byterun/modules.c` | structures, functors, signatures, first-class modules |
-| `src/translprim.rs` | `byterun/translprim.c` | the `%` primitives, as the compiler translates them |
-| `src/compile.rs` | `byterun/compile.c` | expressions and patterns compiled to trees of code; flat closures, tail calls |
-| `src/deps.rs` | `byterun/deps.c` | the units of the standard library a program uses |
-| `src/driver.rs` | `byterun/driver.c` | loading units and their interfaces, the standard library |
-| `src/bin/rustrun.rs` | `byterun/main.c` | the command line |
+It runs the source, without types: what a name refers to is found
+without them (`src/disambiguate.rs`, with hints for the few places of
+the compiler's sources where that is not enough: `../bootstrap/hints/`).
 
-Programs run as with byterun:
+| File | |
+|---|---|
+| `src/lexer.rs` | the OCaml lexer: tokens, positions, line directives |
+| `src/ast.rs` | the syntax tree (typed: expressions, patterns, modules...) |
+| `src/parser.rs` | the OCaml parser, with the hints for disambiguation |
+| `src/interp.rs` | the interpreter's state, predefined exceptions, closures |
+| `src/env.rs` | environments, types, constructors, records |
+| `src/disambiguate.rs` | which constructor or field a name is, without types |
+| `src/modules.rs` | structures, functors, signatures, first-class modules |
+| `src/translprim.rs` | the `%` primitives, as the compiler translates them |
+| `src/compile.rs` | expressions and patterns compiled to trees of closures; flat closures, tail calls |
+| `src/deps.rs` | the units of the standard library a program uses |
+| `src/driver.rs` | loading units and their interfaces, the standard library |
+| `src/bin/rustrun.rs` | the command line |
 
     cargo build --release
     target/release/rustrun [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]
+
+runs the program made of the given units, in this order, with the
+standard library of `../ocaml/stdlib` by default.
 
 The interpreter runs in a thread with a stack of 1 GB; calls check its
 depth (through the address of a local variable) and raise
@@ -97,11 +101,10 @@ live as long as the program: the compiled code refers to them.
 
 ## Tests
 
-    python3 run_tests.py [SUBSTRING]
+    python3 ../run_tests.py [SUBSTRING]
 
-runs the program tests of camlpyrun (`../tests/`, as
-`byterun/run_tests.py` does), with the standard library of `../ocaml`:
-all 46 pass.
+runs the program tests (`../tests/`), with the standard library of
+`../ocaml`: all 46 pass.
 
     cargo test --release
 
@@ -138,44 +141,27 @@ are the same. On the 551 `.cmi` and `.cmo` files of a stage 1, and on
 `boot/ocamlc` and `boot/ocamllex`, all 1,657 values come back identical,
 in half a second.
 
-The lexer and the parser are compared with byterun's (which agree with
-camlpyrun's: `byterun/compare_lexer.py`, `compare_parser.py`):
-
-    (cd ../byterun && make lexdump astdump)
-    python3 compare_dumps.py lexdump ../ocaml ../tests ../ocaml_ref
-    python3 compare_dumps.py astdump ../ocaml ../tests ../ocaml_ref
-
-On the 5,957 `.ml` and `.mli` files of the OCaml sources (its testsuite
-included, a great variety of syntax) and of the tests, the tokens with
-their positions and the syntax trees are the same, and so are the errors
-on the files both reject (10 for the lexer, 1,156 for the parser, which
-supports only what the compiler uses: no classes...). The parser is
-recursive, as camlpyrun's: `astdump` runs it on a stack of 1 GB, enough
-for 100,000 nested parentheses. `tests/syntax.rs` checks a few trees, and
+`src/bin/lexdump.rs` and `src/bin/astdump.rs` print the tokens (with
+their positions) and the syntax trees of files, for debugging. The parser
+supports only what the compiler uses (no classes...); it is recursive, and
+`astdump` runs it on a stack of 1 GB, enough for 100,000 nested
+parentheses. `tests/syntax.rs` checks a few trees, and
 parses the standard library.
 
 ## Stage 1
 
     cargo build --release
-    BOOTSTRAP_INTERPRETER=rustrun python3 bootstrap/stage1.py
+    python3 ../bootstrap/stage1.py
 
-(from the root of the repository) builds the standard library, ocamlc
-and ocamllex with the interpreted ocamlc, run by rustrun, and compares
-the compiled files with those of the reference build: all 1,035 are
-identical (OCaml 5.5.2, in 159 s with 8 jobs). rustrun has no server
-(byterun's forks, and passes file descriptors over a socket, which safe
-Rust with the standard library alone cannot do): each run of ocamlc
-initialises the compiler afresh, in about half a second.
+builds the standard library, ocamlc and ocamllex with the interpreted
+ocamlc, run by rustrun, and compares the compiled files with those of the
+reference build: all 1,035 are identical (OCaml 5.5.2, in about 150 s
+with 8 jobs). Each run of ocamlc initialises the compiler afresh, in
+about half a second (there is no server: one would fork, and pass file
+descriptors over a socket, which safe Rust with the standard library
+alone cannot do).
 
-## Plan
-
-1. ~~The rest of the runtime that the compiler uses~~ (done, above).
-2. ~~The lexer and the parser~~ (done, above).
-3. ~~Environments, disambiguation, modules, the compiler to closures: the
-   tests of `tests/` (`byterun/run_tests.py`)~~ (done, above).
-4. ~~The standard library, then stage 1 identical to the reference
-   build~~ (done: below).
-5. ~~The bootstrap (`BOOTSTRAP_INTERPRETER=rustrun`), then trunk and 5.1
-   to 5.6~~ (done: `python3 bootstrap/verify.py --interpreter rustrun`
-   verifies the last bootstrap of trunk and of each branch from 5.1 to
-   5.6, in about 4 minutes each).
+`RUSTRUN_ORACLE=FILE` (the output of `../tools/oracle_constructors.ml`)
+checks each resolution of a constructor against the type checker's, and
+writes the hints that would fix the differences to `RUSTRUN_ORACLE_LOG`
+(see `src/disambiguate.rs`).

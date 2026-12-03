@@ -1,13 +1,13 @@
 # The status page of OCaml's bootstrap, on GitHub Pages (branch gh-pages):
 # is boot/ocamlc on each branch of OCaml (trunk and the 5.x branches from 5.1)
-# verified, i.e. rebuilt from its sources by camlpyrun
-# (bootstrap/verify.py)? See tools/bootstrap_status.py.
+# verified, i.e. rebuilt from its sources by an OCaml interpreter written
+# in Rust (rustrun/, bootstrap/verify.py)? See tools/bootstrap_status.py.
 #
 # Every hour, this looks at the branches (a new 5.x branch is picked up
 # when it appears). For each one whose last commit that changed
 # boot/ocamlc is not the one checked already (or whose check could not be
-# made by an older version of camlpyrun), a job checks it (an hour or
-# two), in parallel. Then a single job publishes all the results: the
+# made by an older version of this checker), a job checks it (a few
+# minutes), in parallel. Then a single job publishes all the results: the
 # data only (status.json, history.json, badges, logs), which the page
 # loads; the page itself is deployed by bootstrap-site.yml. The site is a
 # single commit on gh-pages, force-pushed (its history.json keeps the
@@ -55,7 +55,7 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}     # (tools/push_site.sh)
     steps:
-      - name: Check out camlpyrun
+      - name: Check out the checker
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
@@ -98,14 +98,14 @@ jobs:
     needs: plan
     if: needs.plan.outputs.matrix != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     name: verify ${{ matrix.ref }}
     steps:
-      - name: Check out camlpyrun
+      - name: Check out the checker
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
@@ -114,6 +114,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Fetch OCaml
         run: |
@@ -144,7 +147,7 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}     # (tools/push_site.sh)
       PLAN: ${{ needs.plan.outputs.plan }}
     steps:
-      - name: Check out camlpyrun
+      - name: Check out the checker
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
