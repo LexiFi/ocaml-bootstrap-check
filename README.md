@@ -106,3 +106,9 @@ of its own, now in `interpreter/`. All three verified the same binaries;
 rustrun's lexer and parser were checked against byterun's on the 5,957
 `.ml` and `.mli` files of the OCaml sources. The other two were then removed: they are in the
 history of this repository, up to commit d4a4d60.
+
+## License
+
+GNU Lesser General Public License version 2.1, with the same linking
+exception as OCaml (SPDX: `LGPL-2.1-only WITH
+OCaml-LGPL-linking-exception`): see [`LICENSE`](LICENSE).
