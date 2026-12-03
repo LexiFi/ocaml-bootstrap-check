@@ -170,8 +170,6 @@
       on it), so nothing is known about the binaries. Checking: being checked
       now.
     </p>
-    <p class="muted legend" id="badge-all" hidden>Badge of all the branches (each
-      branch has its own, in its details):</p>
   </section>
 
   <details class="history" id="history-section" hidden>
@@ -469,10 +467,6 @@ function show(status, history) {
   if (!refs.length) {
     body.appendChild(el("tr", {}, [el("td", { colspan: "5", "class": "muted", text: "Nothing has been checked yet." })]));
   }
-  var badgeAll = document.getElementById("badge-all");
-  badgeAll.appendChild(text(" "));
-  badgeAll.appendChild(badge("badge.json", "OCaml bootstrap"));
-  badgeAll.hidden = false;
 
   // The history
   if (history.length) {

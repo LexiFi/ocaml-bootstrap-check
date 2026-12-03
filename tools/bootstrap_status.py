@@ -22,9 +22,9 @@ that could not verify it, or --force); `matrix`, the branches to check (those wi
             [--run-url URL] [--repository R]
 
 Makes the site in --out from the published one (--site): status.json,
-history.json, badge.json (all branches) and badges/BRANCH.json (for
-shields.io), logs/. The page, index.html, is that of --site (it loads
-status.json and history.json): only `render` changes it. FILE: the plan (above).
+history.json, badges/BRANCH.json (for shields.io), logs/. The page,
+index.html, is that of --site (it loads status.json and history.json):
+only `render` changes it. FILE: the plan (above).
 With --checking, the branches of the plan to check are being checked
 (--upstream: the clone, for their commits).
 Otherwise, the results are in DIR/BRANCH/result.json and verify.log
@@ -149,24 +149,6 @@ def badge(label, message, color):
             "color": color}
 
 
-def overall_badge(statuses):
-    """One badge for all the branches. A branch being checked counts with
-    its previous result, if any."""
-    states = [s.get("state") if s.get("state") != "checking"
-              else (s.get("previous") or {}).get("state", "checking")
-              for s in statuses]
-    label = "OCaml bootstrap"
-    if not states:
-        return badge(label, "unknown", "lightgrey")
-    if "mismatch" in states:
-        return badge(label, "MISMATCH", "red")
-    verified = states.count("verified")
-    if verified == len(states):
-        return badge(label, "verified", "brightgreen")
-    return badge(label, "%d/%d verified" % (verified, len(states)),
-                 "yellowgreen" if verified else "lightgrey")
-
-
 def checking_status(upstream, commit, previous, run_url):
     status = {
         "state": "checking", "commit": commit,
@@ -264,8 +246,6 @@ def write(out, status, history):
         json.dump(status, f, indent=2)
     with open(os.path.join(out, "history.json"), "w") as f:
         json.dump(history, f, indent=2)
-    with open(os.path.join(out, "badge.json"), "w") as f:
-        json.dump(overall_badge(list(status["branches"].values())), f)
     for ref, s in status["branches"].items():
         message, color = BADGE.get(s.get("state"), ("unknown", "lightgrey"))
         with open(os.path.join(out, "badges", ref + ".json"), "w") as f:

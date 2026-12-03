@@ -53,16 +53,14 @@ needs about 3 GB of memory.
 
 ## Status page
 
-[![OCaml bootstrap](https://img.shields.io/endpoint?url=https://nojb.github.io/ocaml-bootstrap-check/badge.json)](https://nojb.github.io/ocaml-bootstrap-check/)
-
 <https://nojb.github.io/ocaml-bootstrap-check/>
 
 The workflow `.github/workflows/bootstrap-status.yml` checks, every hour,
 whether the last commit that changed `boot/ocamlc` on each branch of OCaml
 (trunk and the release branches from 5.1, one job per branch to check) is verified,
 and publishes the results on GitHub Pages (branch `gh-pages`).
-`badge.json` is the badge of all the branches together,
-`badges/BRANCH.json` that of one branch. To set it up on a fork:
+`badges/BRANCH.json` is the badge of a branch, for shields.io (the page
+gives its Markdown). To set it up on a fork:
 
 1. push the repository to GitHub;
 2. run the workflow once (Actions > Bootstrap status > Run workflow);
