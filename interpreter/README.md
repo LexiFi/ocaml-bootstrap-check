@@ -160,8 +160,7 @@ builds the standard library, ocamlc and ocamllex with the interpreted
 ocamlc, run by the interpreter, and compares the compiled files with those of the
 reference build: all 1,035 are identical (OCaml 5.5.2, in about 150 s
 with 8 jobs). Each run of ocamlc initialises the compiler afresh, in
-about half a second (there is no server that would initialise it once
-and fork for each run).
+about half a second.
 
 `OCAML_ORACLE=FILE` (the output of `../tools/oracle_constructors.ml`)
 checks each resolution of a constructor against the type checker's, and
