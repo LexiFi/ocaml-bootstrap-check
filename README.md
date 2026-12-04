@@ -106,7 +106,7 @@ set things up.
 
 ## Status page
 
-<https://nojb.github.io/ocaml-bootstrap-check/>
+<https://lexifi.github.io/ocaml-bootstrap-check/>
 
 The workflow `.github/workflows/bootstrap-status.yml` checks, every hour,
 whether the last commit that changed `boot/ocamlc` on each branch of OCaml

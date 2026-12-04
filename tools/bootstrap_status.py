@@ -247,7 +247,7 @@ def write_page(out, repository=None):
     with open(TEMPLATE) as f:
         page = f.read()
     page = page.replace("__REPOSITORY__", repository or os.environ.get(
-        "GITHUB_REPOSITORY", "nojb/ocaml-bootstrap-check"))
+        "GITHUB_REPOSITORY", "LexiFi/ocaml-bootstrap-check"))
     with open(os.path.join(out, "index.html"), "w") as f:
         f.write(page)
 

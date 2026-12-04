@@ -15,7 +15,7 @@
 # Setup (once): Settings > Pages > Build and deployment: "Deploy from a
 # branch", branch gh-pages, folder / (after the first run made it). The
 # page is then https://OWNER.github.io/REPOSITORY/ (for this repository:
-# https://nojb.github.io/ocaml-bootstrap-check/).
+# https://lexifi.github.io/ocaml-bootstrap-check/).
 
 name: Bootstrap status
 
