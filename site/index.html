@@ -45,17 +45,6 @@
   code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
   .muted { color: var(--muted); }
 
-  /* The header: the title */
-  header {
-    background: var(--card);
-    border-bottom: 1px solid var(--line);
-  }
-  .head {
-    max-width: 960px; margin: 0 auto; padding: 18px 16px 16px;
-    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
-  }
-  h1 { margin: 0; font-size: 1.35rem; font-weight: 750; flex: 0 1 auto; }
-
   /* (space above the table: a fraction of the window's height) */
   main { max-width: 960px; margin: 0 auto; padding: max(20px, 14vh) 16px 56px; }
   section {
@@ -107,8 +96,8 @@
     border: 1px solid var(--line); border-radius: 0; background: var(--card); color: var(--text); cursor: pointer;
   }
 
-  /* How this works: collapsed */
-  details.how { background: var(--card); border: 1px solid var(--line); border-radius: 0; padding: 12px 16px; }
+  /* How this works: collapsed, above the table */
+  details.how { background: var(--card); border: 1px solid var(--line); border-radius: 0; padding: 12px 16px; margin-bottom: 18px; }
   details.how summary { color: var(--text); font-weight: 700; }
   details.how p { margin: 1em 0 0; line-height: 1.6; }
   details.how p:last-child { margin-bottom: 4px; }
@@ -123,35 +112,14 @@
 </style>
 </head>
 <body>
-<header id="header">
-  <div class="head">
-    <h1>Verifying the OCaml bootstrap compiler</h1>
-  </div>
-</header>
-
 <main>
-  <section>
-    <table>
-      <thead>
-        <tr>
-          <th>Branch</th>
-          <th>Status</th>
-          <th>Bootstrap commit</th>
-          <th class="hide-narrow">Checked</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody id="branches"></tbody>
-    </table>
-  </section>
-
   <details class="how" id="how">
-    <summary>How this works</summary>
+    <summary>Verifying the OCaml bootstrap compiler: how it works</summary>
     <p>
       The OCaml compiler is written in OCaml. To build it from scratch, its
       repository contains a compiled bytecode compiler
-      (<code>boot/ocamlc</code>), called the <em>bootstrap compiler</em>. Every
-      build of OCaml starts by building the <em>current compiler</em> using the
+      (<code>boot/ocamlc</code>), the <em>bootstrap compiler</em>. Every build
+      of OCaml starts by building the <em>current compiler</em> using the
       bootstrap compiler. From time to time the bootstrap compiler is replaced
       by the current compiler which was built using it. Each OCaml compiler thus
       descends from a chain of binaries that goes back decades. In other words,
@@ -174,30 +142,38 @@
     <p>
       In 2005, David A. Wheeler proposed a countermeasure to this attack, called
       <a href="https://dwheeler.com/trusting-trust/"><em>diverse
-      double-compiling</em></a>: compile the compiler's sources with a second,
+      double-compiling</em></a>: compile the compiler source code with a second,
       independent compiler, then use the result of <em>that</em> to compile the
-      compiler's sources a second time. If this gives exactly the original
-      binary, bit for bit, then one can be confident that the binary compiler
-      blob matches its sources, unless the second compiler was also compromised
-      in an exactly matching manner.
+      source code a second time. If this gives exactly the original binary, bit
+      for bit, then one can be confident that the binary compiler blob matches
+      its sources, unless the second compiler was also compromised in an exactly
+      matching manner, which would be extremely unlikely.
     </p>
     <p>
-      Here the second compiler is an
+      Here the role of the second compiler is played by an
       <a href="https://github.com/__REPOSITORY__">interpreter of OCaml written
-      in Rust</a>: no OCaml binary is involved in building it. It is used to
-      build the compiler directly from its source code. That compiler is then
+      in Rust</a>, independently of the OCaml bootstrap compiler. It is used to
+      build the compiler directly from the source code. That compiler is then
       used in place of the bootstrap compiler to build the same sources once
       more. The result is compared, bit for bit, with the committed binaries
-      (which are never run). This is done for the last commit that changed the
-      bootstrap compiler on each branch.
-    </p>
-    <p>
-      If the binaries are identical, then any backdoor in the bootstrap compiler
-      must be present in the source code, which can be reviewed independently,
-      or else the Rust interpreter must have been compromised too in an exactly
-      matching manner, which is far less likely.
+      (which are themselves never run).
     </p>
   </details>
+
+  <section>
+    <table>
+      <thead>
+        <tr>
+          <th>Branch</th>
+          <th>Status</th>
+          <th>Bootstrap commit</th>
+          <th class="hide-narrow">Checked</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="branches"></tbody>
+    </table>
+  </section>
 </main>
 
 <script>
