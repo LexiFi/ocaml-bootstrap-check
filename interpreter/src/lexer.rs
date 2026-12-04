@@ -39,7 +39,7 @@ macro_rules! token_kinds {
 
 token_kinds! {
     EOF LIDENT UIDENT INT FLOAT CHAR STRING
-    QUOTED_STRING_EXPR QUOTED_STRING_ITEM LABEL OPTLABEL
+    LABEL OPTLABEL
     UNDERSCORE QUOTE LETOP ANDOP DOTOP PREFIXOP HASHOP
     INFIXOP0 INFIXOP1 INFIXOP2 INFIXOP3 INFIXOP4
     // keywords
@@ -70,8 +70,6 @@ token_kinds! {
 /// - CHAR: `text`, the character (one byte);
 /// - STRING: `text`, the contents, and `delim`: None for "...", the
 ///   delimiter for {id|...|id};
-/// - QUOTED_STRING_EXPR, _ITEM: `ext`, the extension, `text`, the
-///   contents, `delim`, the delimiter;
 /// - anything else: `text` is None.
 ///
 /// `file` is the file of the position: the one given, or that of a line
@@ -82,7 +80,6 @@ pub struct Token {
     pub text: Option<Bytes>,
     pub modifier: u8,
     pub delim: Option<Bytes>,
-    pub ext: Option<Bytes>,
     pub file: Bytes,
     pub line: i64,
     pub col: i64,
@@ -339,18 +336,6 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// EXTATTRIDENT: IDENT_EXT (\. IDENT_EXT)*
-    fn match_extattrident(&self, pos: usize) -> Option<usize> {
-        let mut end = self.match_ident(pos)?;
-        while self.at(end) == b'.' {
-            match self.match_ident(end + 1) {
-                Some(next) => end = next,
-                None => break,
-            }
-        }
-        Some(end)
-    }
-
     /// RE_LETOP: (let|and) KWDOPCHAR DOTSYMBOLCHAR*
     fn match_letop(&self, mut pos: usize) -> Option<usize> {
         if !self.starts_with(pos, b"let") && !self.starts_with(pos, b"and") {
@@ -445,7 +430,6 @@ impl<'a> Lexer<'a> {
             text: None,
             modifier: 0,
             delim: None,
-            ext: None,
             file: self.file.clone(),
             line,
             col: start as i64 - bol as i64,
@@ -820,39 +804,6 @@ impl<'a> Lexer<'a> {
         Ok(b)
     }
 
-    /// RE_QUOTED_EXT_START: \{(%%?)(EXTATTRIDENT)(\| | BLANK+ DELIM_EXT \|),
-    /// at pos: the kind (QUOTED_STRING_EXPR for {%, ITEM for {%%), the
-    /// extension, the delimiter and the end.
-    fn match_quoted_ext_start(&self, pos: usize) -> Option<(Kind, &'a [u8], &'a [u8], usize)> {
-        let text = self.text;
-        if self.at(pos) != b'{' || self.at(pos + 1) != b'%' {
-            return None;
-        }
-        let mut p = pos + 2;
-        let mut kind = Kind::QUOTED_STRING_EXPR;
-        if self.at(p) == b'%' {
-            p += 1;
-            kind = Kind::QUOTED_STRING_ITEM;
-        }
-        let ext_end = self.match_extattrident(p)?;
-        let ext = &text[p..ext_end];
-        if self.at(ext_end) == b'|' {
-            return Some((kind, ext, b"", ext_end + 1));
-        }
-        let mut q = ext_end;
-        if !is_blank(self.at(q)) {
-            return None;
-        }
-        while is_blank(self.at(q)) {
-            q += 1;
-        }
-        let delim_end = self.match_delim(q);
-        if self.at(delim_end) != b'|' {
-            return None;
-        }
-        Some((kind, ext, &text[q..delim_end], delim_end + 1))
-    }
-
     /// RE_QUOTED_START: \{(DELIM_EXT)\| -- the delimiter and the end.
     fn match_quoted_start(&self, pos: usize) -> Option<(&'a [u8], usize)> {
         if self.at(pos) != b'{' {
@@ -863,31 +814,6 @@ impl<'a> Lexer<'a> {
             return None;
         }
         Some((&self.text[pos + 1..end], end + 1))
-    }
-
-    /// RE_COMMENT_QUOTED_START: \{(%%?EXTATTRIDENT BLANK*)?(DELIM_EXT)\|
-    fn match_comment_quoted_start(&self, pos: usize) -> Option<(&'a [u8], usize)> {
-        if self.at(pos) != b'{' {
-            return None;
-        }
-        let p = pos + 1;
-        if self.at(p) == b'%' {
-            let mut q = p + 1;
-            if self.at(q) == b'%' {
-                q += 1;
-            }
-            if let Some(ext_end) = self.match_extattrident(q) {
-                let mut r = ext_end;
-                while is_blank(self.at(r)) {
-                    r += 1;
-                }
-                let delim_end = self.match_delim(r);
-                if self.at(delim_end) == b'|' {
-                    return Some((&self.text[r..delim_end], delim_end + 1));
-                }
-            }
-        }
-        self.match_quoted_start(pos)
     }
 
     // -- Comments --
@@ -917,7 +843,10 @@ impl<'a> Lexer<'a> {
             } else if c == b'"' {
                 self.pos = pos + 1;
                 self.read_string()?;
-            } else if let Some((delim, end)) = if c == b'{' { self.match_comment_quoted_start(pos) } else { None } {
+            } else if c == b'{' && self.at(pos + 1) == b'%' {
+                // RE_COMMENT_QUOTED_START also has {%ext|...|}: not supported
+                return self.error_at(pos, "{% in a comment is not supported".into());
+            } else if let Some((delim, end)) = if c == b'{' { self.match_quoted_start(pos) } else { None } {
                 self.pos = end;
                 // (otherwise not a string)
                 if valid_delim(delim) {
@@ -1030,21 +959,6 @@ impl<'a> Lexer<'a> {
             return Ok(self.text_token(kind, start, end));
         }
 
-        if c == b'\\' {
-            // RE_RAW_IDENT: \#IDENT_EXT
-            let end = if self.at(start + 1) == b'#' { self.match_ident(start + 2) } else { None };
-            let Some(end) = end else {
-                return self.error_at(self.pos, "illegal character '\\\\'".into());
-            };
-            if is_capitalized(&self.text[start + 2..end]) {
-                return self.error_at(
-                    self.pos,
-                    format!("{} cannot be used as a raw identifier", show(&self.text[start + 2..end])),
-                );
-            }
-            return Ok(self.text_token(Kind::LIDENT, start + 2, end));
-        }
-
         if is_digit(c) {
             return self.lex_number(start);
         }
@@ -1079,16 +993,6 @@ impl<'a> Lexer<'a> {
         }
 
         if c == b'{' {
-            if let Some((kind, ext, delim, end)) = self.match_quoted_ext_start(start) {
-                self.check_delim(delim)?;
-                self.pos = end;
-                let s = self.read_quoted_string(delim)?;
-                let mut t = self.make_token(kind);
-                t.ext = Some(ext.into());
-                t.text = Some(s.into());
-                t.delim = Some(delim.into());
-                return Ok(t);
-            }
             if let Some((delim, end)) = self.match_quoted_start(start) {
                 self.check_delim(delim)?;
                 self.pos = end;

@@ -36,7 +36,7 @@ module Counter () = struct let r = ref 0 let next () = incr r; !r end
 module C1 = Counter ()
 module C2 = Counter ()
 let () = ignore (C1.next ()); pi (C1.next ()); pi (C2.next ())
-module Twice = functor (X : sig val v : int end) -> struct let v = 2 * X.v end
+module Twice (X : sig val v : int end) = struct let v = 2 * X.v end
 module T = Twice (Twice (Two))
 let () = pi T.v
 (* functors with a result signature *)
@@ -62,20 +62,3 @@ let () = let (module M : SHOW) = str_show in ps (M.show M.x)
 module type V = sig val v : int end
 let pick b = if b then (module One : V) else (module Two)
 let () = pi (let module X = (val pick false) in X.v)
-(* recursive modules *)
-module rec Even : sig val even : int -> bool end = struct
-  let even n = n = 0 || Odd.odd (n - 1)
-end
-and Odd : sig val odd : int -> bool end = struct
-  let odd n = n <> 0 && Even.even (n - 1)
-end
-let () = ps (if Even.even 10 && Odd.odd 7 then "rec ok" else "rec wrong")
-module rec Tree : sig type t = Leaf | Node of Forest.t val size : t -> int end = struct
-  type t = Leaf | Node of Forest.t
-  let size = function Leaf -> 1 | Node f -> 1 + Forest.size f
-end
-and Forest : sig type t = Tree.t list val size : t -> int end = struct
-  type t = Tree.t list
-  let rec size = function [] -> 0 | t :: rest -> Tree.size t + size rest
-end
-let () = pi (Tree.size (Tree.Node [Tree.Leaf; Tree.Node [Tree.Leaf]]))

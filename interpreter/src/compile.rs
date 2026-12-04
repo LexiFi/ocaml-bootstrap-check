@@ -973,40 +973,6 @@ impl Interp {
         (id, fc)
     }
 
-    /// The function `fun ~l0:x0 ... -> p x0 ...` of an external with
-    /// labels (see modules.rs, make_external): `p` is the primitive.
-    pub fn external_function(&mut self, p: Value, params: &[(Name, bool)]) -> Value {
-        let mut fparams = Vec::new();
-        let mut args = Vec::new();
-        for (i, (label, optional)) in params.iter().enumerate() {
-            let name: Name = format!("x{i}").as_bytes().into();
-            let pat = Pat { desc: PatDesc::PVar { name, annot: None }, loc: None };
-            fparams.push(leak(Param { label: label.clone(), optional: *optional, pat, default: None }));
-            args.push(Code::VarLocal(Getter { captured: false, index: i + 1 }));
-        }
-        let body = Code::Apply(Box::new(ApplyCode {
-            func: Code::Const(p),
-            args,
-            exprs: &[],
-            labels: None,
-            is_var: false,
-            tail: true,
-            a1_tail: None,
-            revapply: Special::Ordinary,
-        }));
-        let n = fparams.len();
-        let fc = Rc::new(FunCode {
-            params: fparams,
-            plain_arity: None,
-            body,
-            size: n + 1,
-            binders: Vec::new(),
-            captured: Vec::new(),
-        });
-        let id = self.add_function(Function::Code(fc));
-        self.make_function(id, 0)
-    }
-
     fn compile_var(&mut self, name: &Name, path: &Option<Path>, loc: &Option<Loc>, sc: &Rc<Scope>) -> Code {
         let mut c = VarCode {
             name: name.clone(),

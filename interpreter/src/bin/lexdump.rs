@@ -49,15 +49,6 @@ fn describe(t: &Token, positions: bool, given: &Bytes, out: &mut Vec<u8>) {
                     }
                 }
             }
-            Kind::QUOTED_STRING_EXPR | Kind::QUOTED_STRING_ITEM => {
-                out.push(b' ');
-                escaped(t.ext.as_deref().unwrap(), out);
-                out.push(b' ');
-                escaped(text, out);
-                out.extend_from_slice(b" |");
-                escaped(t.delim.as_deref().unwrap(), out);
-                out.push(b'|');
-            }
             _ => {
                 out.push(b' ');
                 escaped(text, out);

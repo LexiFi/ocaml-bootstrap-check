@@ -11,11 +11,6 @@ external ( +! ) : int -> int -> int = "%addint"
 let () = pi (3 +! 4)
 (* externals that are never called need not be implemented *)
 external not_implemented : int -> int = "caml_this_does_not_exist"
-(* labelled externals *)
-external sub : x:int -> y:int -> int = "%subint"
-let () = pi (sub ~y:1 ~x:10); pi (sub 10 1)
-let sub_from_100 = sub ~x:100
-let () = pi (sub_from_100 ~y:1)
 (* the arity is given by the arrows of the type, parentheses do not count *)
 external apply1 : ('a -> 'b) -> 'a -> 'b = "%apply"
 external apply2 : ('a -> 'b) -> ('a -> 'b) = "%apply"

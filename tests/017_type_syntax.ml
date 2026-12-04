@@ -11,7 +11,7 @@ type ('a, 'b) t9 = ([> `A | `B of int ] as 'a) -> ([< `C | `D > `C ] as 'b) -> [
 type t10 = { f : 'a. 'a -> 'a; mutable g : int [@attr]; h : (int * string) t1 }
 type t11 = A of int * string list | B of (int * int) | C of { a : int } | D [@attr]
 and t12 = t11
-and 'a t13 = 'a constraint 'a = int
+and 'a t13 = 'a
 type t14 = int and t15 = string
 type t16 = t11 = A of int * string list | B of (int * int) | C of { a : int } | D
 type t17 = private int

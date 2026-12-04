@@ -127,41 +127,10 @@ impl Interp {
             let p = self.lookup_primitive(prim, 1);
             return Ok(self.prim_at_use(p));
         }
-        let p = self.lookup_primitive(prim, params.len());
-        if params.iter().all(|(label, _)| label.is_empty()) {
-            return Ok(p);
+        if params.iter().any(|(label, _)| !label.is_empty()) {
+            fatal(format!("external {}: labelled parameters are not supported", crate::lexer::show(prim)));
         }
-        // With labels: a closure calling the primitive,
-        // fun ~l0:x0 ... -> p x0 ...
-        Ok(self.external_function(p, params))
-    }
-
-    /// `module rec M1 : S1 = me1 and ...`: each Mi is first bound to an
-    /// empty module, filled in once me_i is evaluated (code that runs later
-    /// finds the components; using them too early is an error, like
-    /// OCaml's Undefined_recursive_module).
-    fn eval_rec_modules(
-        &mut self,
-        bindings: &'static [(Name, ModType, ModExpr)],
-        env: &Rc<Env>,
-        path: Option<&[u8]>,
-    ) -> Res<Rc<Env>> {
-        let mut placeholders = Table::new();
-        let mut modules = Vec::new();
-        for (name, _, _) in bindings {
-            let m = Module::structure(Table::new());
-            placeholders.set(key(Ns::Module, name), Entry::Module(m.clone()));
-            modules.push(m);
-        }
-        let env = new_env(new_vars(placeholders), Some(env.clone()));
-        for (i, (name, mtype, mexpr)) in bindings.iter().enumerate() {
-            let m = self.eval_module_expr(mexpr, &env, subpath(path, name).as_deref())?;
-            let sig = eval_module_type(mtype, &env);
-            let m = coerce(&m, sig.as_ref());
-            let vars = vars_of(&m);
-            vars_of(&modules[i]).borrow_mut().update(&vars.borrow());
-        }
-        Ok(env)
+        Ok(self.lookup_primitive(prim, params.len()))
     }
 
     /// Evaluate the items of a structure in turn; return the final
@@ -208,7 +177,6 @@ impl Interp {
                 StrItem::SModuleType { name, mtype } => {
                     env = env1(key(Ns::ModType, name), module_type_entry(mtype.as_ref(), &env), &env);
                 }
-                StrItem::SRecModules(bindings) => env = self.eval_rec_modules(bindings, &env, path)?,
                 StrItem::SOpen(mexpr) => {
                     let m = self.eval_module_expr(mexpr, &env, None)?;
                     env = new_env(vars_of(&m), Some(env));
@@ -330,8 +298,8 @@ pub fn eval_module_type(mtype: &'static ModType, env: &Rc<Env>) -> Option<Rc<Mod
         }
         ModType::MTWith { mtype, modules } => {
             let mut sig = eval_module_type(mtype, env);
-            for (path, destructive) in modules {
-                sig = constrain_module(sig, path, *destructive);
+            for path in modules {
+                sig = remove_module(sig, path);
             }
             sig
         }
@@ -461,20 +429,11 @@ fn table_without(t: &Table, k: &[u8]) -> Table {
     copy
 }
 
-/// `sig with module N1.N2 = P` (the submodule is then unrestricted) or `sig
-/// with module N1.N2 := P` (the submodule is removed).
-fn constrain_module(sig: Option<Rc<Module>>, names: &[Name], destructive: bool) -> Option<Rc<Module>> {
+/// `sig with module M := P`: the module M is removed.
+fn remove_module(sig: Option<Rc<Module>>, names: &[Name]) -> Option<Rc<Module>> {
     let Some(Module::Signature(sig_vars)) = sig.as_deref() else { return sig };
-    let k = key(Ns::Module, &names[0]);
-    let vars = if names.len() == 1 && destructive {
-        table_without(&sig_vars.borrow(), &k)
-    } else {
-        let mut vars = sig_vars.borrow().clone();
-        let sub = vars.get(&k).and_then(|e| e.module());
-        let e = if names.len() > 1 { constrain_module(sub, &names[1..], destructive) } else { None };
-        vars.set(k, e.map_or(Entry::Null, Entry::Module));
-        vars
-    };
+    let [name] = names else { fatal("with module M.N := P is not supported") };
+    let vars = table_without(&sig_vars.borrow(), &key(Ns::Module, name));
     Some(Rc::new(Module::Signature(new_vars(vars))))
 }
 

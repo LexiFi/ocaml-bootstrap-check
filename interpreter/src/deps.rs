@@ -105,12 +105,6 @@ pub fn free_module_names(strs: &[StrItem], sigs: &[SigItem]) -> Vec<Name> {
                 StrItem::SModule { mexpr, .. } => stack.push(Node::ModExpr(mexpr)),
                 StrItem::SException { alias: Some(a), .. } => names.add_dotted(a),
                 StrItem::SModuleType { mtype: Some(t), .. } => stack.push(Node::ModType(t)),
-                StrItem::SRecModules(bindings) => {
-                    for (_, t, m) in bindings {
-                        stack.push(Node::ModType(t));
-                        stack.push(Node::ModExpr(m));
-                    }
-                }
                 StrItem::SOpen(m) | StrItem::SInclude(m) => stack.push(Node::ModExpr(m)),
                 StrItem::SLet { bindings, .. } => {
                     for b in bindings {

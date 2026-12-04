@@ -627,23 +627,6 @@ impl Parser {
             self.skip_item_attributes()?;
             return Ok(StrItem::SModuleType { name, mtype });
         }
-        if k == Kind::MODULE && self.kind(1) == Kind::REC {
-            self.advance();
-            self.advance();
-            let mut bindings = vec![];
-            loop {
-                let name = value(&self.expect(Kind::UIDENT)?);
-                self.expect(Kind::COLON)?;
-                let mtype = self.parse_module_type()?;
-                self.expect(Kind::EQUAL)?;
-                let mexpr = self.parse_module_expr()?;
-                self.skip_item_attributes()?;
-                bindings.push((name, mtype, mexpr));
-                if !self.accepts(Kind::AND) {
-                    return Ok(StrItem::SRecModules(bindings));
-                }
-            }
-        }
         if k == Kind::MODULE && (self.kind(1) == Kind::UIDENT || self.kind(1) == Kind::UNDERSCORE) {
             // (module _ = M: evaluated for its effects, bound to no name)
             self.advance();
@@ -663,15 +646,10 @@ impl Parser {
             return Ok(if k == Kind::OPEN { StrItem::SOpen(mexpr) } else { StrItem::SInclude(mexpr) });
         }
         if k == Kind::LET && !matches!(self.kind(1), Kind::EXCEPTION | Kind::MODULE | Kind::OPEN) {
-            let let_ = self.advance();
+            self.advance();
             self.skip_attributes()?;
             let rec_ = self.accepts(Kind::REC);
             let bindings = self.parse_let_bindings()?;
-            if self.accepts(Kind::IN) {
-                // Not a definition after all: a `let ... in ...` expression.
-                let body = self.parse_seq_expr()?;
-                return Ok(StrItem::SEval(make_let(rec_, bindings, body, location(&let_))));
-            }
             return Ok(StrItem::SLet { rec_, bindings });
         }
         Ok(StrItem::SEval(self.parse_seq_expr()?))
@@ -1783,10 +1761,6 @@ impl Parser {
             self.skip_attributes()?;
             if self.kind(0) == Kind::LIDENT || self.kind(0) == Kind::UIDENT {
                 self.type_head = self.parse_type_path()?;
-            } else if self.kind(0) == Kind::HASH {
-                self.advance();
-                self.parse_type_path()?;
-                self.type_head = None;
             } else {
                 return Ok(params);
             }
@@ -1844,10 +1818,6 @@ impl Parser {
                 return Ok(params);
             }
             Kind::LIDENT | Kind::UIDENT => self.type_head = self.parse_type_path()?,
-            Kind::HASH => {
-                self.advance();
-                self.parse_type_path()?;
-            }
             // polymorphic variant types
             Kind::LBRACKET | Kind::LBRACKETGREATER | Kind::LBRACKETLESS | Kind::LBRACKETPERCENT => {
                 self.skip_balanced()?
@@ -1912,11 +1882,6 @@ impl Parser {
                     }
                 }
             }
-        }
-        while self.accepts(Kind::CONSTRAINT) {
-            self.parse_core_type()?;
-            self.expect(Kind::EQUAL)?;
-            self.parse_core_type()?;
         }
         while self.kind(0) == Kind::LBRACKETATAT {
             let name = self.attribute_name();
@@ -2199,13 +2164,6 @@ impl Parser {
                 ModExpr::MStruct(items)
             }
             Kind::UIDENT => ModExpr::MPath(path(self.parse_module_path_rest(vec![value(&tok)]))),
-            Kind::FUNCTOR => {
-                self.skip_attributes()?;
-                let params = self.parse_functor_params()?;
-                self.expect(Kind::MINUSGREATER)?;
-                let body = self.parse_module_expr()?;
-                return Ok(functor_expr(params, body));
-            }
             Kind::LPAREN => {
                 if self.accepts(Kind::VAL) {
                     let e = self.parse_expr()?;
@@ -2290,28 +2248,12 @@ impl Parser {
                     }
                     self.accept(Kind::PRIVATE);
                     self.parse_core_type()?;
-                    while self.accepts(Kind::CONSTRAINT) {
-                        self.parse_core_type()?;
-                        self.expect(Kind::EQUAL)?;
-                        self.parse_core_type()?;
-                    }
                 } else if self.accepts(Kind::MODULE) {
-                    if self.accepts(Kind::TYPE) {
-                        // with module type S = mt
-                        self.parse_mtype_path()?;
-                        if !self.accepts(Kind::COLONEQUAL) {
-                            self.expect(Kind::EQUAL)?;
-                        }
-                        self.parse_module_type()?;
-                    } else {
-                        let path = self.parse_mtype_path()?;
-                        let destructive = self.accepts(Kind::COLONEQUAL);
-                        if !destructive {
-                            self.expect(Kind::EQUAL)?;
-                        }
-                        self.parse_mtype_path()?;
-                        modules.push((path, destructive));
-                    }
+                    // with module M := P
+                    let path = self.parse_mtype_path()?;
+                    self.expect(Kind::COLONEQUAL)?;
+                    self.parse_mtype_path()?;
+                    modules.push(path);
                 } else {
                     return self.error(Some("expected a constraint"));
                 }
@@ -2366,8 +2308,7 @@ impl Parser {
         self.parse_items(end, Self::parse_signature_item)
     }
 
-    /// A signature item, added to `items` (several for `module rec`, none
-    /// for substitutions and attributes).
+    /// A signature item, added to `items` (none for attributes).
     fn parse_signature_item(&mut self, items: &mut Vec<SigItem>) -> Res<()> {
         let tok = self.advance();
         let k = tok.kind;
@@ -2410,32 +2351,18 @@ impl Parser {
                 items.push(SigItem::SigModuleType { name, mtype });
                 return Ok(());
             }
-            self.accept(Kind::REC);
-            let mut modules = vec![];
-            loop {
-                let name = value(&self.expect(Kind::UIDENT)?);
-                if self.accepts(Kind::COLONEQUAL) {
-                    // module M := P
-                    self.parse_mtype_path()?;
-                    self.skip_item_attributes()?;
-                    return Ok(());
-                }
-                let mtype = if self.accepts(Kind::EQUAL) {
-                    // module N = M
-                    ModType::MTAlias(self.parse_mtype_path()?)
-                } else {
-                    let params = self.parse_functor_params()?;
-                    self.expect(Kind::COLON)?;
-                    let result = self.parse_module_type()?;
-                    functor_type(params, result)
-                };
-                self.skip_item_attributes()?;
-                modules.push(SigItem::SigModule { name, mtype });
-                if !self.accepts(Kind::AND) {
-                    break;
-                }
-            }
-            items.extend(modules);
+            let name = value(&self.expect(Kind::UIDENT)?);
+            let mtype = if self.accepts(Kind::EQUAL) {
+                // module N = M
+                ModType::MTAlias(self.parse_mtype_path()?)
+            } else {
+                let params = self.parse_functor_params()?;
+                self.expect(Kind::COLON)?;
+                let result = self.parse_module_type()?;
+                functor_type(params, result)
+            };
+            self.skip_item_attributes()?;
+            items.push(SigItem::SigModule { name, mtype });
             return Ok(());
         }
         if k == Kind::INCLUDE {

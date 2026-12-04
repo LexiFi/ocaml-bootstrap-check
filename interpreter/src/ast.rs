@@ -259,8 +259,8 @@ pub enum ModType {
     /// param_type is None too).
     /// As MFunctor; `S -> result` is `(_ : S) -> result`.
     MTFunctor { param: Option<(Name, Box<ModType>)>, result: Box<ModType> },
-    /// `with module M.N = P` (or `:=`, destructive): (path, destructive)
-    MTWith { mtype: Box<ModType>, modules: Vec<(Path, bool)> },
+    /// `with module M := P` (the `with type` constraints are dropped): the M
+    MTWith { mtype: Box<ModType>, modules: Vec<Path> },
     MTTypeOf(Box<ModExpr>),
     MTAlias(Path),
 }
@@ -286,7 +286,6 @@ pub enum StrItem {
     SExternal { name: Name, params: Vec<(Name, bool)>, prim: Name },
     SModule { name: Name, mexpr: ModExpr },
     SModuleType { name: Name, mtype: Option<ModType> },
-    SRecModules(Vec<(Name, ModType, ModExpr)>),
     SOpen(ModExpr),
     SInclude(ModExpr),
     STypeExtension(Vec<ConstructorDecl>),

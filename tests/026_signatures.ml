@@ -34,9 +34,6 @@ module type U = S with type t = Impl.t
 module type V = module type of Impl
 module Full : V = Impl
 let () = ps Full.secret
-module type W = sig module Sub : sig end end with module Sub = Impl.Sub
-module WW : W = Impl
-let () = ps WW.Sub.w
 module type Destr = sig module Sub : sig val z : int end val q : int end with module Sub := Impl.Sub
 module D : Destr = struct module Sub = struct let z = 0 end let q = 9 end
 let () = pi D.q
