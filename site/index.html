@@ -333,9 +333,6 @@ function show(status) {
     if (s.previous) {
       fact("Previous result", el("span", {}, [pill(s.previous.state), " for ", commitLink(s.previous.commit)]));
     }
-    if (s.branch) {
-      fact("Branch looked at", el("span", {}, [commitLink(s.branch.commit), ", ", when(s.branch.checked)]));
-    }
     if (s.steps) {
       var total = 0, list = [];
       var minutes = function (x) { return x < 60 ? Math.round(x) + " s" : Math.round(x / 60) + " min"; };

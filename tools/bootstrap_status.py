@@ -10,12 +10,12 @@ DIR (upstream): a clone of OCaml (with its branches, origin/*); DIR
 (site): the published site (possibly empty); LIST: the branches to look
 at, separated by commas (default: trunk and every release branch of the
 clone, from 5.1). Prints, as `key=value` lines (for $GITHUB_OUTPUT):
-`plan`, a JSON list with, for each branch, `ref`, `head` (its commit),
-`commit` (the commit to check: the last one of the branch that changed
-boot/ocamlc, or --commit, with a single branch) and `run` (true if it must
-be checked: not checked yet, or checked by an older version of this checker
-that could not verify it, or --force); `matrix`, the branches to check (those with
-`run`), as a JSON list.
+`plan`, a JSON list with, for each branch, `ref`, `commit` (the commit
+to check: the last one of the branch that changed boot/ocamlc, or
+--commit, with a single branch) and `run` (true if it must be checked:
+not checked yet, or checked by an older version of this checker that
+could not verify it, or --force); `matrix`, the branches to check (those
+with `run`), as a JSON list.
 
     python3 tools/bootstrap_status.py publish --site DIR --out DIR
             --plan FILE [--upstream DIR --checking] [--results DIR]
@@ -41,8 +41,7 @@ site/index.html (the page) and of this script (the badges), without
 changing the data (see .github/workflows/bootstrap-site.yml).
 
 status.json is {"branches": {BRANCH: STATUS}, "updated": DATE}, where
-STATUS is what verify.py writes (state, commit...) with `ref` and
-`branch` (the head of the branch and when it was looked at).
+STATUS is what verify.py writes (state, commit...) with `ref`.
 """
 
 import datetime
@@ -112,6 +111,8 @@ def load_status(site):
     # (branches no longer looked at)
     status["branches"] = {ref: s for ref, s in status["branches"].items()
                           if supported(ref)}
+    for s in status["branches"].values():
+        s.pop("branch", None)   # (published until December 2026)
     return status
 
 
@@ -119,7 +120,7 @@ def plan(upstream, site, refs=None, commit=None, force=False):
     refs = refs or branches(upstream)
     if commit and len(refs) != 1:
         raise SystemExit("--commit: with a single branch")
-    status, _ = load_status(site)
+    status = load_status(site)
     result = []
     for ref in refs:
         head = git(upstream, "rev-parse", "origin/" + ref)
@@ -130,8 +131,7 @@ def plan(upstream, site, refs=None, commit=None, force=False):
                or s.get("state") in (None, "checking")
                or (s.get("state") == "unverified"
                    and s.get("checker_commit") != checker_commit()))
-        result.append({"ref": ref, "head": head, "commit": check,
-                       "run": run})
+        result.append({"ref": ref, "commit": check, "run": run})
     return result
 
 
@@ -195,8 +195,6 @@ def publish(site, out, plan_file, upstream=None, checking=False,
             result["run_url"] = run_url
             s = result
         s["ref"] = ref
-        s["branch"] = {"name": ref, "commit": entry["head"],
-                       "checked": now()}
         status["branches"][ref] = s
     status["branches"] = {ref: status["branches"][ref] for ref in
                           sorted(status["branches"], key=branch_key)}
