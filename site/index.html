@@ -45,7 +45,7 @@
   code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
   .muted { color: var(--muted); }
 
-  /* The header: the title, and the link to "How this works" */
+  /* The header: the title */
   header {
     background: var(--card);
     border-bottom: 1px solid var(--line);
@@ -55,16 +55,13 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
   }
   h1 { margin: 0; font-size: 1.35rem; font-weight: 750; flex: 0 1 auto; }
-  .lede { flex-basis: 100%; margin: 0; color: var(--muted); }
 
-  main { max-width: 960px; margin: 0 auto; padding: 20px 16px 56px; }
+  /* (space above the table: a fraction of the window's height) */
+  main { max-width: 960px; margin: 0 auto; padding: max(20px, 14vh) 16px 56px; }
   section {
     background: var(--card); border: 1px solid var(--line); border-radius: 0;
     margin-bottom: 18px; overflow: hidden;
   }
-  section > h2 { font-size: 1rem; margin: 0; padding: 14px 16px 6px; }
-  .pad { padding: 4px 16px 14px; }
-  .legend { margin: 0; padding: 9px 16px; border-top: 1px solid var(--line); font-size: 0.85em; }
 
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 9px 10px; border-top: 1px solid var(--line); vertical-align: middle; }
@@ -113,13 +110,15 @@
   /* How this works: collapsed */
   details.how { background: var(--card); border: 1px solid var(--line); border-radius: 0; padding: 12px 16px; }
   details.how summary { color: var(--text); font-weight: 700; }
-  details.how p { margin: 10px 0 0; }
+  details.how p { margin: 1em 0 0; line-height: 1.6; }
+  details.how p:last-child { margin-bottom: 4px; }
 
   @media (max-width: 640px) {
     .hide-narrow { display: none; }
     dl { grid-template-columns: 1fr; gap: 0; }
     dd { margin-bottom: 6px; }
     tr.details td { padding-left: 16px; }
+    main { padding-top: max(16px, 6vh); }
   }
 </style>
 </head>
@@ -127,7 +126,6 @@
 <header id="header">
   <div class="head">
     <h1>Verifying the OCaml bootstrap compiler</h1>
-    <p class="lede"><a href="#how" id="how-link">How this works</a></p>
   </div>
 </header>
 
@@ -213,10 +211,6 @@
       .then(function (r) { return r.ok ? r.json() : fallback; })
       .catch(function () { return fallback; });
   }
-  // "How this works" (collapsed) opens when linked to
-  function openHow() { if (location.hash === "#how") document.getElementById("how").open = true; }
-  window.addEventListener("hashchange", openHow);
-  openHow();
   load("status.json", null).then(function (status) {
     if (status === null) {
       var row = document.createElement("tr"), cell = document.createElement("td");
