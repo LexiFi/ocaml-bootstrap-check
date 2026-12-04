@@ -111,7 +111,9 @@
   details.how summary { color: var(--text); font-weight: 700; }
   details.how p { margin: 1em 0 0; line-height: 1.6; }
   details.how p:last-child { margin-bottom: 4px; }
-  .source { font-size: 0.85em; margin: 14px 0 0; }
+  .source { font-size: 0.85em; margin: 10px 0 0; text-align: right; }
+  .source a { color: var(--muted); text-decoration: none; }
+  .source a:hover { color: var(--link); text-decoration: underline; }
 
   @media (max-width: 640px) {
     .hide-narrow { display: none; }
@@ -189,10 +191,7 @@
     </table>
   </section>
 
-  <p class="source muted">
-    Source code, and how to run the check yourself:
-    <a href="https://github.com/__REPOSITORY__">__REPOSITORY__</a>
-  </p>
+  <p class="source"><a href="https://github.com/__REPOSITORY__">Source code on GitHub ↗</a></p>
 </main>
 
 <script>
