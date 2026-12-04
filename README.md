@@ -148,16 +148,6 @@ check:
 
     python3 bootstrap/configure.py && python3 bootstrap/stage1.py reference
 
-## History
-
-The first interpreter was camlpyrun, in Python, written to be simple to
-read; then byterun, its translation to C linked with OCaml's runtime, for
-speed; then rustrun, a translation of byterun to safe Rust, with a runtime
-of its own, now in `interpreter/`. All three verified the same binaries;
-rustrun's lexer and parser were checked against byterun's on the 5,957
-`.ml` and `.mli` files of the OCaml sources. The other two were then removed: they are in the
-history of this repository, up to commit d4a4d60.
-
 ## License
 
 GNU Lesser General Public License version 2.1, with the same linking

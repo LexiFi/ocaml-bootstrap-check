@@ -342,7 +342,7 @@ function show(status) {
     var links = [];
     if (s.log) links.push(el("a", { href: s.log, text: "log" }));
     if (s.run_url) links.push(el("a", { href: s.run_url, text: "workflow run" }));
-    const checker = s.checker_commit || s.camlpyrun_commit;
+    const checker = s.checker_commit;
     if (checker) links.push(el("a", { href: "https://github.com/__REPOSITORY__/commit/" + checker, text: "checker " + checker.slice(0, 7) }));
     if (links.length) {
       var span = el("span");
