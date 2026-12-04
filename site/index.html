@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OCaml Bootstrap Status</title>
+<title>Verifying the OCaml bootstrap compiler</title>
 <meta name="description" content="Are the bootstrap compilers checked into OCaml's repository (boot/ocamlc) reproducible from their sources? trunk and the release branches.">
 <style>
   :root {
@@ -18,7 +18,6 @@
     --mismatch: #c62828;
     --unverified: #5f6b7d;
     --checking: #2f5bd3;
-    --unknown: #8a93a6;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -46,27 +45,16 @@
   code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
   .muted { color: var(--muted); }
 
-  /* The header: the verdict for all the branches, in one line */
+  /* The header: the title, and the link to "How this works" */
   header {
-    --accent: var(--unknown);
     background: var(--card);
     border-bottom: 1px solid var(--line);
   }
-  header.verified { --accent: var(--verified); }
-  header.mismatch { --accent: var(--mismatch); }
-  header.unverified { --accent: var(--unverified); }
-  header.checking { --accent: var(--checking); }
   .head {
     max-width: 960px; margin: 0 auto; padding: 18px 16px 16px;
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
   }
   h1 { margin: 0; font-size: 1.35rem; font-weight: 750; flex: 0 1 auto; }
-  /* (as the status labels of the table, a little larger) */
-  .verdict {
-    display: inline-block; padding: 2px 12px; border-radius: 2px;
-    background: var(--accent); color: #fff; font-weight: 700; font-size: 0.95em;
-    letter-spacing: 0.02em; white-space: nowrap;
-  }
   .lede { flex-basis: 100%; margin: 0; color: var(--muted); }
 
   main { max-width: 960px; margin: 0 auto; padding: 20px 16px 56px; }
@@ -138,11 +126,8 @@
 <body>
 <header id="header">
   <div class="head">
-    <h1>OCaml bootstrap compilers</h1>
-    <span class="verdict" id="verdict">UNKNOWN</span>
-    <p class="lede">Each branch's <code>boot/ocamlc</code>, rebuilt from its
-    sources without using it, and compared byte for byte.
-    <a href="#how" id="how-link">How this works</a></p>
+    <h1>Verifying the OCaml bootstrap compiler</h1>
+    <p class="lede"><a href="#how" id="how-link">How this works</a></p>
   </div>
 </header>
 
@@ -160,75 +145,59 @@
       </thead>
       <tbody id="branches"></tbody>
     </table>
-    <p class="muted legend">
-      Verified: rebuilt and identical. Mismatch: rebuilt and different. Not
-      verified: the interpreter could not process the source code. Checking:
-      being checked now.
-    </p>
   </section>
 
   <details class="how" id="how">
     <summary>How this works</summary>
     <p>
       The OCaml compiler is written in OCaml. To build it from scratch, its
-      repository contains a compiled bytecode compiler (<code>boot/ocamlc</code>
-      and <code>boot/ocamllex</code>), called the <em>bootstrap
-      compiler</em>. Every build of OCaml starts by building the <em>current
-      compiler</em> using the bootstrap compiler. From time to time the
-      bootstrap compiler is replaced by the current compiler which was built
-      using it. Each OCaml compiler thus descends from a chain of binaries that
-      goes back decades. In other words, building the current compiler
-      ultimately relies not only on its source code, but also on the bootstrap
-      compiler, which is a binary blob and thus opaque.
+      repository contains a compiled bytecode compiler
+      (<code>boot/ocamlc</code>), called the <em>bootstrap compiler</em>. Every
+      build of OCaml starts by building the <em>current compiler</em> using the
+      bootstrap compiler. From time to time the bootstrap compiler is replaced
+      by the current compiler which was built using it. Each OCaml compiler thus
+      descends from a chain of binaries that goes back decades. In other words,
+      building the current compiler ultimately relies not only on its source
+      code, but also on the bootstrap compiler, which is a binary blob and thus
+      opaque.
     </p>
     <p>
       In his 1984 Turing Award lecture, <a
       href="https://doi.org/10.1145/358198.358210"><em>Reflections on Trusting
-      Trust</em></a>, Ken Thompson showed that a compiler binary can be made
-      to insert a backdoor into a specific program it compiles, and also to
-      insert this same trick into any compiler it compiles, even from clean
-      sources. The source code stays clean, so reading it reveals nothing, but
-      rebuilding from it with the compromised binary carries the attack on to
-      the next version of the compiler. All bootstrapped compilers (including
-      OCaml's) are in principle vulnerable to this kind of attack.
+      Trust</em></a>, Ken Thompson showed that a compiler binary can be made to
+      insert a backdoor into a specific program it compiles, and also to insert
+      this same backdoor-inserting trick into any compiler it compiles, even
+      from unmodified sources. The source code stays unmodified, so reading it
+      reveals nothing, but rebuilding from it with the compromised binary
+      carries the attack on to the next version of the compiler. All
+      bootstrapped compilers (including OCaml's) are in principle vulnerable to
+      this kind of attack.
     </p>
     <p>
       In 2005, David A. Wheeler proposed a countermeasure to this attack, called
       <a href="https://dwheeler.com/trusting-trust/"><em>diverse
       double-compiling</em></a>: compile the compiler's sources with a second,
-      independent compiler, then use the result of <em>that</em> to compile
-      the compiler's sources a second time. If this gives exactly the original
+      independent compiler, then use the result of <em>that</em> to compile the
+      compiler's sources a second time. If this gives exactly the original
       binary, bit for bit, then one can be confident that the binary compiler
-      blob matches its sources and does not contain a Trusting Trust-style
-      backdoor, unless the second compiler was compromised too, and in a
-      matching way.
+      blob matches its sources, unless the second compiler was also compromised
+      in an exactly matching manner.
     </p>
     <p>
       Here the second compiler is an
       <a href="https://github.com/__REPOSITORY__">interpreter of OCaml written
-      independently, in Rust</a>: no OCaml binary is involved in building it,
-      and its runtime is a hand-written port of OCaml's C runtime. It runs the
-      compiler sources to compile the standard library and the compiler. That
-      compiler is then used in place of the bootstrap compiler to bootstrap the
-      same sources once more (<code>make coreboot</code>). The result is
-      compared, bit for bit, with the committed binaries (which are never run).
-      This is done for the last commit that changed <code>boot/ocamlc</code>
-      on trunk and on each release branch since 5.1.
+      in Rust</a>: no OCaml binary is involved in building it. It is used to
+      build the compiler directly from its source code. That compiler is then
+      used in place of the bootstrap compiler to build the same sources once
+      more. The result is compared, bit for bit, with the committed binaries
+      (which are never run). This is done for the last commit that changed the
+      bootstrap compiler on each branch.
     </p>
     <p>
-      If the binaries are identical, then any backdoor in the bootstrap
-      compiler, <code>boot/ocamlc</code>, must be present in the source code,
-      which can be reviewed independently, or else the interpreter must have
-      been compromised too, consistently with it. The interpreter does not need
-      to be trusted absolutely, only to be independent.
-    </p>
-    <p>
-      What is still trusted: the Rust compiler (for the interpreter), the C
-      compiler (for OCaml's runtime, <code>ocamlrun</code>, which runs the
-      second bootstrap), Python (for the scripts that drive the build), the
-      OCaml sources themselves, and the machine doing the check (GitHub
-      Actions). An attack hidden in those tools would have to know about both
-      OCaml and this interpreter.
+      If the binaries are identical, then any backdoor in the bootstrap compiler
+      must be present in the source code, which can be reviewed independently,
+      or else the Rust interpreter must have been compromised too in an exactly
+      matching manner, which is far less likely.
     </p>
   </details>
 </main>
@@ -250,7 +219,10 @@
   openHow();
   load("status.json", null).then(function (status) {
     if (status === null) {
-      document.getElementById("verdict").textContent = "status.json not found";
+      var row = document.createElement("tr"), cell = document.createElement("td");
+      cell.colSpan = 5; cell.className = "muted"; cell.textContent = "status.json not found.";
+      row.appendChild(cell);
+      document.getElementById("branches").appendChild(row);
       return;
     }
     show(status);
@@ -324,29 +296,7 @@ function show(status) {
     var s = STATES[state] || {};
     return el("span", { "class": "pill " + state, title: s.tip || "", text: s.title || state || "?" });
   }
-  // A branch being checked counts with its previous result, if any
-  function settled(s) {
-    return s.state === "checking" ? (s.previous || {}).state || "checking" : s.state;
-  }
 
-  // The verdict for all the branches
-  var by = { verified: [], mismatch: [], unverified: [], checking: [] };
-  refs.forEach(function (r) { var st = settled(all[r]); if (by[st]) by[st].push(r); });
-  var header = document.getElementById("header"), state = null, verdict;
-  if (by.mismatch.length) {
-    state = "mismatch"; verdict = "MISMATCH";
-  } else if (refs.length && by.verified.length === refs.length) {
-    state = "verified"; verdict = "ALL VERIFIED";
-  } else if (refs.length && by.verified.length + by.checking.length === refs.length) {
-    state = "checking"; verdict = "CHECKING";
-  } else if (refs.length) {
-    state = "unverified"; verdict = by.verified.length + " OF " + refs.length + " VERIFIED";
-  }
-  if (state) {
-    header.classList.add(state);
-    document.getElementById("verdict").textContent = verdict;
-    document.title = "OCaml Bootstrap: " + verdict.toLowerCase();
-  }
 
   // A row per branch, with its details below it (hidden)
   var body = document.getElementById("branches");
