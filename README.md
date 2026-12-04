@@ -11,7 +11,9 @@ compiler. Here, an interpreter of OCaml written independently, in Rust
 library and the compiler (stage 1), which then bootstraps itself with
 OCaml's Makefile (stage 2). For OCaml's trunk and its branches 5.1 to
 5.6, the result is byte-identical to the checked-in binaries: they are
-reproduced from the sources, without ever running them.
+reproduced from the sources, without ever running them. The blog post
+[Who compiles the compiler? Verifying the OCaml bootstrap](https://www.lexifi.com/blog/ocaml/ocaml-bootstrap-check/)
+tells the story.
 
 What is trusted: the Rust compiler (for the interpreter), the C compiler
 (for the runtime, `ocamlrun`, which runs stage 2), Python (for the
