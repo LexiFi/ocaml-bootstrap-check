@@ -1,6 +1,7 @@
 ocaml-bootstrap-check: the interpreter (interpreter/), the scripts of the
 bootstrap (bootstrap/), the tests, tools and site. Copyright (C) 2026
 LexiFi.
+
 Parts of the interpreter are ports of OCaml's runtime (runtime/ in the
 OCaml sources, Copyright INRIA), and the scripts follow OCaml's
 Makefiles.
