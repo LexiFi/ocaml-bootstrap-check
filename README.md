@@ -1,154 +1,53 @@
 # ocaml-bootstrap-check
 
-Rebuild the OCaml compiler's bootstrap binaries from their sources,
-without trusting an existing OCaml binary, and compare them with those
-checked into OCaml's repository.
+Rebuild the OCaml compiler's bootstrap binaries (`boot/ocamlc` and
+`boot/ocamllex`) from their sources, without running any OCaml binary, and
+compare them byte for byte with those checked into OCaml's repository: a
+*diverse double-compiling* check against "Trusting Trust" attacks. An
+interpreter of OCaml written in Rust runs the compiler's own sources to
+build a first compiler (stage 1), which then rebuilds itself with OCaml's
+own Makefile (stage 2).
 
-`boot/ocamlc` and `boot/ocamllex` are bytecode, made by `make bootstrap`
-from the sources of the same repository: rebuilding them needs an OCaml
-compiler. Here, an interpreter of OCaml written independently, in Rust
-(`interpreter/`), runs the compiler's own sources to build the standard
-library and the compiler (stage 1), which then bootstraps itself with
-OCaml's Makefile (stage 2). For OCaml's trunk and its branches 5.1 to
-5.6, the result is byte-identical to the checked-in binaries: they are
-reproduced from the sources, without ever running them. The blog post
-[Who compiles the compiler? Verifying the OCaml bootstrap](https://www.lexifi.com/blog/ocaml/ocaml-bootstrap-check/)
-tells the story.
+- The blog post [Who compiles the compiler? Verifying the OCaml
+  bootstrap](https://www.lexifi.com/blog/ocaml/ocaml-bootstrap-check/)
+  explains the approach.
+- The status page, <https://lexifi.github.io/ocaml-bootstrap-check/>,
+  shows the result for trunk and every release branch since 5.1, checked
+  every hour.
 
-What is trusted: the Rust compiler (for the interpreter), the C compiler
-(for the runtime, `ocamlrun`, which runs stage 2), Python (for the
-scripts that drive the build), and the sources. The interpreter is not
-meant to be trusted absolutely either: for the binaries to be
-compromised, an attacker would have to have compromised both OCaml's
-sources and those of an independent interpreter, consistently.
-
-## Reading the code
-
-The interpreter is in `interpreter/` (see
-[`interpreter/README.md`](interpreter/README.md)): Rust, the standard
-library only, with a runtime of its own, and no `unsafe` code but the
-calls to the C library's `printf`, `strtod` and mathematical functions
-(`interpreter/src/runtime/ffi.rs`). Its crate documentation, [`interpreter/src/lib.rs`](interpreter/src/lib.rs),
-gives a reading order: each module starts with a comment that says what
-it does and how it fits with the others. Run a program with
-
-    (cd interpreter && cargo build --release)
-    interpreter/target/release/interpreter FILE.ml...
-
-The scripts of the bootstrap are in `bootstrap/`, each with a docstring.
-
-## Verifying OCaml's bootstrap binaries
+## Verifying a commit
 
     git clone https://github.com/ocaml/ocaml.git ocaml
     git -C ocaml checkout 5.5.2
     python3 bootstrap/verify.py --json result.json
 
-(about 4 minutes with 8 cores; cargo must be installed) builds the C
-runtime and tools and the interpreter, rebuilds `boot/ocamlc` and `boot/ocamllex`
-from the sources, and compares them with those of the commit. The result
-is `verified`, `mismatch`, or `unverified` if a step failed (e.g. the interpreter
-could not get through the sources). For a branch, check the last commit
-that changed `boot/ocamlc` (on trunk, the sources usually change after
-it, until the next bootstrap). `ocaml/` is only read: the build happens
-in copies of its commit, in `bootstrap/_build/`. The largest file, `parsing/parser.ml`,
-needs about 3 GB of memory.
+This needs Python 3, a C toolchain and cargo, a few minutes on a multicore
+machine, and about 3.5 GB of memory. The result is `verified`, `mismatch`,
+or `unverified` (a step failed: nothing is known about the binaries). For a
+branch, check the last commit that changed `boot/ocamlc`. `ocaml/` is only
+read: the build happens in `bootstrap/_build/`.
 
-A check has six steps, run in order by `bootstrap/verify.py` (they are
-those of "Duration" in the details of a branch on the status page; the
-times are those of a check of 5.5 on GitHub's runners):
+## Layout
 
-1. **configure** (17 s, `bootstrap/configure.py`): prepares a working
-   copy of the sources. The commit being checked is extracted into
-   `bootstrap/_build/` (`ocaml/` is only read) and configured with OCaml's
-   `./configure`. The two C programs needed this early are then built:
-   `yacc/ocamlyacc`, which generates parsers, and `runtime/primitives`, the
-   list of the C runtime's primitives. No OCaml binary is involved: they
-   come from C sources.
-2. **interpreter** (22 s): builds the Rust interpreter with
-   `cargo build --release` (22 s on a fresh runner; nearly instant locally
-   once built).
-3. **ocamllex** (1 s, `bootstrap/ocamllex.py`): bootstraps `ocamllex`
-   without `boot/ocamllex`. The catch is that ocamllex's own lexer,
-   `lex/lexer.ml`, is normally generated by ocamllex. So the interpreter
-   runs ocamllex's sources twice: first with a small hand-written lexer
-   (`bootstrap/ocamllex/lexer.ml`), to generate `lexer.ml`, then with that
-   generated `lexer.ml`, which must produce the same file again (a
-   fixpoint), so that the hand-written lexer leaves no trace in the result.
-4. **prepare** (2 s, `bootstrap/ocamlc.py prepare`): generates the source
-   files that OCaml's build normally generates before compiling, e.g.
-   `utils/config.ml` (from configure's output) and the lexers of the
-   compiler (`parsing/lexer.mll`...), run through the bootstrapped ocamllex
-   in the interpreter. The parser is the exception: it was generated by
-   Menhir and is checked in, so it is copied as is.
-5. **stage1** (6 min, `bootstrap/stage1.py`): the main step. OCaml's own
-   Makefile builds the standard library, `ocamlc` and `ocamllex` (`make
-   coldstart`), the only difference being that `boot/ocamlc` and
-   `boot/ocamllex` are replaced by scripts that run the compiler's
-   *sources* in the interpreter. So every file is compiled by the
-   interpreted compiler, and the result is a real, compiled `ocamlc`: the
-   "stage 1 compiler". This is where the time and memory go: the
-   interpreter compiles more than a thousand files, the largest,
-   `parsing/parser.ml`, needing about 3 GB.
-6. **stage2** (1.5 min, `bootstrap/stage2.py`): a fresh copy of the tree
-   gets the stage 1 `ocamlc` and `ocamllex` as its `boot/` binaries (they
-   run on `ocamlrun`, OCaml's bytecode runtime, built from C), and runs
-   `make coreboot`, the first half of OCaml's own `make bootstrap`: the
-   compiler rebuilds itself and the standard library, that compiler is
-   promoted to `boot/`, the compiler rebuilds itself once more, and the
-   Makefile checks that nothing changed (a fixpoint). Finally, `verify.py`
-   compares the resulting `boot/ocamlc` and `boot/ocamllex`, byte for
-   byte, with the commit's: identical is `verified`, different is
-   `mismatch`, and if any step failed the result is `unverified` (nothing
-   is known about the binaries).
-
-Steps 5 and 6 are the two compilations of diverse double-compiling: stage 1
-compiles the sources with the independent compiler (the interpreter), and
-stage 2 compiles them again with what stage 1 produced. Steps 1 to 4 only
-set things up.
-
-## Status page
-
-<https://lexifi.github.io/ocaml-bootstrap-check/>
-
-The workflow `.github/workflows/bootstrap-status.yml` checks, every hour,
-whether the last commit that changed `boot/ocamlc` on each branch of OCaml
-(trunk and the release branches from 5.1, one job per branch to check) is verified,
-and publishes the results on GitHub Pages (branch `gh-pages`).
-`badges/BRANCH.json` is the badge of a branch, for shields.io (the page
-gives its Markdown). To set it up on a fork:
-
-1. push the repository to GitHub;
-2. run the workflow once (Actions > Bootstrap status > Run workflow);
-3. in Settings > Pages, choose "Deploy from a branch", branch `gh-pages`,
-   folder `/`.
-
-The page is `site/index.html`, filled in by `tools/bootstrap_status.py`.
-The checks only publish data (`status.json`, badges, logs), which the
-page loads; the page is deployed by
-`.github/workflows/bootstrap-site.yml` when a push changes it (a minute,
-without waiting for a check).
+- `interpreter/`: the interpreter (Rust, standard library only); see
+  [`interpreter/README.md`](interpreter/README.md).
+- `bootstrap/`: the scripts of the check. `verify.py` runs its steps
+  (configure, interpreter, ocamllex, prepare, stage1, stage2), each
+  documented in its script; `hints/` has the disambiguation hints of each
+  version.
+- `site/`, `tools/bootstrap_status.py` and `.github/workflows/`: the status
+  page and the hourly check. On a fork, run the "Bootstrap status" workflow
+  once, then serve GitHub Pages from the `gh-pages` branch.
+- `tests/` and `run_tests.py`: the tests.
+- `tools/`: development tools, among them the oracle for disambiguation
+  (`oracle_constructors.ml`), which reads the `.cmt` files of a reference
+  build made by the real `boot/ocamlc` (`python3 bootstrap/configure.py &&
+  python3 bootstrap/stage1.py reference`).
 
 ## Tests
 
     (cd interpreter && cargo build --release && cargo test --release)
     python3 run_tests.py
-
-`run_tests.py` runs the program tests (`tests/`) with the interpreter; their
-expected outputs (`tests/*.expected`) come from the real OCaml
-(`tools/expected.py`). `cargo test` compares the interpreter's runtime with the
-real OCaml's, and checks its parser (see `interpreter/README.md`).
-
-## Development: the reference build
-
-Some development tools compare the interpreter with the real OCaml compiler:
-`tools/bench_ocamlc.py`, the oracle for disambiguation hints
-(`tools/oracle_constructors.ml`, on the `.cmt` files), and
-`bootstrap/stage1.py` (which compares its outputs with it). They use the
-reference build: the same sources, configured the same way, built by the
-real `boot/ocamlc`, in `bootstrap/_build/reference`. It is never part of a
-check:
-
-    python3 bootstrap/configure.py && python3 bootstrap/stage1.py reference
 
 ## License
 
