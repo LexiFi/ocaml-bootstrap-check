@@ -2,8 +2,8 @@ ocaml-bootstrap-check: the interpreter (interpreter/), the scripts of the
 bootstrap (bootstrap/), the tests, tools and site. Copyright (C) 2026 the
 authors of ocaml-bootstrap-check (see the history of the repository).
 Parts of the interpreter are ports of OCaml's runtime (runtime/ in the
-OCaml sources, Copyright INRIA) and of glibc's printf, and the scripts
-follow OCaml's Makefiles.
+OCaml sources, Copyright INRIA), and the scripts follow OCaml's
+Makefiles.
 
 This software is distributed under the terms of the GNU Lesser General
 Public License (LGPL) version 2.1 (included below), with the same
