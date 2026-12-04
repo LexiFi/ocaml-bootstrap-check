@@ -1,12 +1,12 @@
 open Printf
 let () = printf "%d %i %u %x %X %o|%5d|%-5d|%05d|%+d|% d\n" 42 (-7) 3 255 255 8 1 2 3 4 5
 let () = printf "%s|%10s|%-10s|%S|%c|%C\n" "abc" "right" "left" "q\"uote\n" 'z' '\t'
-let () = printf "%f %.2f %10.3f %e %E %g %G %F %.3e\n" 3.14159 2.5 1.0 12345.678 0.001 0.0001 1e20 1.0 100.
+let () = printf "%f %.2f %10.3f %e %E %g %G %.3e\n" 3.14159 2.5 1.0 12345.678 0.001 0.0001 1e20 100.
 let () = printf "%b %B %ld %Ld %nd %lx %Lu\n" true false 42l (-1L) 7n 255l 18L
 let () = printf "%*d|%-*d|%.*f\n" 5 1 4 2 3 3.14159
 let () = printf "%a and %t\n" (fun oc s -> output_string oc ("<" ^ s ^ ">")) "pp" (fun oc -> output_string oc "t")
 let () = printf "100%% done%!\n"
-let () = printf "%f %f %f %F %F\n" nan infinity neg_infinity nan neg_infinity
+let () = printf "%f %f %f\n" nan infinity neg_infinity
 let () = printf "%g %g %g %g %g\n" 0.1 1e-5 123456789. 1e16 (-0.)
 let s = sprintf "%d-%s" 1 "x"
 let () = print_endline s
@@ -28,7 +28,6 @@ let () = printf "%s\n" (sprintf "%x %X %#x %#o" 3054 3054 3054 8)
 let () = printf "%10s|%c|\n" "truncate" (Char.chr 99)
 let () = printf "%i %d\n" max_int min_int
 let () = printf "%Ld %Lx %lu %nx\n" Int64.max_int Int64.min_int (-1l) (-1n)
-let () = printf "%h %H\n" 1.5 (-0.1)
 let () = printf "@[%d@]\n" 5
 (* Format *)
 let () = Format.printf "@[<v 2>vertical:@,a@,b@]@."

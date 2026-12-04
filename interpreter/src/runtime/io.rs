@@ -7,7 +7,7 @@
 //! custom block holding the number of the channel in the runtime.
 
 use std::fs::File;
-use std::io::{self, IsTerminal, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsFd;
 
 use crate::runtime::custom::CustomOps;
@@ -92,10 +92,6 @@ impl Io {
         self.file(fd)?;
         self.fds[fd as usize] = None;
         Ok(())
-    }
-
-    pub fn isatty(&mut self, fd: i64) -> bool {
-        self.file(fd).is_ok_and(|f| f.is_terminal())
     }
 
     /// read(2), retried if interrupted.
@@ -244,15 +240,6 @@ impl Io {
 
     pub fn flush_if_unbuffered(&mut self, ch: usize) -> Res<()> {
         if self.channels[ch].unbuffered { self.flush(ch) } else { Ok(()) }
-    }
-
-    pub fn set_buffered(&mut self, ch: usize, buffered: bool) -> Res<()> {
-        self.channels[ch].unbuffered = !buffered;
-        if !buffered && self.channels[ch].fd != -1 { self.flush(ch) } else { Ok(()) }
-    }
-
-    pub fn is_buffered(&self, ch: usize) -> bool {
-        !self.channels[ch].unbuffered
     }
 
     /// Putch
@@ -451,7 +438,6 @@ impl Io {
 
 // -- Primitives -------------------------------------------------------------------------
 
-
 /// The channel of a channel value.
 pub fn chan(rt: &Runtime, v: Value) -> usize {
     debug_assert_eq!(rt.heap.custom_ops(v), CustomOps::Channel);
@@ -542,16 +528,6 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         let ch = rt.io.open_descriptor_out(a[0].int());
         Ok(alloc_channel(rt, ch))
     }),
-    // (the flags say whether the descriptor is a socket: only Windows
-    // cares)
-    ("caml_ml_open_descriptor_in_with_flags", |rt, a| {
-        let ch = rt.io.open_descriptor_in(a[0].int());
-        Ok(alloc_channel(rt, ch))
-    }),
-    ("caml_ml_open_descriptor_out_with_flags", |rt, a| {
-        let ch = rt.io.open_descriptor_out(a[0].int());
-        Ok(alloc_channel(rt, ch))
-    }),
     ("caml_ml_set_channel_name", |rt, a| {
         let ch = chan(rt, a[0]);
         let name = rt.bytes_of(a[1]);
@@ -562,13 +538,6 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         let chans: Vec<Value> = rt.io.out_channels().into_iter().map(|ch| alloc_channel(rt, ch)).collect();
         Ok(rt.list(&chans))
     }),
-    ("caml_channel_descriptor", |rt, a| {
-        let ch = chan(rt, a[0]);
-        match rt.io.channel(ch).fd {
-            -1 => Err(errno::error(EBADF).into()),
-            fd => Ok(Value::of_int(fd)),
-        }
-    }),
     ("caml_ml_close_channel", |rt, a| {
         let ch = chan(rt, a[0]);
         unit(rt.io.close_channel(ch))
@@ -577,25 +546,9 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         let ch = chan(rt, a[0]);
         offset_value(rt.io.channel_size(ch)?)
     }),
-    ("caml_ml_channel_size_64", |rt, a| {
-        let ch = chan(rt, a[0]);
-        let size = rt.io.channel_size(ch)?;
-        Ok(rt.heap.copy_int64(size))
-    }),
-    // (binary and text modes are the same on Unix)
-    ("caml_ml_set_binary_mode", |_, _| Ok(Value::UNIT)),
-    ("caml_ml_is_binary_mode", |_, _| Ok(Value::TRUE)),
     ("caml_ml_flush", |rt, a| {
         let ch = chan(rt, a[0]);
         unit(rt.io.ml_flush(ch))
-    }),
-    ("caml_ml_set_buffered", |rt, a| {
-        let ch = chan(rt, a[0]);
-        unit(rt.io.set_buffered(ch, a[1] != Value::FALSE))
-    }),
-    ("caml_ml_is_buffered", |rt, a| {
-        let ch = chan(rt, a[0]);
-        Ok(Value::of_bool(rt.io.is_buffered(ch)))
     }),
     ("caml_ml_output_char", |rt, a| {
         let ch = chan(rt, a[0]);
@@ -615,19 +568,9 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         let ch = chan(rt, a[0]);
         unit(rt.io.seek_out(ch, a[1].int()))
     }),
-    ("caml_ml_seek_out_64", |rt, a| {
-        let ch = chan(rt, a[0]);
-        let pos = rt.heap.int64_val(a[1]);
-        unit(rt.io.seek_out(ch, pos))
-    }),
     ("caml_ml_pos_out", |rt, a| {
         let ch = chan(rt, a[0]);
         offset_value(rt.io.pos_out(ch))
-    }),
-    ("caml_ml_pos_out_64", |rt, a| {
-        let ch = chan(rt, a[0]);
-        let pos = rt.io.pos_out(ch);
-        Ok(rt.heap.copy_int64(pos))
     }),
     ("caml_ml_input_char", |rt, a| {
         let ch = chan(rt, a[0]);
@@ -657,27 +600,14 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         let ch = chan(rt, a[0]);
         unit(rt.io.seek_in(ch, a[1].int()))
     }),
-    ("caml_ml_seek_in_64", |rt, a| {
-        let ch = chan(rt, a[0]);
-        let pos = rt.heap.int64_val(a[1]);
-        unit(rt.io.seek_in(ch, pos))
-    }),
     ("caml_ml_pos_in", |rt, a| {
         let ch = chan(rt, a[0]);
         offset_value(rt.io.pos_in(ch))
-    }),
-    ("caml_ml_pos_in_64", |rt, a| {
-        let ch = chan(rt, a[0]);
-        let pos = rt.io.pos_in(ch);
-        Ok(rt.heap.copy_int64(pos))
     }),
     ("caml_ml_input_scan_line", |rt, a| {
         let ch = chan(rt, a[0]);
         Ok(Value::of_int(rt.io.input_scan_line(ch)?))
     }),
-    // (the number of rows of the terminal: it would take an ioctl; as when
-    // it is unknown)
-    ("caml_terminfo_rows", |_, _| Ok(Value::of_int(-1))),
     ("caml_input_value", input_value),
     ("caml_input_value_to_outside_heap", input_value),
     ("caml_output_value", output_value),

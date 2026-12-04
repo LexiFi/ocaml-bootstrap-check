@@ -6,8 +6,7 @@ use crate::runtime::alloc::Heap;
 use crate::runtime::fail::{Fail, Res, failwith};
 use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::Value;
-use crate::runtime::{compare, ffi, floats, hash, ints, intern, printf, r#extern};
-
+use crate::runtime::{compare, floats, hash, ints, intern, printf, r#extern};
 
 fn bool(b: bool) -> Res<Value> {
     Ok(Value::of_bool(b))
@@ -31,13 +30,8 @@ const COMPARE: &[(&str, Prim)] = &[
     ("caml_lessequal", |rt, a| bool(compare::lessequal(&rt.heap, a[0], a[1])?)),
     ("caml_greaterthan", |rt, a| bool(compare::greaterthan(&rt.heap, a[0], a[1])?)),
     ("caml_greaterequal", |rt, a| bool(compare::greaterequal(&rt.heap, a[0], a[1])?)),
-    ("caml_int_compare", |_, a| Ok(cmp(a[0].int(), a[1].int()))),
-    // (OCaml >= 5.6) on the 64 bits of the value, tagged (clz), or of the
-    // integer, with the bit above it set (ctz) or shifted out (popcount)
-    ("caml_int_clz", |_, a| Ok(Value::of_int(a[0].0.leading_zeros() as i64))),
-    ("caml_int_ctz", |_, a| Ok(Value::of_int((a[0].int() as u64 | 1 << 63).trailing_zeros() as i64))),
-    ("caml_int_popcount", |_, a| Ok(Value::of_int(((a[0].int() as u64) << 1).count_ones() as i64))),
     ("caml_hash", |rt, a| Ok(Value::of_int(hash::hash(&rt.heap, a[0].int(), a[1].int(), a[2].int(), a[3])))),
+    // (for the tests)
     ("caml_string_hash", |rt, a| Ok(Value::of_int(hash::string_hash(a[0].int(), rt.heap.bytes(a[1]))))),
 ];
 
@@ -47,18 +41,6 @@ fn output_value_to_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let flags = r#extern::Flags::of_list(&rt.heap, a[1]);
     let s = r#extern::output_value_to_bytes(&rt.heap, a[0], flags)?;
     string(rt, &s)
-}
-
-/// caml_output_value_to_buffer(buf, ofs, len, v, flags)
-fn output_value_to_buffer(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let (ofs, len) = (a[1].int() as usize, a[2].int() as usize);
-    let flags = r#extern::Flags::of_list(&rt.heap, a[4]);
-    let s = r#extern::output_value_to_bytes(&rt.heap, a[3], flags)?;
-    if s.len() > len {
-        return failwith("Marshal.to_buffer: buffer overflow");
-    }
-    rt.heap.bytes_mut(a[0])[ofs..ofs + s.len()].copy_from_slice(&s);
-    Ok(Value::of_int(s.len() as i64))
 }
 
 fn input_value_from_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
@@ -83,9 +65,9 @@ fn marshal_data_size(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 }
 
 const MARSHAL: &[(&str, Prim)] = &[
+    // (for the tests)
     ("caml_output_value_to_bytes", output_value_to_bytes),
     ("caml_output_value_to_string", output_value_to_bytes),
-    ("caml_output_value_to_buffer", output_value_to_buffer),
     ("caml_input_value_from_bytes", input_value_from_bytes),
     ("caml_input_value_from_string", input_value_from_bytes),
     ("caml_marshal_data_size", marshal_data_size),
@@ -184,50 +166,9 @@ boxed_int!(INT64, "caml_int64", i64, int64_val, copy_int64, ints::int64_of_float
 boxed_int!(NATIVEINT, "caml_nativeint", i64, nativeint_val, copy_nativeint, ints::int64_of_float, ints::nativeint_format, ints::nativeint_of_string);
 
 const INT_CONVERSIONS: &[(&str, Prim)] = &[
-    ("caml_int32_bits_of_float", |rt, a| {
-        let i = ints::int32_bits_of_float(rt.double(a[0]));
-        Ok(rt.heap.copy_int32(i))
-    }),
-    ("caml_int32_float_of_bits", |rt, a| {
-        let d = ints::int32_float_of_bits(rt.heap.int32_val(a[0]));
-        Ok(rt.box_double(d))
-    }),
-    ("caml_int64_bits_of_float", |rt, a| {
-        let i = rt.double(a[0]).to_bits() as i64;
-        Ok(rt.heap.copy_int64(i))
-    }),
     ("caml_int64_float_of_bits", |rt, a| {
         let d = f64::from_bits(rt.heap.int64_val(a[0]) as u64);
         Ok(rt.box_double(d))
-    }),
-    ("caml_int64_of_int32", |rt, a| {
-        let i = rt.heap.int32_val(a[0]) as i64;
-        Ok(rt.heap.copy_int64(i))
-    }),
-    ("caml_int64_to_int32", |rt, a| {
-        let i = rt.heap.int64_val(a[0]) as i32;
-        Ok(rt.heap.copy_int32(i))
-    }),
-    ("caml_int64_of_nativeint", |rt, a| {
-        let i = rt.heap.nativeint_val(a[0]);
-        Ok(rt.heap.copy_int64(i))
-    }),
-    ("caml_int64_to_nativeint", |rt, a| {
-        let i = rt.heap.int64_val(a[0]);
-        Ok(rt.heap.copy_nativeint(i))
-    }),
-    ("caml_nativeint_of_int32", |rt, a| {
-        let i = rt.heap.int32_val(a[0]) as i64;
-        Ok(rt.heap.copy_nativeint(i))
-    }),
-    ("caml_nativeint_to_int32", |rt, a| {
-        let i = rt.heap.nativeint_val(a[0]) as i32;
-        Ok(rt.heap.copy_int32(i))
-    }),
-    // (Bswap16: of an int, its low 16 bits)
-    ("caml_bswap16", |_, a| {
-        let x = a[0].int();
-        Ok(Value::of_int(((x & 0x00FF) << 8) | ((x & 0xFF00) >> 8)))
     }),
 ];
 
@@ -255,39 +196,17 @@ macro_rules! float2 {
     };
 }
 
-/// A comparison of two floats.
-macro_rules! float_test {
-    ($name:literal, $f:expr) => {
-        ($name, |rt: &mut Runtime, a: &[Value]| {
-            let f: fn(f64, f64) -> bool = $f;
-            Ok(Value::of_bool(f(rt.double(a[0]), rt.double(a[1]))))
-        })
-    };
-}
-
 const FLOATS: &[(&str, Prim)] = &[
+    // (for the tests)
     ("caml_format_float", |rt, a| {
         let s = printf::format_float(rt.heap.bytes(a[0]), rt.double(a[1]))?;
         string(rt, &s)
-    }),
-    ("caml_hexstring_of_float", |rt, a| {
-        let s = floats::hexstring_of_float(rt.double(a[0]), a[1].int(), a[2].int() as u8);
-        string(rt, s.as_bytes())
     }),
     ("caml_float_of_string", |rt, a| {
         let d = floats::float_of_string(rt.heap.bytes(a[0]))?;
         Ok(rt.box_double(d))
     }),
-    ("caml_float_of_int", |rt, a| Ok(rt.box_double(a[0].int() as f64))),
-    ("caml_int_of_float", |rt, a| Ok(Value::of_int(ints::int_of_float(rt.double(a[0]))))),
-    float1!("caml_neg_float", |x| -x),
-    float1!("caml_abs_float", f64::abs),
-    float2!("caml_add_float", |x, y| x + y),
-    float2!("caml_sub_float", |x, y| x - y),
-    float2!("caml_mul_float", |x, y| x * y),
-    float2!("caml_div_float", |x, y| x / y),
     // (Rust's % on floats is C's fmod)
-    float2!("caml_fmod_float", |x, y| x % y),
     float2!("caml_power_float", f64::powf),
     float1!("caml_sqrt_float", f64::sqrt),
     float1!("caml_exp_float", f64::exp),
@@ -296,8 +215,6 @@ const FLOATS: &[(&str, Prim)] = &[
     float1!("caml_log_float", f64::ln),
     float1!("caml_log10_float", f64::log10),
     float1!("caml_log2_float", f64::log2),
-    float1!("caml_log1p_float", f64::ln_1p),
-    float1!("caml_cbrt_float", |x| ffi::cbrt(x)),
     float2!("caml_hypot_float", f64::hypot),
     float1!("caml_sin_float", f64::sin),
     float1!("caml_cos_float", f64::cos),
@@ -310,48 +227,11 @@ const FLOATS: &[(&str, Prim)] = &[
     float1!("caml_cosh_float", f64::cosh),
     float1!("caml_tanh_float", f64::tanh),
     // (the C library's: Rust computes these itself)
-    float1!("caml_asinh_float", |x| ffi::asinh(x)),
-    float1!("caml_acosh_float", |x| ffi::acosh(x)),
-    float1!("caml_atanh_float", |x| ffi::atanh(x)),
-    float1!("caml_erf_float", |x| ffi::erf(x)),
-    float1!("caml_erfc_float", |x| ffi::erfc(x)),
     float1!("caml_ceil_float", f64::ceil),
     float1!("caml_floor_float", f64::floor),
     float1!("caml_trunc_float", f64::trunc),
     // (C's round: half away from zero, as Rust's)
     float1!("caml_round_float", f64::round),
-    float2!("caml_copysign_float", f64::copysign),
-    float2!("caml_nextafter_float", |x, y| ffi::nextafter(x, y)),
-    ("caml_fma_float", |rt, a| {
-        let r = rt.double(a[0]).mul_add(rt.double(a[1]), rt.double(a[2]));
-        Ok(rt.box_double(r))
-    }),
-    ("caml_signbit_float", |rt, a| bool(rt.double(a[0]).is_sign_negative())),
-    ("caml_signbit", |rt, a| bool(rt.double(a[0]).is_sign_negative())),
-    ("caml_classify_float", |rt, a| Ok(Value::of_int(floats::classify_float(rt.double(a[0]))))),
-    ("caml_frexp_float", |rt, a| {
-        let (m, e) = floats::frexp(rt.double(a[0]));
-        let m = rt.box_double(m);
-        Ok(rt.tuple(&[m, Value::of_int(e as i64)]))
-    }),
-    ("caml_ldexp_float", |rt, a| {
-        // (the exponent as Int_val gives it: its low 32 bits)
-        let n = a[1].int() as i32;
-        let r = floats::ldexp(rt.double(a[0]), n);
-        Ok(rt.box_double(r))
-    }),
-    ("caml_modf_float", |rt, a| {
-        let (f, i) = floats::modf(rt.double(a[0]));
-        let (f, i) = (rt.box_double(f), rt.box_double(i));
-        Ok(rt.tuple(&[f, i]))
-    }),
-    float_test!("caml_eq_float", |x, y| x == y),
-    float_test!("caml_neq_float", |x, y| x != y),
-    float_test!("caml_lt_float", |x, y| x < y),
-    float_test!("caml_le_float", |x, y| x <= y),
-    float_test!("caml_gt_float", |x, y| x > y),
-    float_test!("caml_ge_float", |x, y| x >= y),
-    ("caml_float_compare", |rt, a| Ok(Value::of_int(floats::float_compare(rt.double(a[0]), rt.double(a[1]))))),
 ];
 
 pub const PRIMITIVES: &[&[(&str, Prim)]] =

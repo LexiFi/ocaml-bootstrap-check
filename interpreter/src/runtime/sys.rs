@@ -6,15 +6,13 @@ use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-use crate::runtime::fail::errno::{self, EINVAL, ENOENT, ENOTDIR};
-use crate::runtime::fail::{Fail, Res, invalid_argument, sys_io_error};
-use crate::runtime::io::chan;
+use crate::runtime::fail::errno::{self, EINVAL, ENOENT};
+use crate::runtime::fail::{Fail, Res, sys_io_error};
 use crate::runtime::{Prim, Runtime};
-use crate::runtime::mlvalues::{Value, header};
-
+use crate::runtime::mlvalues::Value;
 
 /// A path, if it has no NUL (caml_sys_check_path: ENOENT otherwise).
 fn path(rt: &Runtime, v: Value) -> Res<Vec<u8>> {
@@ -28,7 +26,6 @@ fn path(rt: &Runtime, v: Value) -> Res<Vec<u8>> {
 fn os(p: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(p))
 }
-
 
 /// caml_sys_open(path, flags, perm). The flags, in the order of
 /// Stdlib.open_flag: rdonly, wronly, append, creat, trunc, excl, binary,
@@ -161,37 +158,6 @@ fn random_seed(rt: &mut Runtime, _: &[Value]) -> Res<Value> {
     Ok(rt.tuple(&data))
 }
 
-/// Linux's numbers of the signals that Sys names with negative numbers
-/// (posix_signals): SIGABRT, SIGALRM, SIGFPE...
-const POSIX_SIGNALS: [i64; 30] =
-    [6, 14, 8, 1, 4, 2, 9, 13, 3, 11, 15, 10, 12, 17, 18, 19, 20, 21, 22, 26, 27, 7, 29, 31, 5, 23, 24, 25, 29, 28];
-
-/// caml_convert_signal_number: from OCaml's number to the system's.
-pub fn convert_signal_number(signo: i64) -> i64 {
-    if signo < 0 && signo >= -(POSIX_SIGNALS.len() as i64) { POSIX_SIGNALS[(-signo - 1) as usize] } else { signo }
-}
-
-fn rev_convert_signal_number(signo: i64) -> i64 {
-    match POSIX_SIGNALS.iter().position(|&s| s == signo) {
-        Some(i) => -(i as i64) - 1,
-        None => signo,
-    }
-}
-
-/// NSIG on Linux
-const NSIG: i64 = 65;
-
-/// caml_install_signal_handler(signal, action): records the action (no
-/// signal is ever handled), returns the previous one.
-fn install_signal_handler(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let sig = convert_signal_number(a[0].int() as i32 as i64);
-    if sig <= 0 || sig >= NSIG {
-        return invalid_argument("Sys.signal: unavailable signal");
-    }
-    let old = rt.signal_actions.insert(sig, a[1]).unwrap_or(Value::of_int(0));
-    Ok(old)
-}
-
 pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_sys_exit", |_, a| Err(Fail::Exit(a[0].int() as i32))),
     ("caml_sys_open", sys_open),
@@ -200,16 +166,6 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         Err(e) => Err(e.into()),
     }),
     ("caml_sys_file_exists", |rt, a| Ok(Value::of_bool(stat(rt.heap.bytes(a[0])).is_ok()))),
-    // (OCaml >= 5.6) false if the path does not lead to a file
-    ("caml_sys_filepath_exists", |rt, a| {
-        let p = rt.bytes_of(a[0]);
-        match stat(&p) {
-            Ok(_) => Ok(Value::TRUE),
-            Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(ENOTDIR) => Ok(Value::FALSE),
-            Err(e) => sys_io_error(Some(&p), &e),
-        }
-    }),
-    ("caml_sys_is_directory", |rt, a| file_kind(rt, a, |m| m.is_dir())),
     ("caml_sys_is_regular_file", |rt, a| file_kind(rt, a, |m| m.is_file())),
     ("caml_sys_remove", |rt, a| path_op(rt, a[0], |p| fs::remove_file(p))),
     ("caml_sys_rename", |rt, a| {
@@ -219,12 +175,6 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
             Err(e) => Err(e.into()),
         }
     }),
-    ("caml_sys_chdir", |rt, a| path_op(rt, a[0], |p| std::env::set_current_dir(p))),
-    ("caml_sys_mkdir", |rt, a| {
-        let perm = a[1].int() as u32;
-        path_op(rt, a[0], |p| fs::DirBuilder::new().mode(perm).create(p))
-    }),
-    ("caml_sys_rmdir", |rt, a| path_op(rt, a[0], |p| fs::remove_dir(p))),
     ("caml_sys_getcwd", |rt, _| match std::env::current_dir() {
         Ok(d) => Ok(rt.string(d.as_os_str().as_bytes())),
         Err(e) => Err(e.into()),
@@ -243,10 +193,6 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         Some(s) => Ok(rt.string(&s)),
         None => Err(Fail::NotFound),
     }),
-    ("caml_sys_unsafe_getenv", |rt, a| match getenv(rt, a[0]) {
-        Some(s) => Ok(rt.string(&s)),
-        None => Err(Fail::NotFound),
-    }),
     ("caml_sys_getenv_opt", |rt, a| match getenv(rt, a[0]) {
         Some(s) => {
             let s = rt.string(&s);
@@ -255,16 +201,6 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         None => Ok(Value::of_int(0)),
     }),
     ("caml_sys_argv", |rt, _| Ok(rt.main_argv)),
-    ("caml_sys_get_argv", |rt, _| {
-        let exe = rt.executable_name.clone();
-        let exe = rt.string(&exe);
-        let argv = rt.main_argv;
-        Ok(rt.tuple(&[exe, argv]))
-    }),
-    ("caml_sys_modify_argv", |rt, a| {
-        rt.main_argv = a[0];
-        Ok(Value::UNIT)
-    }),
     ("caml_sys_executable_name", |rt, _| {
         let exe = rt.executable_name.clone();
         Ok(rt.string(&exe))
@@ -277,19 +213,9 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         Err(_) => Ok(Value::of_int(0)),
     }),
     ("caml_sys_system_command", system_command),
-    ("caml_sys_time", |rt, _| Ok(rt.box_double(process_time(false)))),
     ("caml_sys_time_include_children", |rt, a| Ok(rt.box_double(process_time(a[0] != Value::FALSE)))),
     ("caml_sys_random_seed", random_seed),
-    ("caml_sys_const_big_endian", |_, _| Ok(Value::FALSE)),
-    ("caml_sys_const_word_size", |_, _| Ok(Value::of_int(64))),
-    ("caml_sys_const_int_size", |_, _| Ok(Value::of_int(63))),
-    ("caml_sys_const_max_wosize", |_, _| Ok(Value::of_int(header::MAX_WOSIZE as i64))),
     ("caml_sys_io_buffer_size", |_, _| Ok(Value::of_int(crate::runtime::io::IO_BUFFER_SIZE as i64))),
-    ("caml_sys_const_ostype_unix", |_, _| Ok(Value::TRUE)),
-    ("caml_sys_const_ostype_win32", |_, _| Ok(Value::FALSE)),
-    ("caml_sys_const_ostype_cygwin", |_, _| Ok(Value::FALSE)),
-    // (Bytecode)
-    ("caml_sys_const_backend_type", |_, _| Ok(Value::of_int(1))),
     ("caml_sys_const_standard_library_default", |rt, _| {
         let s = rt.standard_library_default.clone();
         Ok(rt.string(&s))
@@ -300,16 +226,5 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         let os = rt.string(b"Unix");
         Ok(rt.tuple(&[os, Value::of_int(64), Value::FALSE]))
     }),
-    ("caml_sys_isatty", |rt, a| {
-        let ch = chan(rt, a[0]);
-        let fd = rt.io.channel(ch).fd;
-        Ok(Value::of_bool(rt.io.isatty(fd)))
-    }),
-    ("caml_xdg_defaults", |_, _| Ok(Value::of_int(0))),
     ("caml_sys_temp_dir_name", |rt, _| Ok(rt.string(b""))),
-    ("caml_sys_convert_signal_number", |_, a| Ok(Value::of_int(convert_signal_number(a[0].int() as i32 as i64)))),
-    ("caml_sys_rev_convert_signal_number", |_, a| {
-        Ok(Value::of_int(rev_convert_signal_number(a[0].int() as i32 as i64)))
-    }),
-    ("caml_install_signal_handler", install_signal_handler),
 ]];

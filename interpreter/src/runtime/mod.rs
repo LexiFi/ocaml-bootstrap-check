@@ -5,7 +5,10 @@
 //!
 //! The runtime is the interpreter's own, a port of OCaml's C runtime (runtime/ in
 //! the OCaml sources): each file here is named after the C file it ports.
-//! Reading order:
+//! Only the primitives that the bootstraps of the supported versions call
+//! are there, and a few that the tests use: one that is not is an error
+//! only if it is called (see translprim.rs, lookup_primitive). Reading
+//! order:
 //!
 //!   mlvalues.rs the encoding of values (runtime/caml/mlvalues.h)
 //!   fail.rs     the exceptions the runtime raises (fail.c)
@@ -19,18 +22,18 @@
 //!   prims.rs    the primitives on values and numbers
 //!   str.rs      strings and bytes (str.c)
 //!   array.rs    arrays (array.c)
-//!   obj.rs      Obj, lazy values, weak arrays (obj.c, weak.c)
+//!   obj.rs      Obj, lazy values (obj.c)
 //!   io.rs       channels (io.c)
 //!   sys.rs      Sys (sys.c)
 //!   lexing.rs   ocamllex's automaton (lexing.c)
 //!   parsing.rs  ocamlyacc's automaton (parsing.c)
 //!   md5.rs      Digest (md5.c, blake2.c)
 //!   bigarray.rs bigarrays, for Random and the compiler (bigarray.c, prng.c)
-//!   stubs.rs    the GC, domains, backtraces...: not much of them
+//!   stubs.rs    the GC, domains, backtraces...: almost nothing
 //!   printf.rs   C's printf, for one integer or float conversion
-//!   ffi.rs      the C library's printf, strtod and mathematical functions
+//!   ffi.rs      the C library's printf, strtod and ldexp
 //!   ints.rs     int_of_string, Printf's %d... (ints.c)
-//!   floats.rs   float_of_string, Printf's %f %e %g %h (floats.c)
+//!   floats.rs   float_of_string, float comparison (floats.c)
 
 pub mod alloc;
 pub mod array;
@@ -58,7 +61,6 @@ pub mod sys;
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use std::time::Instant;
 
 use crate::runtime::fail::Res;
 use crate::runtime::alloc::Heap;
@@ -80,19 +82,9 @@ pub struct Runtime {
     pub standard_library_default: Vec<u8>,
     /// Callback.register (caml_register_named_value)
     pub named_values: HashMap<Vec<u8>, Value>,
-    /// For Sys.time
-    pub start: Instant,
-    /// Printexc.record_backtrace (it records nothing)
-    pub record_backtrace: bool,
-    /// Parsing.set_trace
-    pub parser_trace: bool,
-    /// Sys.enable_runtime_warnings
-    pub runtime_warnings: bool,
     /// Hashtbl.randomize (OCaml >= 5.6: caml_runtime_hashtbl_randomize;
     /// OCAMLRUNPARAM's R is not read)
     pub hashtbl_randomized: bool,
-    /// Sys.signal: the action of each signal (none is ever handled)
-    pub signal_actions: HashMap<i64, Value>,
     /// Domain.DLS: the domain-local state
     pub dls_root: Value,
 }
@@ -106,12 +98,7 @@ impl Runtime {
             executable_name: executable_name.to_vec(),
             standard_library_default: standard_library_default.to_vec(),
             named_values: HashMap::new(),
-            start: Instant::now(),
-            record_backtrace: false,
-            parser_trace: false,
-            runtime_warnings: false,
             hashtbl_randomized: false,
-            signal_actions: HashMap::new(),
             dls_root: Value::UNIT,
         };
         rt.main_argv = rt.string_array(argv);

@@ -79,7 +79,6 @@ impl From<std::io::Error> for Fail {
 pub mod errno {
     pub const ENOENT: i32 = 2;
     pub const EBADF: i32 = 9;
-    pub const ENOTDIR: i32 = 20;
     pub const EINVAL: i32 = 22;
     pub const EPIPE: i32 = 32;
     pub const EOVERFLOW: i32 = 75;

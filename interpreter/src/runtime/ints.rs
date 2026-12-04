@@ -159,16 +159,6 @@ pub fn nativeint_format(fmt: &[u8], n: i64) -> Res<Vec<u8>> {
     printf::format_int(&parse_format(fmt, INTNAT_SUFFIX)?.0, n)
 }
 
-/// Int32.bits_of_float: the bits of the float, rounded to single
-/// precision.
-pub fn int32_bits_of_float(d: f64) -> i32 {
-    (d as f32).to_bits() as i32
-}
-
-pub fn int32_float_of_bits(i: i32) -> f64 {
-    f32::from_bits(i as u32) as f64
-}
-
 /// The conversions of C from double to integer types truncate, and are
 /// undefined out of range; on x86-64 an out-of-range conversion gives the
 /// "indefinite integer" (the most negative one), which is what OCaml gives

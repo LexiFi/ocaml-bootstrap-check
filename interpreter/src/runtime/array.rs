@@ -7,7 +7,6 @@ use crate::runtime::fail::{Res, bound_error, invalid_argument};
 use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::{Value, header, tag};
 
-
 /// The index i in the array a, if it is in a.
 fn index(rt: &Runtime, a: Value, i: Value) -> Res<usize> {
     let i = i.int();
@@ -88,26 +87,6 @@ fn array_make(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     }
 }
 
-/// caml_array_of_uniform_array (caml_make_array): the flat float array of
-/// an array of boxed floats, the array itself otherwise.
-fn array_of_uniform_array(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let init = a[0];
-    let n = rt.heap.wosize(init);
-    if n == 0 {
-        return Ok(init);
-    }
-    let v = rt.heap.field(init, 0);
-    if v.is_int() || rt.heap.tag(v) != tag::DOUBLE {
-        return Ok(init);
-    }
-    let res = rt.heap.alloc(n, tag::DOUBLE_ARRAY);
-    for i in 0..n {
-        let d = rt.heap.double(rt.heap.field(init, i));
-        rt.heap.set_double_field(res, i, d);
-    }
-    Ok(res)
-}
-
 /// caml_array_blit(a1, ofs1, a2, ofs2, n), and the float and uniform ones:
 /// the same copy of words (memmove), as the heap is not collected.
 fn array_blit(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
@@ -153,12 +132,6 @@ fn append(rt: &mut Runtime, a: &[Value], float: Option<bool>) -> Res<Value> {
     gather(rt, &[(a[0], 0, l1), (a[1], 0, l2)], float)
 }
 
-fn concat(rt: &mut Runtime, a: &[Value], float: Option<bool>) -> Res<Value> {
-    let arrays = rt.list_elements(a[0]);
-    let slices: Vec<_> = arrays.iter().map(|&x| (x, 0, rt.heap.wosize(x))).collect();
-    gather(rt, &slices, float)
-}
-
 /// caml_array_fill(array, ofs, len, val)
 fn array_fill(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     if rt.is_float_array(a[0]) { floatarray_fill(rt, a) } else { uniform_array_fill(rt, a) }
@@ -183,83 +156,26 @@ fn uniform_array_fill(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 
 // -- let rec (obj.c) ------------------------------------------------------------------
 
-/// caml_alloc_dummy(size): a block to fill later with caml_update_dummy.
-fn alloc_dummy(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    Ok(rt.heap.alloc(a[0].int() as usize, 0))
-}
-
-/// caml_update_dummy(dummy, newval): dummy becomes a copy of newval.
-fn update_dummy(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let (dummy, newval) = (a[0], a[1]);
-    if rt.heap.wosize(dummy) == 0 {
-        // An atom: so is newval
-        return Ok(Value::UNIT);
-    }
-    rt.heap.overwrite(dummy, newval);
-    Ok(Value::UNIT)
-}
-
-/// caml_update_dummy_lazy(dummy, newval)
-fn update_dummy_lazy(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let t = crate::runtime::obj::obj_tag(rt, a[1]);
-    if t == tag::LAZY as i64 || t == tag::FORCING as i64 || t == tag::FORWARD as i64 {
-        update_dummy(rt, a)
-    } else {
-        // A forward block that was short-circuited
-        rt.heap.set_field(a[0], 0, a[1]);
-        rt.heap.set_tag(a[0], tag::FORWARD);
-        Ok(Value::UNIT)
-    }
-}
-
 pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_array_get_addr", get_addr),
-    ("caml_floatarray_get", floatarray_get),
     ("caml_array_get", array_get),
     ("caml_array_set_addr", set_addr),
     ("caml_floatarray_set", floatarray_set),
     ("caml_array_set", array_set),
-    // (the unsafe accesses: the index is checked all the same)
-    ("caml_floatarray_unsafe_get", floatarray_get),
     ("caml_array_unsafe_get", array_get),
     ("caml_floatarray_unsafe_set", floatarray_set),
     ("caml_array_unsafe_set", array_set),
     ("caml_floatarray_create", floatarray_create),
     ("caml_array_create_float", floatarray_create),
     ("caml_make_float_vect", floatarray_create),
-    ("caml_floatarray_make", |rt, a| {
-        let d = rt.double(a[1]);
-        floatarray_make(rt, a[0].int(), d)
-    }),
-    ("caml_floatarray_make_unboxed", |rt, a| {
-        let d = rt.double(a[1]);
-        floatarray_make(rt, a[0].int(), d)
-    }),
     ("caml_uniform_array_make", uniform_array_make),
     ("caml_array_make", array_make),
     ("caml_make_vect", array_make),
-    ("caml_array_of_uniform_array", array_of_uniform_array),
-    ("caml_make_array", array_of_uniform_array),
     ("caml_floatarray_blit", array_blit),
     ("caml_uniform_array_blit", array_blit),
     ("caml_array_blit", array_blit),
-    ("caml_floatarray_sub", |rt, a| sub(rt, a, Some(true))),
-    ("caml_uniform_array_sub", |rt, a| sub(rt, a, Some(false))),
     ("caml_array_sub", |rt, a| sub(rt, a, None)),
-    ("caml_floatarray_append", |rt, a| append(rt, a, Some(true))),
-    ("caml_uniform_array_append", |rt, a| append(rt, a, Some(false))),
     ("caml_array_append", |rt, a| append(rt, a, None)),
-    ("caml_floatarray_concat", |rt, a| concat(rt, a, Some(true))),
-    ("caml_uniform_array_concat", |rt, a| concat(rt, a, Some(false))),
-    ("caml_array_concat", |rt, a| concat(rt, a, None)),
-    ("caml_floatarray_fill", floatarray_fill),
-    // (the names of the unboxed versions: here the arguments are boxed)
-    ("caml_floatarray_fill_unboxed", floatarray_fill),
     ("caml_uniform_array_fill", uniform_array_fill),
     ("caml_array_fill", array_fill),
-    ("caml_alloc_dummy", alloc_dummy),
-    ("caml_alloc_dummy_float", alloc_dummy),
-    ("caml_alloc_dummy_lazy", |rt, _| Ok(rt.heap.alloc(1, 0))),
-    ("caml_update_dummy", update_dummy),
-    ("caml_update_dummy_lazy", update_dummy_lazy),
 ]];

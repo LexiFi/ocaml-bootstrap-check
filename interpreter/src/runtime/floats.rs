@@ -1,9 +1,9 @@
-//! Floats: a port of runtime/floats.c (float_of_string, Printf's %f %e %g
-//! and %h, and the float primitives that are not arithmetic).
+//! Floats: a part of runtime/floats.c (float_of_string, and the comparison
+//! of floats).
 
 use crate::runtime::fail::{Res, failwith};
 
-pub use crate::runtime::ffi::{cbrt, frexp, ldexp, modf, nextafter};
+use crate::runtime::ffi::ldexp;
 
 /// caml_float_of_hex: the digits after "0x" (no sign); None if
 /// ill-formed.
@@ -124,76 +124,6 @@ pub fn float_of_string(s: &[u8]) -> Res<f64> {
     match d {
         Some(d) => Ok(d),
         None => failwith("float_of_string"),
-    }
-}
-
-/// caml_hexstring_of_float: Printf's %h; prec < 0 for as many digits as
-/// needed, style '+', ' ' or '-'.
-pub fn hexstring_of_float(x: f64, prec: i64, style: u8) -> String {
-    let bits = x.to_bits();
-    let negative = bits >> 63 != 0;
-    let mut exp = ((bits >> 52) & 0x7FF) as i32;
-    let mut m = bits & ((1 << 52) - 1);
-    let mut s = String::new();
-    if negative {
-        s.push('-');
-    } else if style == b'+' || style == b' ' {
-        s.push(style as char);
-    }
-    if exp == 0x7FF {
-        s.push_str(if m == 0 { "infinity" } else { "nan" });
-        return s;
-    }
-    s.push_str("0x");
-    if exp == 0 {
-        if m != 0 {
-            exp = -1022; // subnormal
-        }
-    } else {
-        exp -= 1023;
-        m |= 1 << 52;
-    }
-    // A small precision: round the mantissa, to nearest, ties to even
-    if (0..13).contains(&prec) {
-        let i = 52 - prec * 4;
-        let unit = 1u64 << i;
-        let half = unit >> 1;
-        let mask = unit - 1;
-        let frac = m & mask;
-        m &= !mask;
-        if frac > half || (frac == half && (m & unit) != 0) {
-            m += unit;
-        }
-    }
-    let hex = |d: u64| char::from_digit(d as u32, 16).unwrap();
-    // The leading digit
-    s.push(hex(m >> 52));
-    m = (m << 4) & ((1 << 56) - 1);
-    // The fractional digits: prec of them, or as many as needed
-    let mut prec = prec;
-    let more = |prec: i64, m: u64| if prec >= 0 { prec > 0 } else { m != 0 };
-    if more(prec, m) {
-        s.push('.');
-        while more(prec, m) {
-            s.push(hex(m >> 52));
-            m = (m << 4) & ((1 << 56) - 1);
-            prec -= 1;
-        }
-    }
-    s.push_str(&format!("p{exp:+}"));
-    s
-}
-
-/// Float.classify_float: FP_normal, FP_subnormal, FP_zero, FP_infinite,
-/// FP_nan (the constructors' numbers).
-pub fn classify_float(x: f64) -> i64 {
-    use std::num::FpCategory::*;
-    match x.classify() {
-        Normal => 0,
-        Subnormal => 1,
-        Zero => 2,
-        Infinite => 3,
-        Nan => 4,
     }
 }
 

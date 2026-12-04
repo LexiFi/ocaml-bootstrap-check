@@ -14,15 +14,10 @@
      int64 FMT N RESULT         caml_int64_format
      nativeint FMT N RESULT     caml_nativeint_format
      float FMT X RESULT         caml_format_float
-     hex X PREC STYLE RESULT    caml_hexstring_of_float (STYLE a char code)
      of_string KIND S RESULT    KIND: int, int32, int64, nativeint, float;
                                 the result: the number in decimal, or the
                                 float's bits, after "="
-     conv X I I32 I64 B32 FM FE MF MI CL SU PR
-                                int_of_float, Int32.of_float, Int64.of_float,
-                                Int32.bits_of_float (in decimal), frexp,
-                                modf, classify_float (as an integer),
-                                Float.succ and Float.pred *)
+     conv X I I32 I64           int_of_float, Int32.of_float, Int64.of_float *)
 
 external format_int : string -> int -> string = "caml_format_int"
 external int32_format : string -> int32 -> string = "caml_int32_format"
@@ -30,8 +25,6 @@ external int64_format : string -> int64 -> string = "caml_int64_format"
 external nativeint_format : string -> nativeint -> string
   = "caml_nativeint_format"
 external format_float : string -> float -> string = "caml_format_float"
-external hexstring_of_float : float -> int -> char -> string
-  = "caml_hexstring_of_float"
 
 let hex s =
   String.concat "" (List.init (String.length s)
@@ -143,18 +136,8 @@ let () =
       line ["float"; hex fmt; bits x;
             result (fun () -> hex (format_float fmt x))])
       float_formats;
-    List.iter (fun prec ->
-      List.iter (fun style ->
-        line ["hex"; bits x; string_of_int prec; string_of_int (Char.code style);
-              result (fun () -> hex (hexstring_of_float x prec style))])
-        ['-'; '+'; ' '])
-      [-1; 0; 1; 2; 5; 12; 13; 20];
-    let m, e = Float.frexp x and f, i = Float.modf x in
     line ["conv"; bits x; string_of_int (int_of_float x);
-          Int32.to_string (Int32.of_float x); Int64.to_string (Int64.of_float x);
-          Int32.to_string (Int32.bits_of_float x); bits m; string_of_int e;
-          bits f; bits i; string_of_int (Obj.magic (Float.classify_float x));
-          bits (Float.succ x); bits (Float.pred x)])
+          Int32.to_string (Int32.of_float x); Int64.to_string (Int64.of_float x)])
     floats
 
 (* -- Parsing -- *)

@@ -7,7 +7,6 @@
    by spaces, strings in hexadecimal, floats as their bits:
 
      md5 S DIGEST                         caml_md5_string
-     blake LEN KEY S DIGEST               caml_blake2_string
      blake_chunks LEN KEY CHUNK... DIGEST caml_blake2_create, update, final
      lxm A S X0 X1 R...                   caml_lxm_next, 8 times (int64s
                                           in hexadecimal)
@@ -31,8 +30,6 @@ let random_string n = String.init n (fun _ -> Char.chr (Random.int 256))
 
 (* -- Digests -- *)
 
-external blake2_string : int -> string -> string -> int -> int -> string
-  = "caml_blake2_string"
 type blake2_state
 external blake2_create : int -> string -> blake2_state = "caml_blake2_create"
 external blake2_update : blake2_state -> string -> int -> int -> unit
@@ -46,12 +43,7 @@ let lengths =
 let () =
   List.iter (fun n ->
     let s = random_string n in
-    line ["md5"; hex s; hex (Digest.string s)];
-    List.iter (fun (len, key) ->
-      line ["blake"; string_of_int len; hex key; hex s;
-            hex (blake2_string len key s 0 n)])
-      [16, ""; 32, ""; 64, ""; 1, ""; 64, "key"; 32, random_string 64;
-       16, random_string 100])
+    line ["md5"; hex s; hex (Digest.string s)])
     lengths;
   for _ = 1 to 30 do
     let len = 1 + Random.int 64 in
@@ -88,16 +80,13 @@ let floats =
 
 let f1 =
   ["exp", exp; "log", log; "log10", log10; "log2", Float.log2;
-   "expm1", expm1; "log1p", log1p; "exp2", Float.exp2; "sqrt", sqrt;
-   "cbrt", Float.cbrt; "sin", sin; "cos", cos; "tan", tan; "asin", asin;
+   "expm1", expm1; "exp2", Float.exp2; "sqrt", sqrt;
+   "sin", sin; "cos", cos; "tan", tan; "asin", asin;
    "acos", acos; "atan", atan; "sinh", sinh; "cosh", cosh; "tanh", tanh;
-   "asinh", Float.asinh; "acosh", Float.acosh; "atanh", Float.atanh;
-   "erf", Float.erf; "erfc", Float.erfc;
    "ceil", ceil; "floor", floor; "trunc", Float.trunc; "round", Float.round]
 
 let f2 =
-  ["pow", ( ** ); "atan2", atan2; "hypot", hypot; "fmod", mod_float;
-   "copysign", copysign; "nextafter", Float.next_after]
+  ["pow", ( ** ); "atan2", atan2; "hypot", hypot]
 
 let () =
   List.iter (fun x ->

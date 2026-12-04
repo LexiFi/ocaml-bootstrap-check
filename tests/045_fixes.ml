@@ -14,7 +14,7 @@ let () =
     [3.7; -3.7; 3e9; 5e18; 1e19; -1e19; nan; infinity; neg_infinity]
 
 (* Hexadecimal float literals too large for a double: infinity *)
-let () = Printf.printf "%h %h\n" 0x1p1024 (-0x1p1024)
+let () = Printf.printf "%f %f\n" 0x1p1024 (-0x1p1024)
 
 (* A long chain of && and ||: compiled in linear time *)
 let f x =

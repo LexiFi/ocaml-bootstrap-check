@@ -39,10 +39,7 @@ let () =
   let rec cycle = 1 :: 2 :: cycle in (match rt cycle with 1 :: 2 :: 1 :: _ -> print_endline "cycle" | _ -> ());
   let s = Marshal.to_string [1; 2; 3] [] in
   Printf.printf "%d %d %d\n" (String.length s) (Marshal.header_size) (Marshal.data_size (Bytes.of_string s) 0);
-  Printf.printf "%d\n" (Marshal.total_size (Bytes.of_string s) 0);
-  let b = Bytes.create 100 in
-  let n = Marshal.to_buffer b 0 100 ("buf", 1) [] in
-  Printf.printf "%d %s\n" n (fst (Marshal.from_bytes b 0 : string * int))
+  Printf.printf "%d\n" (Marshal.total_size (Bytes.of_string s) 0)
 (* channels *)
 let () =
   let file = Filename.temp_file "marshal" ".bin" in

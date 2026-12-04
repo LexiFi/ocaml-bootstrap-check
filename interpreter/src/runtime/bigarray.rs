@@ -1,15 +1,14 @@
 //! Bigarrays: a part of runtime/bigarray.c, enough for Random (whose
-//! states are bigarrays of 4 int64s), the compiler's buffers of bytecode
-//! (bytecomp/emitcode.ml) and simple uses: create, get, set, blit, fill,
-//! the dimensions, sub-arrays, slices, reshapes, changes of layout. Not
-//! supported: float16 elements, mapping files.
+//! states are bigarrays of 4 int64s) and the compiler's buffers of
+//! bytecode (bytecomp/emitcode.ml): create, set, blit, the dimension,
+//! sub-arrays.
 //!
 //! The custom data: the flags (kind | layout | CAML_BA_SUBARRAY), the
 //! number of dimensions, the dimensions, then the elements, as in C on a
-//! little-endian machine. A sub-array (and a slice, a reshape...) shares
-//! the elements of the bigarray it comes from: instead of elements, it has
-//! that bigarray (one that holds its elements: blocks don't move, and are
-//! never freed) and the byte offset of its own elements there.
+//! little-endian machine. A sub-array shares the elements of the bigarray
+//! it comes from: instead of elements, it has that bigarray (one that
+//! holds its elements: blocks don't move, and are never freed) and the
+//! byte offset of its own elements there.
 
 use crate::runtime::compare::cmp;
 use crate::runtime::custom::CustomOps;
@@ -18,7 +17,7 @@ use crate::runtime::floats::float_compare;
 use crate::runtime::hash;
 use crate::runtime::alloc::{Heap, load_le, store_le};
 use crate::runtime::{Prim, Runtime};
-use crate::runtime::mlvalues::{Value, tag};
+use crate::runtime::mlvalues::Value;
 
 pub const MAX_NUM_DIMS: usize = 16;
 
@@ -165,46 +164,6 @@ fn alloc(heap: &mut Heap, flags: u64, dims: &[usize]) -> Res<Value> {
     Ok(v)
 }
 
-/// Element `offset` of the data, as a value.
-fn get_element(rt: &mut Runtime, v: Value, offset: usize) -> Value {
-    let kind = Ba::of_value(&rt.heap, v).kind();
-    let size = element_size(kind);
-    let e = &data(&rt.heap, v)[offset * size..(offset + 1) * size];
-    let le = |n: usize| load_le(&e[..n]);
-    match kind {
-        FLOAT32 => {
-            let d = f32::from_bits(le(4) as u32) as f64;
-            rt.box_double(d)
-        }
-        FLOAT64 => {
-            let d = f64::from_bits(le(8));
-            rt.box_double(d)
-        }
-        SINT8 => Value::of_int(le(1) as i8 as i64),
-        UINT8 | CHAR => Value::of_int(le(1) as i64),
-        SINT16 => Value::of_int(le(2) as i16 as i64),
-        UINT16 => Value::of_int(le(2) as i64),
-        INT32 => rt.heap.copy_int32(le(4) as i32),
-        INT64 => rt.heap.copy_int64(le(8) as i64),
-        NATIVE_INT => rt.heap.copy_nativeint(le(8) as i64),
-        CAML_INT => Value::of_int(le(8) as i64),
-        COMPLEX32 => {
-            let (re, im) = (f32::from_le_bytes(e[..4].try_into().unwrap()), f32::from_le_bytes(e[4..].try_into().unwrap()));
-            let c = rt.heap.alloc(2, tag::DOUBLE_ARRAY);
-            rt.heap.set_double_field(c, 0, re as f64);
-            rt.heap.set_double_field(c, 1, im as f64);
-            c
-        }
-        _ => {
-            let (re, im) = (f64::from_le_bytes(e[..8].try_into().unwrap()), f64::from_le_bytes(e[8..].try_into().unwrap()));
-            let c = rt.heap.alloc(2, tag::DOUBLE_ARRAY);
-            rt.heap.set_double_field(c, 0, re);
-            rt.heap.set_double_field(c, 1, im);
-            c
-        }
-    }
-}
-
 /// The bytes of a value as an element of this kind.
 fn element_bytes(rt: &Runtime, kind: u64, x: Value) -> Vec<u8> {
     match kind {
@@ -236,17 +195,6 @@ fn set_element(rt: &mut Runtime, v: Value, offset: usize, x: Value) {
     data_mut(&mut rt.heap, v)[offset * size..(offset + 1) * size].copy_from_slice(&b);
 }
 
-/// caml_ba_get_N
-fn get_n(rt: &mut Runtime, v: Value, index: &[Value]) -> Res<Value> {
-    let b = Ba::of_value(&rt.heap, v);
-    if index.len() != b.dims.len() {
-        return invalid_argument("Bigarray.get: wrong number of indices");
-    }
-    let index: Vec<i64> = index.iter().map(|i| i.int()).collect();
-    let offset = b.offset(&index)?;
-    Ok(get_element(rt, v, offset))
-}
-
 /// caml_ba_set_aux
 fn set_n(rt: &mut Runtime, v: Value, index: &[Value], x: Value) -> Res<Value> {
     let b = Ba::of_value(&rt.heap, v);
@@ -256,27 +204,6 @@ fn set_n(rt: &mut Runtime, v: Value, index: &[Value], x: Value) -> Res<Value> {
     let index: Vec<i64> = index.iter().map(|i| i.int()).collect();
     let offset = b.offset(&index)?;
     set_element(rt, v, offset, x);
-    Ok(Value::UNIT)
-}
-
-/// caml_ba_uint8_get16/32/64: `width` bytes at a byte index of a
-/// one-dimensional array of bytes.
-fn uint8_get(rt: &mut Runtime, v: Value, i: Value, width: usize) -> Res<u64> {
-    let b = Ba::of_value(&rt.heap, v);
-    let idx = i.int();
-    if idx < 0 || idx >= b.dims[0] as i64 - (width as i64 - 1) {
-        return bound_error();
-    }
-    Ok(load_le(&data(&rt.heap, v)[idx as usize..idx as usize + width]))
-}
-
-fn uint8_set(rt: &mut Runtime, v: Value, i: Value, width: usize, w: u64) -> Res<Value> {
-    let b = Ba::of_value(&rt.heap, v);
-    let idx = i.int();
-    if idx < 0 || idx >= b.dims[0] as i64 - (width as i64 - 1) {
-        return bound_error();
-    }
-    store_le(&mut data_mut(&mut rt.heap, v)[idx as usize..idx as usize + width], w);
     Ok(Value::UNIT)
 }
 
@@ -398,15 +325,6 @@ fn ba_blit(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     Ok(Value::UNIT)
 }
 
-fn ba_fill(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let kind = Ba::of_value(&rt.heap, a[0]).kind();
-    let e = element_bytes(rt, kind, a[1]);
-    for chunk in data_mut(&mut rt.heap, a[0]).chunks_exact_mut(e.len()) {
-        chunk.copy_from_slice(&e);
-    }
-    Ok(Value::UNIT)
-}
-
 fn dim(rt: &Runtime, v: Value, n: usize) -> Res<Value> {
     let b = Ba::of_value(&rt.heap, v);
     match b.dims.get(n) {
@@ -436,52 +354,6 @@ fn ba_sub(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     Ok(alloc_sub(&mut rt.heap, a[0], b.flags, &dims, offset))
 }
 
-/// caml_ba_slice: fix the first indices (the last ones, in Fortran
-/// layout).
-fn ba_slice(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let b = Ba::of_value(&rt.heap, a[0]);
-    let num_inds = rt.heap.wosize(a[1]);
-    let nd = b.dims.len();
-    if num_inds > nd {
-        return invalid_argument("Bigarray.slice: too many indices");
-    }
-    let inds: Vec<i64> = (0..num_inds).map(|i| rt.heap.field(a[1], i).int()).collect();
-    let (index, sub_dims): (Vec<i64>, &[usize]) = if b.flags & FORTRAN_LAYOUT == 0 {
-        let mut index = inds;
-        index.resize(nd, 0);
-        (index, &b.dims[num_inds..])
-    } else {
-        let mut index = vec![1; nd - num_inds];
-        index.extend(inds);
-        (index, &b.dims[..nd - num_inds])
-    };
-    let offset = b.offset(&index)?;
-    let sub_dims = sub_dims.to_vec();
-    Ok(alloc_sub(&mut rt.heap, a[0], b.flags, &sub_dims, offset * element_size(b.kind())))
-}
-
-/// caml_ba_reshape: the same elements, other dimensions.
-fn ba_reshape(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let b = Ba::of_value(&rt.heap, a[0]);
-    let dims = dims_of(rt, a[1], "reshape")?;
-    if dims.iter().try_fold(1usize, |n, &d| n.checked_mul(d)) != Some(b.num_elts()) {
-        return invalid_argument("Bigarray.reshape: size mismatch");
-    }
-    Ok(alloc_sub(&mut rt.heap, a[0], b.flags, &dims, 0))
-}
-
-/// caml_ba_change_layout: the same elements, the dimensions reversed, if
-/// the layout changes.
-fn ba_change_layout(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let b = Ba::of_value(&rt.heap, a[0]);
-    let layout = (a[1].int() as u64) << 8;
-    if layout == b.flags & FORTRAN_LAYOUT {
-        return Ok(a[0]);
-    }
-    let dims: Vec<usize> = b.dims.iter().rev().copied().collect();
-    Ok(alloc_sub(&mut rt.heap, a[0], (b.flags & KIND_MASK) | layout, &dims, 0))
-}
-
 /// caml_lxm_next (prng.c): the next number of a Random state, the L64X128
 /// generator of the LXM family; the state: a, s, x0, x1.
 fn lxm_next(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
@@ -509,50 +381,9 @@ fn lxm_next(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 
 pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_ba_create", ba_create),
-    ("caml_ba_get_1", |rt, a| get_n(rt, a[0], &a[1..2])),
-    ("caml_ba_get_2", |rt, a| get_n(rt, a[0], &a[1..3])),
-    ("caml_ba_get_3", |rt, a| get_n(rt, a[0], &a[1..4])),
-    ("caml_ba_get_generic", |rt, a| {
-        let index: Vec<Value> = (0..rt.heap.wosize(a[1])).map(|i| rt.heap.field(a[1], i)).collect();
-        get_n(rt, a[0], &index)
-    }),
     ("caml_ba_set_1", |rt, a| set_n(rt, a[0], &a[1..2], a[2])),
-    ("caml_ba_set_2", |rt, a| set_n(rt, a[0], &a[1..3], a[3])),
-    ("caml_ba_set_3", |rt, a| set_n(rt, a[0], &a[1..4], a[4])),
-    ("caml_ba_set_generic", |rt, a| {
-        let index: Vec<Value> = (0..rt.heap.wosize(a[1])).map(|i| rt.heap.field(a[1], i)).collect();
-        set_n(rt, a[0], &index, a[2])
-    }),
-    ("caml_ba_uint8_get16", |rt, a| Ok(Value::of_int(uint8_get(rt, a[0], a[1], 2)? as i64))),
-    ("caml_ba_uint8_get32", |rt, a| {
-        let w = uint8_get(rt, a[0], a[1], 4)? as i32;
-        Ok(rt.heap.copy_int32(w))
-    }),
-    ("caml_ba_uint8_get64", |rt, a| {
-        let w = uint8_get(rt, a[0], a[1], 8)? as i64;
-        Ok(rt.heap.copy_int64(w))
-    }),
-    ("caml_ba_uint8_set16", |rt, a| uint8_set(rt, a[0], a[1], 2, a[2].int() as u64)),
-    ("caml_ba_uint8_set32", |rt, a| {
-        let w = rt.heap.int32_val(a[2]) as u32 as u64;
-        uint8_set(rt, a[0], a[1], 4, w)
-    }),
-    ("caml_ba_uint8_set64", |rt, a| {
-        let w = rt.heap.int64_val(a[2]) as u64;
-        uint8_set(rt, a[0], a[1], 8, w)
-    }),
-    ("caml_ba_num_dims", |rt, a| Ok(Value::of_int(Ba::of_value(&rt.heap, a[0]).dims.len() as i64))),
-    ("caml_ba_dim", |rt, a| dim(rt, a[0], a[1].int() as usize)),
     ("caml_ba_dim_1", |rt, a| dim(rt, a[0], 0)),
-    ("caml_ba_dim_2", |rt, a| dim(rt, a[0], 1)),
-    ("caml_ba_dim_3", |rt, a| dim(rt, a[0], 2)),
-    ("caml_ba_kind", |rt, a| Ok(Value::of_int(Ba::of_value(&rt.heap, a[0]).kind() as i64))),
-    ("caml_ba_layout", |rt, a| Ok(Value::of_int((Ba::of_value(&rt.heap, a[0]).flags >> 8 & 1) as i64))),
     ("caml_ba_blit", ba_blit),
-    ("caml_ba_fill", ba_fill),
     ("caml_ba_sub", ba_sub),
-    ("caml_ba_slice", ba_slice),
-    ("caml_ba_reshape", ba_reshape),
-    ("caml_ba_change_layout", ba_change_layout),
     ("caml_lxm_next", lxm_next),
 ]];

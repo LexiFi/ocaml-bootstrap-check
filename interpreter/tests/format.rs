@@ -47,10 +47,6 @@ fn oracle_format() {
                 (result(hexed(r)), f[3])
             }
             "float" => (result(hexed(printf::format_float(&unhex(f[1]), float(f[2])))), f[3]),
-            "hex" => {
-                let s = floats::hexstring_of_float(float(f[1]), f[2].parse().unwrap(), f[3].parse().unwrap());
-                (result(Ok(hex(s.as_bytes()))), f[4])
-            }
             "of_string" => {
                 let s = unhex(f[2]);
                 let r = match f[1] {
@@ -64,20 +60,10 @@ fn oracle_format() {
             }
             "conv" => {
                 let x = float(f[1]);
-                let (m, e) = floats::frexp(x);
-                let (fr, i) = floats::modf(x);
                 let got = [
                     ints::int_of_float(x).to_string(),
                     ints::int32_of_float(x).to_string(),
                     ints::int64_of_float(x).to_string(),
-                    ints::int32_bits_of_float(x).to_string(),
-                    bits(m),
-                    e.to_string(),
-                    bits(fr),
-                    bits(i),
-                    floats::classify_float(x).to_string(),
-                    bits(floats::nextafter(x, f64::INFINITY)),
-                    bits(floats::nextafter(x, f64::NEG_INFINITY)),
                 ]
                 .join(" ");
                 (got, &line[f[0].len() + f[1].len() + 2..])

@@ -1,12 +1,12 @@
 //! The functions of the C library that OCaml's runtime calls and whose
 //! results must be exactly the same: printf's conversions of numbers
-//! (caml_format_int, caml_format_float), strtod (float_of_string), and
-//! the mathematical functions that are not arithmetic. They are glibc's,
-//! which OCaml's runtime (ocamlrun, in stage 2 of the bootstrap) uses too.
+//! (caml_format_int, caml_format_float), strtod (float_of_string) and
+//! ldexp. They are glibc's, which OCaml's runtime (ocamlrun, in stage 2 of
+//! the bootstrap) uses too.
 //!
 //! This module is the only unsafe code of the crate (the others cannot
-//! have any: see lib.rs). The mathematical functions are declared `safe`:
-//! they take and return numbers. snprintf and strtod take pointers, and
+//! have any: see lib.rs). ldexp is declared `safe`: it takes and returns
+//! numbers. snprintf and strtod take pointers, and
 //! are wrapped: the wrappers build the C format themselves, from a parsed
 //! conversion (printf::Spec), so that printf reads exactly the argument it
 //! is given, and give strtod a NUL-terminated copy.
@@ -22,30 +22,11 @@ unsafe extern "C" {
     fn snprintf(buf: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
     #[link_name = "strtod"]
     fn c_strtod(s: *const c_char, end: *mut *mut c_char) -> f64;
-    // The mathematical functions by their names for _Float64 (glibc 2.27
-    // and later), the same functions: Rust's compiler_builtins defines
-    // some of the usual names itself (cbrt, correctly rounded where glibc's
-    // is not always), and the linker would take those.
-    #[link_name = "frexpf64"]
-    fn c_frexp(x: f64, e: *mut c_int) -> f64;
-    #[link_name = "modff64"]
-    fn c_modf(x: f64, i: *mut f64) -> f64;
+    // By its name for _Float64 (glibc 2.27 and later), the same function:
+    // Rust's compiler_builtins defines some of the mathematical functions
+    // under their usual names, and the linker would take those.
     #[link_name = "ldexpf64"]
     pub safe fn ldexp(x: f64, n: c_int) -> f64;
-    #[link_name = "nextafterf64"]
-    pub safe fn nextafter(x: f64, y: f64) -> f64;
-    #[link_name = "cbrtf64"]
-    pub safe fn cbrt(x: f64) -> f64;
-    #[link_name = "asinhf64"]
-    pub safe fn asinh(x: f64) -> f64;
-    #[link_name = "acoshf64"]
-    pub safe fn acosh(x: f64) -> f64;
-    #[link_name = "atanhf64"]
-    pub safe fn atanh(x: f64) -> f64;
-    #[link_name = "erff64"]
-    pub safe fn erf(x: f64) -> f64;
-    #[link_name = "erfcf64"]
-    pub safe fn erfc(x: f64) -> f64;
 }
 
 /// The argument of a conversion.
@@ -140,21 +121,4 @@ pub fn strtod(s: &[u8]) -> Option<f64> {
     // (a pointer into c) to end.
     let x = unsafe { c_strtod(c.as_ptr(), &mut end) };
     (end.addr() == c.as_ptr().addr() + s.len()).then_some(x)
-}
-
-/// frexp: (m, e) with x = m 2^e, 0.5 <= |m| < 1 (or x itself if 0,
-/// infinite or NaN).
-pub fn frexp(x: f64) -> (f64, i32) {
-    let mut e: c_int = 0;
-    // SAFETY: frexp writes the exponent to e.
-    let m = unsafe { c_frexp(x, &mut e) };
-    (m, e)
-}
-
-/// modf: the fractional and integral parts, with the sign of x.
-pub fn modf(x: f64) -> (f64, f64) {
-    let mut i = 0.0;
-    // SAFETY: modf writes the integral part to i.
-    let f = unsafe { c_modf(x, &mut i) };
-    (f, i)
 }

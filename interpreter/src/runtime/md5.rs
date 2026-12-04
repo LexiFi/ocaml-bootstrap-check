@@ -287,15 +287,6 @@ impl Blake2 {
     }
 }
 
-/// caml_blake2_string(hashlen, key, buf, ofs, len)
-fn blake2_string(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let hashlen = a[0].int() as usize;
-    let mut ctx = Blake2::new(hashlen, rt.heap.bytes(a[1]));
-    let (ofs, len) = (a[3].int() as usize, a[4].int() as usize);
-    ctx.update(&rt.heap.bytes(a[2])[ofs..ofs + len]);
-    Ok(rt.string(&ctx.finish(hashlen)))
-}
-
 pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_md5_string", md5_string),
     ("caml_md5_bytes", md5_string),
@@ -316,6 +307,4 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         let hash = ctx.finish(a[1].int() as usize);
         Ok(rt.string(&hash))
     }),
-    ("caml_blake2_string", blake2_string),
-    ("caml_blake2_bytes", blake2_string),
 ]];

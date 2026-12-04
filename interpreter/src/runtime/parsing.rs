@@ -4,9 +4,8 @@
 //! the C's labels are the states of a loop here.
 
 use crate::runtime::fail::Res;
-use crate::runtime::printf;
 use crate::runtime::{Prim, Runtime};
-use crate::runtime::mlvalues::{Value, tag};
+use crate::runtime::mlvalues::Value;
 
 /// The fields of Parsing.parse_tables.
 mod tables {
@@ -22,8 +21,6 @@ mod tables {
     pub const TABLESIZE: usize = 10;
     pub const TABLE: usize = 11;
     pub const CHECK: usize = 12;
-    pub const NAMES_CONST: usize = 14;
-    pub const NAMES_BLOCK: usize = 15;
 }
 
 /// The fields of Parsing.parser_env.
@@ -140,50 +137,6 @@ impl Parser<'_> {
             .then_some(n2)
     }
 
-    fn trace(&self) -> bool {
-        self.rt.parser_trace
-    }
-
-    fn print_trace(&self, msg: impl FnOnce() -> String) {
-        if self.trace() {
-            eprint!("{}", msg());
-        }
-    }
-
-    /// token_name: the number-th name of the names (separated by NULs).
-    fn token_name(&self, field: usize, number: usize) -> String {
-        let names = self.rt.heap.bytes(self.rt.heap.field(self.tables, field));
-        let mut parts = names.split(|&c| c == 0);
-        for _ in 0..number {
-            match parts.next() {
-                Some([]) | None => return "<unknown token>".into(),
-                Some(_) => {}
-            }
-        }
-        String::from_utf8_lossy(parts.next().unwrap_or(b"")).into_owned()
-    }
-
-    fn print_token(&self, tok: Value) {
-        let heap = &self.rt.heap;
-        if tok.is_int() {
-            eprintln!("State {}: read token {}", self.state, self.token_name(tables::NAMES_CONST, tok.int() as usize));
-        } else {
-            let v = heap.field(tok, 0);
-            let arg = if v.is_int() {
-                v.int().to_string()
-            } else if heap.tag(v) == tag::STRING {
-                String::from_utf8_lossy(heap.bytes(v)).into_owned()
-            } else if heap.tag(v) == tag::DOUBLE {
-                let s = printf::format_float(b"%g", heap.double(v)).unwrap_or_default();
-                String::from_utf8_lossy(&s).into_owned()
-            } else {
-                "_".into()
-            };
-            let name = self.token_name(tables::NAMES_BLOCK, heap.tag(tok) as usize);
-            eprintln!("State {}: read token {name}({arg})", self.state);
-        }
-    }
-
     fn run(&mut self, cmd: i64, arg: Value) -> Res<Value> {
         let mut n = 0; // the rule to reduce by
         let mut n2 = 0; // the entry of the table to shift by
@@ -206,9 +159,6 @@ impl Parser<'_> {
                     let c = self.rt.heap.field(self.rt.heap.field(self.tables, tables::TRANSL_CONST), arg.int() as usize);
                     self.set(env::CURR_CHAR, c);
                     self.set(env::LVAL, Value::of_int(0));
-                }
-                if self.trace() {
-                    self.print_token(arg);
                 }
                 Label::TestShift
             }
@@ -274,13 +224,10 @@ impl Parser<'_> {
                         loop {
                             let state1 = self.stack(env::S_STACK, self.sp).int();
                             if let Some(e) = self.entry(self.short(tables::SINDEX, state1), ERRCODE) {
-                                self.print_trace(|| format!("Recovering in state {state1}\n"));
                                 n2 = e;
                                 break;
                             }
-                            self.print_trace(|| format!("Discarding state {state1}\n"));
                             if self.sp <= self.get_int(env::STACKBASE) {
-                                self.print_trace(|| "No more states to discard\n".into());
                                 // The OCaml code raises Parse_error
                                 return Ok(Value::of_int(RAISE_PARSE_ERROR));
                             }
@@ -291,7 +238,6 @@ impl Parser<'_> {
                         if self.get_int(env::CURR_CHAR) == 0 {
                             return Ok(Value::of_int(RAISE_PARSE_ERROR));
                         }
-                        self.print_trace(|| "Discarding last token read\n".into());
                         self.set(env::CURR_CHAR, Value::of_int(-1));
                         Label::Loop
                     }
@@ -305,7 +251,6 @@ impl Parser<'_> {
                 }
                 Label::ShiftRecover => {
                     let next = self.short(tables::TABLE, n2);
-                    self.print_trace(|| format!("State {}: shift to state {next}\n", self.state));
                     self.state = next;
                     self.sp += 1;
                     if self.sp < self.get_int(env::STACKSIZE) {
@@ -326,7 +271,6 @@ impl Parser<'_> {
                     Label::Loop
                 }
                 Label::Reduce => {
-                    self.print_trace(|| format!("State {}: reduce by rule {n}\n", self.state));
                     let m = self.short(tables::LEN, n);
                     self.set(env::ASP, Value::of_int(self.sp));
                     self.set(env::RULE_NUMBER, Value::of_int(n));
@@ -362,9 +306,4 @@ fn parse_engine(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 
 pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_parse_engine", parse_engine),
-    ("caml_set_parser_trace", |rt, a| {
-        let old = rt.parser_trace;
-        rt.parser_trace = a[0] != Value::FALSE;
-        Ok(Value::of_bool(old))
-    }),
 ]];
