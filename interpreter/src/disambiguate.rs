@@ -267,7 +267,12 @@ impl Disambiguation {
     /// The constructor `name` used at `where_`, if `table` has a hint for it,
     /// and the hint line (as the oracle's log has it); an error if the hint
     /// does not designate a single constructor.
-    fn hinted_constructor(&self, table: Table, name: &[u8], where_: Option<&Loc>) -> Result<Option<(Rc<Constructor>, String)>, String> {
+    fn hinted_constructor(
+        &self,
+        table: Table,
+        name: &[u8],
+        where_: Option<&Loc>,
+    ) -> Result<Option<(Rc<Constructor>, String)>, String> {
         let Some(w) = where_ else { return Ok(None) };
         let s = short_name(name);
         let k = hint_key(s, w.line, w.col);
@@ -296,15 +301,8 @@ impl Disambiguation {
             return match found {
                 Some(f) => {
                     let type_name = f.type_info.as_ref().map_or(String::new(), |t| show(&t.name));
-                    let line = format!(
-                        "{}:{}:{} {} {}.{}",
-                        show(&h.suffix),
-                        w.line,
-                        w.col,
-                        show(s),
-                        show(&h.unit),
-                        type_name
-                    );
+                    let line =
+                        format!("{}:{}:{} {} {}.{}", show(&h.suffix), w.line, w.col, show(s), show(&h.unit), type_name);
                     Ok(Some((f, line)))
                 }
                 _ => Err(format!(
@@ -322,11 +320,8 @@ impl Disambiguation {
     fn oracle_log(&self, line: &str) {
         use std::io::Write;
         let Some(path) = &self.oracle_log else { return };
-        let written = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .and_then(|mut f| writeln!(f, "{line}"));
+        let written =
+            std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| writeln!(f, "{line}"));
         if written.is_err() {
             fatal(format!("cannot write {path}"));
         }
@@ -335,7 +330,12 @@ impl Disambiguation {
     /// The constructor the oracle gives for `name` at `where_`, if any; logs
     /// the hint that would fix the resolution `result` (None if it failed)
     /// if it has another representation.
-    fn check_with_oracle(&self, name: &[u8], where_: Option<&Loc>, result: Result<Rc<Constructor>, String>) -> Rc<Constructor> {
+    fn check_with_oracle(
+        &self,
+        name: &[u8],
+        where_: Option<&Loc>,
+        result: Result<Rc<Constructor>, String>,
+    ) -> Rc<Constructor> {
         let x = match self.hinted_constructor(Table::Oracle, name, where_) {
             Ok(x) => x,
             Err(e) => {
@@ -434,9 +434,10 @@ impl Disambiguation {
     fn variant_fits(&self, u: &Use) -> bool {
         let hint = u.hint.unwrap();
         if let Hint::Names(names) = &**hint
-            && names.iter().all(|n| &**n == u.short) {
-                return false;
-            }
+            && names.iter().all(|n| &**n == u.short)
+        {
+            return false;
+        }
         self.declared.borrow().constructors_named(u.short).iter().any(|y| y.slot.is_none() && has_type(y, hint))
     }
 
@@ -480,10 +481,14 @@ impl Disambiguation {
         origin: Option<&Bytes>,
     ) -> bool {
         match g {
-            Group::SameFile => matches!(c, Some(c) if c.origin.is_some() && same_string(x.origin.as_ref(), c.origin.as_ref())),
+            Group::SameFile => {
+                matches!(c, Some(c) if c.origin.is_some() && same_string(x.origin.as_ref(), c.origin.as_ref()))
+            }
             Group::Mentioned => self.visible_origin(where_, x.origin.as_ref()),
             Group::OfUnit => {
-                self.visible_origin(where_, x.origin.as_ref()) && origin.is_some() && same_string(x.origin.as_ref(), origin)
+                self.visible_origin(where_, x.origin.as_ref())
+                    && origin.is_some()
+                    && same_string(x.origin.as_ref(), origin)
             }
             Group::Everywhere => true,
         }
@@ -518,14 +523,18 @@ impl Disambiguation {
         if (hint.is_some() || arity != ARITY_UNKNOWN) && !matches!(&c, Some(c) if self.fits(u, c, false)) {
             // an exception hidden by a type declared after it
             if let Some(Entry::Constructor(e)) = env_find_in(env, Ns::Exception, name)
-                && !matches!(&c, Some(c) if Rc::ptr_eq(c, &e)) && self.fits(u, &e, true) {
-                    return Ok(e);
-                }
+                && !matches!(&c, Some(c) if Rc::ptr_eq(c, &e))
+                && self.fits(u, &e, true)
+            {
+                return Ok(e);
+            }
             let origin = applied_in.and_then(|m| self.unit_file(m));
             let all = self.declared.borrow().constructors_named(u.short).to_vec();
             for g in [Group::SameFile, Group::Mentioned, Group::OfUnit, Group::Everywhere] {
                 for exact in [true, false] {
-                    let candidates = all.iter().filter(|y| self.in_group(g, y, c.as_ref(), where_, origin.as_ref()) && self.fits(u, y, exact));
+                    let candidates = all
+                        .iter()
+                        .filter(|y| self.in_group(g, y, c.as_ref(), where_, origin.as_ref()) && self.fits(u, y, exact));
                     if let Some(l) = unique(candidates, same_representation) {
                         return Ok(l.clone());
                     }
@@ -629,12 +638,21 @@ pub fn argument_type(c: &Constructor, i: usize) -> Option<Rc<TypeInfo>> {
 impl Disambiguation {
     /// The constructor of a Construct or PConstruct node, as `constructor`,
     /// with its cache: this is on the hot path.
-    pub fn node_constructor(&self, r: &Resolved, hint: Option<&Rc<Hint>>, env: &Rc<Env>, where_: Option<&Loc>) -> Rc<Constructor> {
+    pub fn node_constructor(
+        &self,
+        r: &Resolved,
+        hint: Option<&Rc<Hint>>,
+        env: &Rc<Env>,
+        where_: Option<&Loc>,
+    ) -> Rc<Constructor> {
         let generation = self.declared.borrow().generation;
         if let Some((e, h, g, result)) = &r.state.borrow().last
-            && Rc::ptr_eq(e, env) && same_hint(h.as_ref(), hint) && *g == generation {
-                return result.clone();
-            }
+            && Rc::ptr_eq(e, env)
+            && same_hint(h.as_ref(), hint)
+            && *g == generation
+        {
+            return result.clone();
+        }
         let found = match &r.key {
             Some(k) => env_find(env, k),
             None => env_find_in(env, Ns::Constructor, &r.name),
@@ -664,7 +682,13 @@ impl Disambiguation {
                 let result = self.resolved(
                     &r.name,
                     where_,
-                    self.resolve_constructor(env, &Use::new(&r.name, hint, r.arity), c.clone(), where_, r.applied_in.as_ref()),
+                    self.resolve_constructor(
+                        env,
+                        &Use::new(&r.name, hint, r.arity),
+                        c.clone(),
+                        where_,
+                        r.applied_in.as_ref(),
+                    ),
                 );
                 let mut state = r.state.borrow_mut();
                 let resolution = Resolution { hint: hint.cloned(), in_scope: c, candidates, result: result.clone() };
@@ -698,9 +722,10 @@ impl Disambiguation {
             _ => None,
         };
         if let Some(f) = &in_scope
-            && (size < 0 || f.record.unboxed || f.record.size() as i64 == size) {
-                return in_scope;
-            }
+            && (size < 0 || f.record.unboxed || f.record.size() as i64 == size)
+        {
+            return in_scope;
+        }
         let declared = self.declared.borrow();
         let all = declared.fields_named(short_name(name));
         let candidates = all.iter().filter(|x| size < 0 || (!x.record.unboxed && x.record.size() as i64 == size));
@@ -735,9 +760,10 @@ impl Disambiguation {
     /// fields if not -1: that of the value matched).
     pub fn record_type(&self, env: &Rc<Env>, names: &[Name], exact: bool, size: i64) -> Rc<RecordType> {
         if let Some(f) = self.find_field(env, &names[0], -1)
-            && record_fits(&f.record, names, exact, size) {
-                return f.record.clone();
-            }
+            && record_fits(&f.record, names, exact, size)
+        {
+            return f.record.clone();
+        }
         let found = {
             let declared = self.declared.borrow();
             let all = declared.fields_named(short_name(&names[0]));

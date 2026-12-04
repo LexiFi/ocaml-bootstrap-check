@@ -4,8 +4,8 @@
 //! primitives are those on arrays known not to be float arrays.
 
 use crate::runtime::fail::{Res, bound_error, invalid_argument};
-use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::{Value, header, tag};
+use crate::runtime::{Prim, Runtime};
 
 /// The index i in the array a, if it is in a.
 fn index(rt: &Runtime, a: Value, i: Value) -> Res<usize> {

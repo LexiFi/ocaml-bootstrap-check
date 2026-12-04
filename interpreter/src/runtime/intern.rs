@@ -6,10 +6,10 @@
 //! read (refresh an object's identifier, shift an infix pointer, check a
 //! closure).
 
-use crate::runtime::custom::CustomOps;
-use crate::runtime::fail::{Fail, Res, failwith};
 use crate::runtime::alloc::Heap;
+use crate::runtime::custom::CustomOps;
 use crate::runtime::r#extern::*;
+use crate::runtime::fail::{Fail, Res, failwith};
 use crate::runtime::mlvalues::{Value, closinfo, header, tag};
 
 /// The bytes being read.
@@ -321,7 +321,8 @@ impl State<'_, '_> {
                         if len > header::MAX_WOSIZE || len as usize > self.r.data.len() / 8 {
                             return invalid_read();
                         }
-                        let big = matches!(code, CODE_DOUBLE_ARRAY8_BIG | CODE_DOUBLE_ARRAY32_BIG | CODE_DOUBLE_ARRAY64_BIG);
+                        let big =
+                            matches!(code, CODE_DOUBLE_ARRAY8_BIG | CODE_DOUBLE_ARRAY32_BIG | CODE_DOUBLE_ARRAY64_BIG);
                         v = self.heap.alloc(len as usize, tag::DOUBLE_ARRAY);
                         self.record_obj(v)?;
                         for i in 0..len as usize {
@@ -351,7 +352,8 @@ impl State<'_, '_> {
                         continue; // (without setting dest)
                     }
                     OLD_CODE_CUSTOM => {
-                        return self.fail("custom blocks serialized with OCaml 4.08.0 (or prior) are no longer supported");
+                        return self
+                            .fail("custom blocks serialized with OCaml 4.08.0 (or prior) are no longer supported");
                     }
                     CODE_CUSTOM_LEN | CODE_CUSTOM_FIXED => v = self.read_custom(code)?,
                     _ => return self.fail("ill-formed message"),
@@ -503,14 +505,8 @@ pub fn intern(heap: &mut Heap, data: &[u8], h: &MarshalHeader, fun_name: &str) -
     } else {
         None
     };
-    let mut s = State {
-        heap,
-        r: Reader::new(data),
-        fun_name,
-        obj_table,
-        num_objects: h.num_objects,
-        root: Value::UNIT,
-    };
+    let mut s =
+        State { heap, r: Reader::new(data), fun_name, obj_table, num_objects: h.num_objects, root: Value::UNIT };
     s.intern_rec()?;
     Ok(s.root)
 }

@@ -13,8 +13,8 @@ use std::rc::Rc;
 use crate::ast::{Bytes, ConstructorDecl, ModExpr, ModType, Name, SigItem, StrItem};
 use crate::disambiguate::ARITY_UNKNOWN;
 use crate::env::*;
-use crate::runtime::fail::Res;
 use crate::interp::{Interp, fatal};
+use crate::runtime::fail::Res;
 
 /// A module, at run time:
 ///
@@ -225,12 +225,7 @@ impl Interp {
     /// The value of a module expression. `path` is the path of the module,
     /// if it is bound to a name (used to name exceptions, as in ocamlc:
     /// e.g. "Foo.M", or "Foo.F(X)" in the body of functor F).
-    pub fn eval_module_expr(
-        &mut self,
-        mexpr: &'static ModExpr,
-        env: &Rc<Env>,
-        path: Option<&[u8]>,
-    ) -> Res<Rc<Module>> {
+    pub fn eval_module_expr(&mut self, mexpr: &'static ModExpr, env: &Rc<Env>, path: Option<&[u8]>) -> Res<Rc<Module>> {
         match mexpr {
             ModExpr::MStruct(items) => {
                 let (_, exports) = self.eval_items(items, env, path)?;
@@ -290,9 +285,11 @@ pub fn eval_module_type(mtype: &'static ModType, env: &Rc<Env>) -> Option<Rc<Mod
             let param_sig = param.as_ref().and_then(|(_, t)| eval_module_type(t, env));
             let mut env = env.clone();
             if let (Some((p, _)), Some(sig)) = (param, &param_sig)
-                && &**p != b"_" && matches!(**sig, Module::Signature(_)) {
-                    env = env1(key(Ns::Module, p), Entry::Module(sig.clone()), &env);
-                }
+                && &**p != b"_"
+                && matches!(**sig, Module::Signature(_))
+            {
+                env = env1(key(Ns::Module, p), Entry::Module(sig.clone()), &env);
+            }
             let result_sig = eval_module_type(result, &env);
             Some(Rc::new(Module::FunctorSig { param_sig, result_sig }))
         }
@@ -356,9 +353,10 @@ pub fn eval_signature(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
                 let sig = eval_module_type(mtype, &env);
                 vars.set(k.clone(), sig.clone().map_or(Entry::Null, Entry::Module));
                 if let Some(s) = sig
-                    && matches!(*s, Module::Signature(_)) {
-                        env = env1(k, Entry::Module(s), &env);
-                    }
+                    && matches!(*s, Module::Signature(_))
+                {
+                    env = env1(k, Entry::Module(s), &env);
+                }
             }
             SigItem::SigModuleType { name, mtype } => {
                 let (k, e) = (key(Ns::ModType, name), module_type_entry(mtype.as_ref(), &env));
@@ -412,7 +410,8 @@ pub fn interface_module(declared: &RefCell<Declared>, items: &'static [SigItem],
                 env = new_env(vars_of(&m), Some(env));
             }
             // (only the types)
-            SigItem::SigValue(_) | SigItem::SigException(_) | SigItem::SigTypeExtension(_) | SigItem::SigInclude(_) => {}
+            SigItem::SigValue(_) | SigItem::SigException(_) | SigItem::SigTypeExtension(_) | SigItem::SigInclude(_) => {
+            }
         }
     }
     Module::structure(vars)
@@ -501,9 +500,10 @@ pub fn coerce(m: &Rc<Module>, sig: Option<&Rc<Module>>) -> Rc<Module> {
             if ns == Ns::Constructor {
                 let exception_key = key(Ns::Exception, key_name(k));
                 if sig_vars.has(&exception_key)
-                    && let Some(e) = mvars.get(&exception_key) {
-                        component = e.clone();
-                    }
+                    && let Some(e) = mvars.get(&exception_key)
+                {
+                    component = e.clone();
+                }
             }
             vars.set(k.clone(), component);
         }

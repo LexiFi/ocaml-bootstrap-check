@@ -26,14 +26,38 @@ fn is_var(e: &Expr, expected: &str) -> bool {
 
 #[test]
 fn tokens() {
-    let tokens = tokenize(b"let ( +! ) = fun ~x ?y:(z = 1) -> x.%{y} (* c *) 1_000L 0x1p-3 'a' {id|s|id}", &file()).unwrap();
+    let tokens =
+        tokenize(b"let ( +! ) = fun ~x ?y:(z = 1) -> x.%{y} (* c *) 1_000L 0x1p-3 'a' {id|s|id}", &file()).unwrap();
     let kinds: Vec<Kind> = tokens.iter().map(|t| t.kind).collect();
     use Kind::*;
     assert_eq!(
         kinds,
         [
-            LET, LPAREN, INFIXOP2, RPAREN, EQUAL, FUN, TILDE, LIDENT, OPTLABEL, LPAREN, LIDENT, EQUAL, INT, RPAREN,
-            MINUSGREATER, LIDENT, DOTOP, LBRACE, LIDENT, RBRACE, INT, FLOAT, CHAR, STRING, EOF
+            LET,
+            LPAREN,
+            INFIXOP2,
+            RPAREN,
+            EQUAL,
+            FUN,
+            TILDE,
+            LIDENT,
+            OPTLABEL,
+            LPAREN,
+            LIDENT,
+            EQUAL,
+            INT,
+            RPAREN,
+            MINUSGREATER,
+            LIDENT,
+            DOTOP,
+            LBRACE,
+            LIDENT,
+            RBRACE,
+            INT,
+            FLOAT,
+            CHAR,
+            STRING,
+            EOF
         ]
     );
     let t = &tokens[20];

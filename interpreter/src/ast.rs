@@ -61,42 +61,115 @@ pub enum Expr {
     Const(Constant),
     /// `x`, `( + )`, `M.N.x` (then `path` is ("M", "N")); `loc` with the
     /// end column, for __LOC__ and the like.
-    Var { name: Name, path: Option<Path>, loc: Option<Loc> },
+    Var {
+        name: Name,
+        path: Option<Path>,
+        loc: Option<Loc>,
+    },
     /// A constructor, possibly applied (several arguments: a Tuple).
     /// `where_`: its location; `annot`: the path of its type, if given by
     /// an annotation; `applied_in`: the module of the function it is an
     /// argument of (`M.f C`).
-    Construct { name: Name, arg: Option<Box<Expr>>, where_: Option<Loc>, annot: Option<Path>, applied_in: Option<Name> },
+    Construct {
+        name: Name,
+        arg: Option<Box<Expr>>,
+        where_: Option<Loc>,
+        annot: Option<Path>,
+        applied_in: Option<Name>,
+    },
     Tuple(Vec<Expr>),
-    Variant { tag: Name, arg: Option<Box<Expr>> },
-    Record { fields: Vec<(Name, Expr)>, base: Option<Box<Expr>> },
-    Field { expr: Box<Expr>, name: Name, where_: Option<Loc> },
-    SetField { expr: Box<Expr>, name: Name, value: Box<Expr> },
+    Variant {
+        tag: Name,
+        arg: Option<Box<Expr>>,
+    },
+    Record {
+        fields: Vec<(Name, Expr)>,
+        base: Option<Box<Expr>>,
+    },
+    Field {
+        expr: Box<Expr>,
+        name: Name,
+        where_: Option<Loc>,
+    },
+    SetField {
+        expr: Box<Expr>,
+        name: Name,
+        value: Box<Expr>,
+    },
     Array(Vec<Expr>),
-    While { cond: Box<Expr>, body: Box<Expr> },
+    While {
+        cond: Box<Expr>,
+        body: Box<Expr>,
+    },
     /// `var` is None for `_`.
-    For { var: Option<Name>, start: Box<Expr>, stop: Box<Expr>, upward: bool, body: Box<Expr> },
+    For {
+        var: Option<Name>,
+        start: Box<Expr>,
+        stop: Box<Expr>,
+        upward: bool,
+        body: Box<Expr>,
+    },
     /// The location of the `assert` keyword, even inside parentheses.
-    Assert { cond: Box<Expr>, keyword_loc: Option<Loc> },
+    Assert {
+        cond: Box<Expr>,
+        keyword_loc: Option<Loc>,
+    },
     Lazy(Box<Expr>),
     /// `labels`, if some arguments are labelled: "" (unlabelled), "~l",
     /// "?l" for each.
-    Apply { func: Box<Expr>, args: Vec<Expr>, labels: Option<Vec<Name>> },
-    Fun { params: Vec<Param>, body: Box<Expr> },
-    Let { rec_: bool, bindings: Vec<Binding>, body: Box<Expr>, loc: Option<Loc> },
+    Apply {
+        func: Box<Expr>,
+        args: Vec<Expr>,
+        labels: Option<Vec<Name>>,
+    },
+    Fun {
+        params: Vec<Param>,
+        body: Box<Expr>,
+    },
+    Let {
+        rec_: bool,
+        bindings: Vec<Binding>,
+        body: Box<Expr>,
+        loc: Option<Loc>,
+    },
     /// The cases `| exception p -> e` are in `exn_cases`, with the pattern
     /// `p`.
-    Match { scrutinee: Box<Expr>, cases: Vec<Case>, loc: Option<Loc>, exn_cases: Option<Vec<Case>> },
-    Try { body: Box<Expr>, cases: Vec<Case> },
-    LetModule { name: Name, mexpr: Box<ModExpr>, body: Box<Expr> },
-    LetOpen { mexpr: Box<ModExpr>, body: Box<Expr> },
+    Match {
+        scrutinee: Box<Expr>,
+        cases: Vec<Case>,
+        loc: Option<Loc>,
+        exn_cases: Option<Vec<Case>>,
+    },
+    Try {
+        body: Box<Expr>,
+        cases: Vec<Case>,
+    },
+    LetModule {
+        name: Name,
+        mexpr: Box<ModExpr>,
+        body: Box<Expr>,
+    },
+    LetOpen {
+        mexpr: Box<ModExpr>,
+        body: Box<Expr>,
+    },
     Pack(Box<ModExpr>),
     /// `object val x1 = e1 ... end`: the values.
     Object(Vec<Expr>),
     ExtensionConstructor(Name),
-    AtomicLoc { expr: Box<Expr>, field: Name },
-    LetException { decl: ConstructorDecl, body: Box<Expr> },
-    If { cond: Box<Expr>, then_: Box<Expr>, else_: Option<Box<Expr>> },
+    AtomicLoc {
+        expr: Box<Expr>,
+        field: Name,
+    },
+    LetException {
+        decl: ConstructorDecl,
+        body: Box<Expr>,
+    },
+    If {
+        cond: Box<Expr>,
+        then_: Box<Expr>,
+        else_: Option<Box<Expr>>,
+    },
     Sequence(Box<Expr>, Box<Expr>),
 }
 
@@ -150,25 +223,46 @@ pub enum Siblings {
 pub enum PatDesc {
     PAny,
     /// `annot`: the path of its type, given by an annotation `(x : M.t)`.
-    PVar { name: Name, annot: Option<Path> },
+    PVar {
+        name: Name,
+        annot: Option<Path>,
+    },
     PConst(Constant),
     /// `'a'..'z'`: the codes
-    PRange { low: i64, high: i64 },
+    PRange {
+        low: i64,
+        high: i64,
+    },
     PTuple(Vec<Pat>),
     /// `where_`: where the constructor is (the pattern's loc is extended
     /// to its parentheses).
-    PConstruct { name: Name, arg: Option<Box<Pat>>, siblings: Siblings, annot: Option<Path>, where_: Option<Loc> },
-    PVariant { tag: Name, arg: Option<Box<Pat>> },
+    PConstruct {
+        name: Name,
+        arg: Option<Box<Pat>>,
+        siblings: Siblings,
+        annot: Option<Path>,
+        where_: Option<Loc>,
+    },
+    PVariant {
+        tag: Name,
+        arg: Option<Box<Pat>>,
+    },
     PRecord(Vec<(Name, Pat)>),
     PArray(Vec<Pat>),
     PLazy(Box<Pat>),
     PException(Box<Pat>),
     /// `(module M)`; None for `(module _)`
     PUnpack(Option<Name>),
-    PLocalOpen { mexpr: Box<ModExpr>, pat: Box<Pat> },
+    PLocalOpen {
+        mexpr: Box<ModExpr>,
+        pat: Box<Pat>,
+    },
     /// `#t`
     PType(Path),
-    PAlias { pat: Box<Pat>, name: Name },
+    PAlias {
+        pat: Box<Pat>,
+        name: Name,
+    },
     POr(Box<Pat>, Box<Pat>),
 }
 
@@ -244,10 +338,19 @@ pub enum ModExpr {
     MPath(Path),
     /// `param` is None for a generative functor `functor () -> body`.
     /// `functor (X : S) -> body`, `(_ : S)`; None for `()`.
-    MFunctor { param: Option<(Name, Box<ModType>)>, body: Box<ModExpr> },
+    MFunctor {
+        param: Option<(Name, Box<ModType>)>,
+        body: Box<ModExpr>,
+    },
     /// `arg` is None for `func()`
-    MApply { func: Box<ModExpr>, arg: Option<Box<ModExpr>> },
-    MConstraint { mexpr: Box<ModExpr>, mtype: Box<ModType> },
+    MApply {
+        func: Box<ModExpr>,
+        arg: Option<Box<ModExpr>>,
+    },
+    MConstraint {
+        mexpr: Box<ModExpr>,
+        mtype: Box<ModType>,
+    },
     MUnpack(Box<Expr>),
 }
 
@@ -258,9 +361,15 @@ pub enum ModType {
     /// `param` is None for `param_type -> result` and `() -> result` (then
     /// param_type is None too).
     /// As MFunctor; `S -> result` is `(_ : S) -> result`.
-    MTFunctor { param: Option<(Name, Box<ModType>)>, result: Box<ModType> },
+    MTFunctor {
+        param: Option<(Name, Box<ModType>)>,
+        result: Box<ModType>,
+    },
     /// `with module M := P` (the `with type` constraints are dropped): the M
-    MTWith { mtype: Box<ModType>, modules: Vec<Path> },
+    MTWith {
+        mtype: Box<ModType>,
+        modules: Vec<Path>,
+    },
     MTTypeOf(Box<ModExpr>),
     MTAlias(Path),
 }
@@ -281,14 +390,30 @@ pub enum SigItem {
 pub enum StrItem {
     SType(Vec<TypeDecl>),
     /// `exception C = Path`: alias is the existing constructor.
-    SException { decl: ConstructorDecl, alias: Option<Name> },
+    SException {
+        decl: ConstructorDecl,
+        alias: Option<Name>,
+    },
     /// `params`: (label, optional) of the parameters given by the type
-    SExternal { name: Name, params: Vec<(Name, bool)>, prim: Name },
-    SModule { name: Name, mexpr: ModExpr },
-    SModuleType { name: Name, mtype: Option<ModType> },
+    SExternal {
+        name: Name,
+        params: Vec<(Name, bool)>,
+        prim: Name,
+    },
+    SModule {
+        name: Name,
+        mexpr: ModExpr,
+    },
+    SModuleType {
+        name: Name,
+        mtype: Option<ModType>,
+    },
     SOpen(ModExpr),
     SInclude(ModExpr),
     STypeExtension(Vec<ConstructorDecl>),
-    SLet { rec_: bool, bindings: Vec<Binding> },
+    SLet {
+        rec_: bool,
+        bindings: Vec<Binding>,
+    },
     SEval(Expr),
 }

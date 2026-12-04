@@ -53,8 +53,8 @@ pub mod md5;
 pub mod mlvalues;
 pub mod obj;
 pub mod parsing;
-pub mod printf;
 pub mod prims;
+pub mod printf;
 pub mod str;
 pub mod stubs;
 pub mod sys;
@@ -62,8 +62,8 @@ pub mod sys;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use crate::runtime::fail::Res;
 use crate::runtime::alloc::Heap;
+use crate::runtime::fail::Res;
 use crate::runtime::io::Io;
 use crate::runtime::mlvalues::{Value, tag};
 
@@ -179,12 +179,22 @@ impl Runtime {
 /// The tables of the modules, as (name, primitive).
 fn tables() -> impl Iterator<Item = &'static (&'static str, Prim)> {
     use crate::runtime::{array, bigarray, io, lexing, md5, obj, parsing, prims, str, stubs, sys};
-    [str::PRIMITIVES, array::PRIMITIVES, io::PRIMITIVES, sys::PRIMITIVES, lexing::PRIMITIVES,
-     parsing::PRIMITIVES, md5::PRIMITIVES, bigarray::PRIMITIVES, prims::PRIMITIVES,
-     obj::PRIMITIVES, stubs::PRIMITIVES]
-        .into_iter()
-        .flatten()
-        .flat_map(|table| table.iter())
+    [
+        str::PRIMITIVES,
+        array::PRIMITIVES,
+        io::PRIMITIVES,
+        sys::PRIMITIVES,
+        lexing::PRIMITIVES,
+        parsing::PRIMITIVES,
+        md5::PRIMITIVES,
+        bigarray::PRIMITIVES,
+        prims::PRIMITIVES,
+        obj::PRIMITIVES,
+        stubs::PRIMITIVES,
+    ]
+    .into_iter()
+    .flatten()
+    .flat_map(|table| table.iter())
 }
 
 /// The primitive with this name.

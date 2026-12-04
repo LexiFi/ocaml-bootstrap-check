@@ -19,10 +19,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast::{Bytes, ConstructorDecl, FieldDecl, Name, Path, TypeDecl};
-use crate::runtime::hash::hash_variant;
 use crate::interp::{Interp, PREDEFINED, fatal};
 use crate::lexer::show;
 use crate::modules::{Module, resolve_module};
+use crate::runtime::hash::hash_variant;
 use crate::runtime::mlvalues::Value;
 
 // -- Keys and tables ---------------------------------------------------------------
@@ -270,7 +270,7 @@ pub fn module_path<N: AsRef<[u8]>>(env: &Rc<Env>, names: &[N]) -> Rc<Module> {
 /// The component `ns name` of a module: None if it has none.
 pub fn find_component(m: &Module, ns: Ns, name: &[u8]) -> Option<Entry> {
     let vars = m.vars()?; // (a functor)
-    
+
     vars.borrow().get(&key(ns, name)).cloned()
 }
 
@@ -316,7 +316,6 @@ pub fn join_path<N: AsRef<[u8]>>(names: &[N]) -> String {
     let parts: Vec<String> = names.iter().map(|n| show(n.as_ref())).collect();
     parts.join(".")
 }
-
 
 // -- Declarations: types, constructors, records ------------------------------------------
 
@@ -510,9 +509,11 @@ fn has_tag(t: &Rc<TypeInfo>, tag: Value, seen: &mut Vec<*const TypeInfo>) -> boo
     for p in &t.includes {
         let u = env_lookup_path(&t.env, Ns::Type, p).type_info();
         if let Some(u) = u
-            && !seen.contains(&Rc::as_ptr(&u)) && has_tag(&u, tag, seen) {
-                return true;
-            }
+            && !seen.contains(&Rc::as_ptr(&u))
+            && has_tag(&u, tag, seen)
+        {
+            return true;
+        }
     }
     seen.pop();
     false
@@ -589,10 +590,11 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
     // (the path of the types in their unit, e.g. "Compiler_pass.t")
     let mut prefix = Vec::new();
     if let Some(p) = path
-        && let Some(dot) = p.iter().position(|&c| c == b'.') {
-            prefix.extend_from_slice(&p[dot + 1..]);
-            prefix.push(b'.');
-        }
+        && let Some(dot) = p.iter().position(|&c| c == b'.')
+    {
+        prefix.extend_from_slice(&p[dot + 1..]);
+        prefix.push(b'.');
+    }
     // (types can be recursive: paths are looked up in the new env)
     let new = new_env(new_vars(Table::new()), Some(env.clone()));
     for decl in decls {

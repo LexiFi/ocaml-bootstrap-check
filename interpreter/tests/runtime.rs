@@ -2,12 +2,12 @@
 //! by the real OCaml (tests/oracle.ml), say what OCaml computes on the
 //! values marshalled in oracle.bin: hashes, comparisons, marshalling.
 
+use interpreter::runtime::alloc::Heap;
 use interpreter::runtime::compare;
+use interpreter::runtime::r#extern::{Flags, output_value_to_bytes};
 use interpreter::runtime::fail::Fail;
 use interpreter::runtime::hash;
-use interpreter::runtime::alloc::Heap;
 use interpreter::runtime::intern::input_val_from_bytes;
-use interpreter::runtime::r#extern::{Flags, output_value_to_bytes};
 use interpreter::runtime::mlvalues::{Value, closinfo, tag};
 
 mod common;

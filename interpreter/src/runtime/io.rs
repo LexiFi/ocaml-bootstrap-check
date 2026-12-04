@@ -11,12 +11,12 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsFd;
 
 use crate::runtime::custom::CustomOps;
+use crate::runtime::r#extern::{self, Flags};
 use crate::runtime::fail::errno::{self, EBADF, ECONNRESET, EINVAL, EOVERFLOW, EPIPE};
 use crate::runtime::fail::{Fail, Res, failwith};
 use crate::runtime::intern::{self, Reader};
-use crate::runtime::r#extern::{self, Flags};
-use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::Value;
+use crate::runtime::{Prim, Runtime};
 
 /// IO_BUFFER_SIZE
 pub const IO_BUFFER_SIZE: usize = 65536;
@@ -80,11 +80,7 @@ impl Io {
     }
 
     pub fn file(&mut self, fd: i64) -> io::Result<&mut File> {
-        usize::try_from(fd)
-            .ok()
-            .and_then(|i| self.fds.get_mut(i))
-            .and_then(Option::as_mut)
-            .ok_or(errno::error(EBADF))
+        usize::try_from(fd).ok().and_then(|i| self.fds.get_mut(i)).and_then(Option::as_mut).ok_or(errno::error(EBADF))
     }
 
     /// close(2)

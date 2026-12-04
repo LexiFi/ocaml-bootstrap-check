@@ -35,10 +35,10 @@
 #![deny(unsafe_code)] // but in runtime/ffi.rs: the C library's functions
 
 pub mod ast;
-pub mod driver;
 pub mod compile;
 pub mod deps;
 pub mod disambiguate;
+pub mod driver;
 pub mod env;
 pub mod eval;
 pub mod interp;

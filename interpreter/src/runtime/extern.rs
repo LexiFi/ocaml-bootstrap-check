@@ -8,8 +8,8 @@
 
 use std::collections::HashMap;
 
-use crate::runtime::fail::{Fail, Res, failwith, invalid_argument};
 use crate::runtime::alloc::Heap;
+use crate::runtime::fail::{Fail, Res, failwith, invalid_argument};
 use crate::runtime::mlvalues::{Value, closinfo, header, tag};
 
 // The codes of the format (runtime/caml/intext.h)
@@ -307,8 +307,8 @@ impl State<'_> {
                 if tag == tag::FORWARD {
                     let f = heap.field(v, 0);
                     // (FLAT_FLOAT_ARRAY: Double_tag too)
-                    let keep = f.is_block()
-                        && matches!(heap.tag(f), tag::FORWARD | tag::LAZY | tag::FORCING | tag::DOUBLE);
+                    let keep =
+                        f.is_block() && matches!(heap.tag(f), tag::FORWARD | tag::LAZY | tag::FORCING | tag::DOUBLE);
                     if !keep {
                         v = f;
                         continue 'write;
@@ -321,11 +321,12 @@ impl State<'_> {
                 }
                 // Already written?
                 if !self.flags.no_sharing
-                    && let Some(pos) = self.lookup_position(v) {
-                        // #4056: absolute references compress better
-                        self.extern_shared_reference(self.obj_counter - pos);
-                        break 'next_item;
-                    }
+                    && let Some(pos) = self.lookup_position(v)
+                {
+                    // #4056: absolute references compress better
+                    self.extern_shared_reference(self.obj_counter - pos);
+                    break 'next_item;
+                }
                 // The contents of the object
                 match tag {
                     tag::STRING => {
@@ -420,15 +421,8 @@ impl State<'_> {
 
 /// The header and the data of the marshalled v (extern_value).
 pub fn extern_value(heap: &Heap, v: Value, flags: Flags) -> Res<(Vec<u8>, Vec<u8>)> {
-    let mut s = State {
-        heap,
-        flags,
-        obj_counter: 0,
-        size_32: 0,
-        size_64: 0,
-        positions: HashMap::new(),
-        out: Vec::new(),
-    };
+    let mut s =
+        State { heap, flags, obj_counter: 0, size_32: 0, size_64: 0, positions: HashMap::new(), out: Vec::new() };
     s.extern_rec(v)?;
     let res_len = s.out.len() as u64;
     let mut header = Vec::with_capacity(32);

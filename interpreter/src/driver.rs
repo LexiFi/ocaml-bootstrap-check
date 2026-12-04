@@ -25,10 +25,10 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::deps::free_module_names;
 use crate::env::*;
-use crate::runtime::fail::{Fail, Res};
 use crate::interp::*;
 use crate::modules::*;
 use crate::parser::{ParseError, parse_implementation, parse_interface};
+use crate::runtime::fail::{Fail, Res};
 use crate::runtime::mlvalues::Value;
 
 /// A source file: its path and text.
@@ -93,7 +93,6 @@ pub struct Parsed {
 fn parse_error(e: ParseError) -> ! {
     fatal(e.0)
 }
-
 
 // -- The standard library ------------------------------------------------------------------
 
@@ -232,7 +231,12 @@ impl Stdlib {
         for line in lines(&s.text) {
             let w = words(line);
             let ident = |x: &[u8]| !x.is_empty() && x.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
-            if w.len() == 4 && w[0] == b"module" && w[2] == b"=" && ident(w[1]) && ident(w[3]) && w[3].starts_with(b"Stdlib__")
+            if w.len() == 4
+                && w[0] == b"module"
+                && w[2] == b"="
+                && ident(w[1])
+                && ident(w[3])
+                && w[3].starts_with(b"Stdlib__")
             {
                 aliases.insert(Bytes::from(w[1]), Bytes::from(w[3]));
             }
@@ -364,10 +368,11 @@ impl Interp {
         }
         let placeholder = units.borrow().get(&k).and_then(|e| e.module());
         if let Some(placeholder) = placeholder
-            && placeholder.is_lazy() {
-                // (see declare_interfaces) for whoever has it already
-                placeholder.resolve_to(m.clone());
-            }
+            && placeholder.is_lazy()
+        {
+            // (see declare_interfaces) for whoever has it already
+            placeholder.resolve_to(m.clone());
+        }
         units.borrow_mut().set(k, Entry::Module(m.clone()));
         let component = |n: &[u8]| match lookup_component(&m, Ns::Value, n) {
             Entry::Value(v) => v,

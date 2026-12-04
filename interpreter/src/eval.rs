@@ -4,14 +4,14 @@
 use std::rc::Rc;
 
 use crate::ast::*;
+use crate::compile::*;
 use crate::disambiguate::*;
 use crate::env::*;
-use crate::runtime::fail::{Fail, Res};
-use crate::compile::*;
 use crate::interp::*;
 use crate::modules::Module;
-use crate::translprim::Special;
+use crate::runtime::fail::{Fail, Res};
 use crate::runtime::mlvalues::{Value, tag};
+use crate::translprim::Special;
 
 // -- Running ----------------------------------------------------------------------------------
 
@@ -106,11 +106,7 @@ impl Interp {
 
     #[inline]
     fn get(&self, f: usize, g: Getter) -> Value {
-        if g.captured {
-            self.rt.heap.field(self.stack[f], CLOSURE_FIELDS + g.index)
-        } else {
-            self.stack[f + g.index]
-        }
+        if g.captured { self.rt.heap.field(self.stack[f], CLOSURE_FIELDS + g.index) } else { self.stack[f + g.index] }
     }
 
     fn get_env(&self, f: usize, g: Getter) -> Rc<Env> {
@@ -489,7 +485,9 @@ impl Interp {
     fn apply_values(&mut self, g: Value, values: &[Value], tail: bool) -> Res<Value> {
         if self.is_function(g) {
             match &self.functions[self.closure_function(g)] {
-                Function::Prim(p) if p.arity == values.len() && self.field(g, CLOSURE_FIELDS + 1) == Value::of_int(0) => {
+                Function::Prim(p)
+                    if p.arity == values.len() && self.field(g, CLOSURE_FIELDS + 1) == Value::of_int(0) =>
+                {
                     let p = p.clone();
                     return self.call_prim(&p, values);
                 }
@@ -570,8 +568,7 @@ impl Interp {
             }
             Code::LazyVar(x) => {
                 let v = self.run(x, f)?;
-                if self.is_float(v)
-                    || (v.is_block() && matches!(self.tag(v), tag::LAZY | tag::FORWARD | tag::FORCING))
+                if self.is_float(v) || (v.is_block() && matches!(self.tag(v), tag::LAZY | tag::FORWARD | tag::FORCING))
                 {
                     return Ok(self.make_block(tag::FORWARD, &[v]));
                 }
@@ -685,9 +682,10 @@ impl Interp {
     fn run_var_env(&mut self, c: &VarCode, f: usize) -> Res<Value> {
         let env_v = self.get(f, c.env);
         if let Some((e, v)) = c.last.get()
-            && e == env_v {
-                return self.used(v);
-            }
+            && e == env_v
+        {
+            return self.used(v);
+        }
         let env = self.value_env(env_v).clone();
         let entry = match &c.path {
             Some(path) => lookup_component(&module_path(&env, path), Ns::Value, &c.name),
@@ -741,25 +739,26 @@ impl Interp {
     fn run_special(&mut self, c: &ApplyCode, f: usize) -> Res<Value> {
         let g = self.run(&c.func, f)?;
         if let Some(p) = self.prim_of(g)
-            && self.field(g, CLOSURE_FIELDS + 1) == Value::of_int(0) {
-                if p.special == Special::SeqAnd || p.special == Special::SeqOr {
-                    let is_and = p.special == Special::SeqAnd;
-                    if (self.run(&c.args[0], f)? != Value::FALSE) != is_and {
-                        return Ok(Value::of_bool(!is_and));
-                    }
-                    return self.run(c.a1_tail.as_ref().unwrap_or(&c.args[1]), f);
+            && self.field(g, CLOSURE_FIELDS + 1) == Value::of_int(0)
+        {
+            if p.special == Special::SeqAnd || p.special == Special::SeqOr {
+                let is_and = p.special == Special::SeqAnd;
+                if (self.run(&c.args[0], f)? != Value::FALSE) != is_and {
+                    return Ok(Value::of_bool(!is_and));
                 }
-                if c.revapply != Special::Ordinary && p.special == c.revapply {
-                    let (x, h) = if p.special == Special::RevApply {
-                        let x = self.run(&c.args[0], f)?;
-                        (x, self.run(&c.args[1], f)?)
-                    } else {
-                        let x = self.run(&c.args[1], f)?;
-                        (x, self.run(&c.args[0], f)?)
-                    };
-                    return self.apply_values(h, &[x], c.tail);
-                }
+                return self.run(c.a1_tail.as_ref().unwrap_or(&c.args[1]), f);
             }
+            if c.revapply != Special::Ordinary && p.special == c.revapply {
+                let (x, h) = if p.special == Special::RevApply {
+                    let x = self.run(&c.args[0], f)?;
+                    (x, self.run(&c.args[1], f)?)
+                } else {
+                    let x = self.run(&c.args[1], f)?;
+                    (x, self.run(&c.args[0], f)?)
+                };
+                return self.apply_values(h, &[x], c.tail);
+            }
+        }
         // Not one of those primitives: an ordinary application (the
         // arguments right to left; the function, a variable, was looked up
         // first, which has no effect)
@@ -1095,12 +1094,15 @@ impl Interp {
         let is_block = self.is_block(b);
         let mut record = if is_block { self.record_type_of(b) } else { None };
         if let Some(rt) = &record
-            && !r.names.iter().all(|n| rt.has_field(short_name(n))) {
-                record = None;
-            }
+            && !r.names.iter().all(|n| rt.has_field(short_name(n)))
+        {
+            record = None;
+        }
         let record = match record {
             Some(rt) => rt,
-            None => self.names.record_type(&env, &r.names, false, if is_block { self.block_size(b) as i64 } else { -1 }),
+            None => {
+                self.names.record_type(&env, &r.names, false, if is_block { self.block_size(b) as i64 } else { -1 })
+            }
         };
         self.build_record(&r.build, f, &record, 0, Some(b))
     }
@@ -1120,9 +1122,10 @@ impl Interp {
 
     fn annotated_position(&self, c: &FieldCode, env_v: Value) -> Option<usize> {
         if let Some((e, p)) = c.annotated.get()
-            && e == env_v {
-                return p;
-            }
+            && e == env_v
+        {
+            return p;
+        }
         let env = self.value_env(env_v);
         let mut position = None;
         if let Some(Entry::Type(t)) = env_find_path(env, Ns::Type, c.annot.as_ref().unwrap()) {
@@ -1140,15 +1143,17 @@ impl Interp {
         let size = if self.is_block(r) { self.block_size(r) as i64 } else { -1 };
         if size >= 0 {
             if let Some(rt) = self.record_type_of(r)
-                && let Some(&p) = rt.positions.get(&c.short) {
-                    return Ok(self.get_field(r, p));
-                }
+                && let Some(&p) = rt.positions.get(&c.short)
+            {
+                return Ok(self.get_field(r, p));
+            }
             if c.annot.is_some() {
                 let env_v = self.get(f, c.env);
                 if let Some(p) = self.annotated_position(c, env_v)
-                    && (p as i64) < size {
-                        return Ok(self.get_field(r, p));
-                    }
+                    && (p as i64) < size
+                {
+                    return Ok(self.get_field(r, p));
+                }
             }
         }
         let env = self.get_env(f, c.env);
@@ -1457,9 +1462,7 @@ impl Interp {
         if let Some(&v) = self.caches.formats.get(&s.0) {
             return Ok(v);
         }
-        let Some(fmt_ebb_of_string) = self.fmt_ebb_of_string else {
-            fatal("format string without CamlinternalFormat")
-        };
+        let Some(fmt_ebb_of_string) = self.fmt_ebb_of_string else { fatal("format string without CamlinternalFormat") };
         // fmt_ebb_of_string ~legacy_behavior:false s (-strict-formats is the
         // default), which returns Fmt_EBB fmt
         let no = self.make_block(0, &[Value::FALSE]);
@@ -1564,7 +1567,14 @@ impl Interp {
 
     /// Match the fields of a record pattern against a block of the given
     /// record type. A constructor there has the type of the field.
-    fn match_record(&mut self, fields: &[FieldMatcher], v: Value, f: usize, env: &Rc<Env>, record: &RecordType) -> Res<bool> {
+    fn match_record(
+        &mut self,
+        fields: &[FieldMatcher],
+        v: Value,
+        f: usize,
+        env: &Rc<Env>,
+        record: &RecordType,
+    ) -> Res<bool> {
         for fm in fields {
             let x = if record.unboxed { v } else { self.get_field(v, record.index(&fm.name)) };
             let t = if fm.typed { record.field_type(&fm.name) } else { None };
@@ -1587,18 +1597,22 @@ impl Interp {
         let has_fields = |rt: &RecordType| r.names.iter().all(|n| rt.has_field(short_name(n)));
         if size >= 0
             && let Some(rt) = self.record_type_of(v)
-                && has_fields(&rt) {
-                    return self.match_record(&r.fields, v, f, env, &rt);
-                }
+            && has_fields(&rt)
+        {
+            return self.match_record(&r.fields, v, f, env, &rt);
+        }
         // The type of the value, if known (`C {f = ...}`, from the declared
         // type of the argument of C), e.g. Val_prim {prim_name = ...} in
         // 5.6's typecore.ml, where another record with a prim_name field,
         // and as many fields, is in scope (Typedtree.primitive_description)
         if let Some(rt) = t.and_then(|t| t.record.get())
-            && size >= 0 && has_fields(rt) && (rt.unboxed || rt.size() as i64 == size) {
-                let rt = rt.clone();
-                return self.match_record(&r.fields, v, f, env, &rt);
-            }
+            && size >= 0
+            && has_fields(rt)
+            && (rt.unboxed || rt.size() as i64 == size)
+        {
+            let rt = rt.clone();
+            return self.match_record(&r.fields, v, f, env, &rt);
+        }
         let rt = self.names.record_type(env, &r.names, false, size);
         self.match_record(&r.fields, v, f, env, &rt)
     }
@@ -1618,9 +1632,10 @@ impl Interp {
             }
         } else if hint.is_none()
             && let Some(t) = t
-                && t.n_constructors() > 0 {
-                    hint = Some(constructor_names(t));
-                }
+            && t.n_constructors() > 0
+        {
+            hint = Some(constructor_names(t));
+        }
         let c = self.names.node_constructor(&m.resolved, hint.as_ref(), env, m.where_.as_ref());
         let mut v = v;
         if self.is_string(v) && &*c.name == b"Format" && c.arity == 2 {

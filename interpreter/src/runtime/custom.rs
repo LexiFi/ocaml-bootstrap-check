@@ -3,9 +3,9 @@
 //! CustomOps, and the operations are its methods. Those of Int32, Int64
 //! and Nativeint are runtime/ints.c's, those of channels io.c's.
 
+use crate::runtime::alloc::Heap;
 use crate::runtime::compare::cmp;
 use crate::runtime::fail::{Res, failwith};
-use crate::runtime::alloc::Heap;
 use crate::runtime::intern::Reader;
 use crate::runtime::mlvalues::Value;
 

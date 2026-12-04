@@ -4,9 +4,9 @@
 
 use crate::runtime::alloc::Heap;
 use crate::runtime::fail::{Fail, Res, failwith};
-use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::Value;
-use crate::runtime::{compare, floats, hash, ints, intern, printf, r#extern};
+use crate::runtime::{Prim, Runtime};
+use crate::runtime::{compare, r#extern, floats, hash, intern, ints, printf};
 
 fn bool(b: bool) -> Res<Value> {
     Ok(Value::of_bool(b))
@@ -90,12 +90,24 @@ const INTS: &[(&str, Prim)] = &[
 ];
 
 /// An operation on a boxed integer (read by `get`, boxed by `copy`).
-fn unop<T>(rt: &mut Runtime, x: Value, get: fn(&Heap, Value) -> T, copy: fn(&mut Heap, T) -> Value, f: impl Fn(T) -> T) -> Res<Value> {
+fn unop<T>(
+    rt: &mut Runtime,
+    x: Value,
+    get: fn(&Heap, Value) -> T,
+    copy: fn(&mut Heap, T) -> Value,
+    f: impl Fn(T) -> T,
+) -> Res<Value> {
     let r = f(get(&rt.heap, x));
     Ok(copy(&mut rt.heap, r))
 }
 
-fn binop<T>(rt: &mut Runtime, a: &[Value], get: fn(&Heap, Value) -> T, copy: fn(&mut Heap, T) -> Value, f: impl Fn(T, T) -> Res<T>) -> Res<Value> {
+fn binop<T>(
+    rt: &mut Runtime,
+    a: &[Value],
+    get: fn(&Heap, Value) -> T,
+    copy: fn(&mut Heap, T) -> Value,
+    f: impl Fn(T, T) -> Res<T>,
+) -> Res<Value> {
     let r = f(get(&rt.heap, a[0]), get(&rt.heap, a[1]))?;
     Ok(copy(&mut rt.heap, r))
 }
@@ -109,8 +121,12 @@ macro_rules! boxed_int {
             (concat!($p, "_add"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_add(y)))),
             (concat!($p, "_sub"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_sub(y)))),
             (concat!($p, "_mul"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_mul(y)))),
-            (concat!($p, "_div"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_div(divisor(y)?)))),
-            (concat!($p, "_mod"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_rem(divisor(y)?)))),
+            (concat!($p, "_div"), |rt, a| {
+                binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_div(divisor(y)?)))
+            }),
+            (concat!($p, "_mod"), |rt, a| {
+                binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x.wrapping_rem(divisor(y)?)))
+            }),
             (concat!($p, "_and"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x & y))),
             (concat!($p, "_or"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x | y))),
             (concat!($p, "_xor"), |rt, a| binop(rt, a, Heap::$get, Heap::$copy, |x: $t, y| Ok(x ^ y))),
@@ -161,16 +177,41 @@ impl Unsigned for i64 {
     type U = u64;
 }
 
-boxed_int!(INT32, "caml_int32", i32, int32_val, copy_int32, ints::int32_of_float, ints::int32_format, ints::int32_of_string);
-boxed_int!(INT64, "caml_int64", i64, int64_val, copy_int64, ints::int64_of_float, ints::int64_format, ints::int64_of_string);
-boxed_int!(NATIVEINT, "caml_nativeint", i64, nativeint_val, copy_nativeint, ints::int64_of_float, ints::nativeint_format, ints::nativeint_of_string);
+boxed_int!(
+    INT32,
+    "caml_int32",
+    i32,
+    int32_val,
+    copy_int32,
+    ints::int32_of_float,
+    ints::int32_format,
+    ints::int32_of_string
+);
+boxed_int!(
+    INT64,
+    "caml_int64",
+    i64,
+    int64_val,
+    copy_int64,
+    ints::int64_of_float,
+    ints::int64_format,
+    ints::int64_of_string
+);
+boxed_int!(
+    NATIVEINT,
+    "caml_nativeint",
+    i64,
+    nativeint_val,
+    copy_nativeint,
+    ints::int64_of_float,
+    ints::nativeint_format,
+    ints::nativeint_of_string
+);
 
-const INT_CONVERSIONS: &[(&str, Prim)] = &[
-    ("caml_int64_float_of_bits", |rt, a| {
-        let d = f64::from_bits(rt.heap.int64_val(a[0]) as u64);
-        Ok(rt.box_double(d))
-    }),
-];
+const INT_CONVERSIONS: &[(&str, Prim)] = &[("caml_int64_float_of_bits", |rt, a| {
+    let d = f64::from_bits(rt.heap.int64_val(a[0]) as u64);
+    Ok(rt.box_double(d))
+})];
 
 // -- Floats ---------------------------------------------------------------------------
 
@@ -234,5 +275,4 @@ const FLOATS: &[(&str, Prim)] = &[
     float1!("caml_round_float", f64::round),
 ];
 
-pub const PRIMITIVES: &[&[(&str, Prim)]] =
-    &[COMPARE, MARSHAL, INTS, INT32, INT64, NATIVEINT, INT_CONVERSIONS, FLOATS];
+pub const PRIMITIVES: &[&[(&str, Prim)]] = &[COMPARE, MARSHAL, INTS, INT32, INT64, NATIVEINT, INT_CONVERSIONS, FLOATS];

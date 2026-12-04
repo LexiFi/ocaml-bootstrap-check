@@ -10,14 +10,14 @@
 //! holds its elements: blocks don't move, and are never freed) and the
 //! byte offset of its own elements there.
 
+use crate::runtime::alloc::{Heap, load_le, store_le};
 use crate::runtime::compare::cmp;
 use crate::runtime::custom::CustomOps;
 use crate::runtime::fail::{Res, bound_error, failwith, invalid_argument};
 use crate::runtime::floats::float_compare;
 use crate::runtime::hash;
-use crate::runtime::alloc::{Heap, load_le, store_le};
-use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::Value;
+use crate::runtime::{Prim, Runtime};
 
 pub const MAX_NUM_DIMS: usize = 16;
 
@@ -57,9 +57,8 @@ fn word(d: &[u8], i: usize) -> u64 {
 /// dimensions, dimensions, and then (`extra`) the base and offset of a
 /// subarray.
 fn write_header(d: &mut [u8], flags: u64, dims: &[usize], extra: &[u64]) {
-    let words = [flags, dims.len() as u64].into_iter()
-        .chain(dims.iter().map(|&x| x as u64))
-        .chain(extra.iter().copied());
+    let words =
+        [flags, dims.len() as u64].into_iter().chain(dims.iter().map(|&x| x as u64)).chain(extra.iter().copied());
     for (i, w) in words.enumerate() {
         store_le(&mut d[8 * i..8 * i + 8], w);
     }

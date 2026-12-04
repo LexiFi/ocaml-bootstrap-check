@@ -1,8 +1,8 @@
 //! Obj and lazy values (runtime/obj.c).
 
 use crate::runtime::fail::{Res, invalid_argument};
-use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::{Value, closinfo, tag};
+use crate::runtime::{Prim, Runtime};
 
 /// obj_tag: the tag of a block, 1000 for an integer.
 pub fn obj_tag(rt: &Runtime, v: Value) -> i64 {

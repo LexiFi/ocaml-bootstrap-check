@@ -4,8 +4,8 @@
 //! runtime events, named values, zstd.
 
 use crate::runtime::fail::Res;
-use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::Value;
+use crate::runtime::{Prim, Runtime};
 
 fn falsity(_: &mut Runtime, _: &[Value]) -> Res<Value> {
     Ok(Value::FALSE)
@@ -60,9 +60,7 @@ const BACKTRACE: &[(&str, Prim)] = &[
     ("caml_get_continuation_callstack", empty_array),
 ];
 
-const EVENTS: &[(&str, Prim)] = &[
-    ("caml_ml_runtime_events_are_active", falsity),
-];
+const EVENTS: &[(&str, Prim)] = &[("caml_ml_runtime_events_are_active", falsity)];
 
 const MISC: &[(&str, Prim)] = &[
     ("caml_register_named_value", |rt, a| {

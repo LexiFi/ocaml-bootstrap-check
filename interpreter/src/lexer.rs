@@ -250,13 +250,7 @@ struct Lexer<'a> {
 
 impl<'a> Lexer<'a> {
     fn error_at<T>(&self, pos: usize, message: String) -> Res<T> {
-        Err(LexError(format!(
-            "{}:{}:{}: {}",
-            show(&self.file),
-            self.line,
-            pos as i64 - self.bol as i64,
-            message
-        )))
+        Err(LexError(format!("{}:{}:{}: {}", show(&self.file), self.line, pos as i64 - self.bol as i64, message)))
     }
 
     /// The byte at `pos`, or 0 at the end of the text.
@@ -1140,9 +1134,7 @@ fn is_capitalized(name: &[u8]) -> bool {
     }
     match valid_utf8_first(name) {
         None => false,
-        Some(cp) => {
-            ((0xc0..=0xde).contains(&cp) && cp != 0xd7) || [0x160, 0x17d, 0x152, 0x178, 0x1e9e].contains(&cp)
-        }
+        Some(cp) => ((0xc0..=0xde).contains(&cp) && cp != 0xd7) || [0x160, 0x17d, 0x152, 0x178, 0x1e9e].contains(&cp),
     }
 }
 

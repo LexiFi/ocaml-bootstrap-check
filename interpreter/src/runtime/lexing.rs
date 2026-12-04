@@ -3,8 +3,8 @@
 //! integers.
 
 use crate::runtime::fail::{Res, failwith};
-use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::Value;
+use crate::runtime::{Prim, Runtime};
 
 /// The fields of Lexing.lexbuf.
 mod lexbuf {

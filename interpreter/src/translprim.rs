@@ -16,12 +16,12 @@
 use std::rc::Rc;
 
 use crate::ast::Name;
-use crate::runtime::fail::{Fail, Res, bound_error};
 use crate::interp::{CLOSURE_FIELDS, Function, Interp, Predefined, fatal};
 use crate::lexer::show;
+use crate::runtime::fail::{Fail, Res, bound_error};
 use crate::runtime::ints::int_of_float;
-use crate::runtime::{Prim, primitive};
 use crate::runtime::mlvalues::{Value, tag};
+use crate::runtime::{Prim, primitive};
 
 /// The primitives the evaluator treats specially when fully applied (see
 /// compile.rs, compile_apply).
@@ -230,7 +230,13 @@ fn translated(name: &[u8]) -> Option<(usize, Impl)> {
         b"%field0" => (1, Here(|it, a| Ok(it.get_field(a[0], 0)))),
         b"%field1" => (1, Here(|it, a| Ok(it.get_field(a[0], 1)))),
         b"%makemutable" => (1, Here(|it, a| Ok(it.make_block(0, &a[..1])))),
-        b"%setfield0" => (2, Here(|it, a| { it.set_field(a[0], 0, a[1]); Ok(Value::UNIT) })),
+        b"%setfield0" => (
+            2,
+            Here(|it, a| {
+                it.set_field(a[0], 0, a[1]);
+                Ok(Value::UNIT)
+            }),
+        ),
         b"%incr" => (1, Here(|it, a| incr_by(it, a[0], 1))),
         b"%decr" => (1, Here(|it, a| incr_by(it, a[0], -1))),
         b"%obj_is_int" => (1, Here(|_, a| Ok(Value::of_bool(a[0].is_int())))),
@@ -246,9 +252,7 @@ fn translated(name: &[u8]) -> Option<(usize, Impl)> {
         b"%floatarray_safe_get" => (2, Runtime("caml_floatarray_get")),
         b"%floatarray_safe_set" => (3, Runtime("caml_floatarray_set")),
         // Strings and bytes
-        b"%string_length" | b"%bytes_length" => {
-            (1, Here(|it, a| of_int(it.rt.heap.string_length(a[0]) as i64)))
-        }
+        b"%string_length" | b"%bytes_length" => (1, Here(|it, a| of_int(it.rt.heap.string_length(a[0]) as i64))),
         b"%string_safe_get" => (2, Runtime("caml_string_get")),
         b"%string_unsafe_get" | b"%bytes_unsafe_get" => (2, Here(string_unsafe_get)),
         b"%bytes_safe_get" => (2, Runtime("caml_bytes_get")),
@@ -294,13 +298,43 @@ fn translated(name: &[u8]) -> Option<(usize, Impl)> {
         b"%atomic_exchange" => (2, Here(|it, a| atomic_exchange_at(it, a[0], 0, a[1]))),
         b"%atomic_cas" => (3, Here(|it, a| atomic_cas_at(it, a[0], 0, a[1], a[2]))),
         b"%atomic_fetch_add" => (2, Here(|it, a| atomic_fetch_add_at(it, a[0], 0, a[1]))),
-        b"%atomic_load_loc" => (1, Here(|it, a| { let (b, i) = loc(it, a[0]); Ok(it.field(b, i)) })),
-        b"%atomic_exchange_loc" => (2, Here(|it, a| { let (b, i) = loc(it, a[0]); atomic_exchange_at(it, b, i, a[1]) })),
-        b"%atomic_cas_loc" => (3, Here(|it, a| { let (b, i) = loc(it, a[0]); atomic_cas_at(it, b, i, a[1], a[2]) })),
-        b"%atomic_fetch_add_loc" => (2, Here(|it, a| { let (b, i) = loc(it, a[0]); atomic_fetch_add_at(it, b, i, a[1]) })),
+        b"%atomic_load_loc" => (
+            1,
+            Here(|it, a| {
+                let (b, i) = loc(it, a[0]);
+                Ok(it.field(b, i))
+            }),
+        ),
+        b"%atomic_exchange_loc" => (
+            2,
+            Here(|it, a| {
+                let (b, i) = loc(it, a[0]);
+                atomic_exchange_at(it, b, i, a[1])
+            }),
+        ),
+        b"%atomic_cas_loc" => (
+            3,
+            Here(|it, a| {
+                let (b, i) = loc(it, a[0]);
+                atomic_cas_at(it, b, i, a[1], a[2])
+            }),
+        ),
+        b"%atomic_fetch_add_loc" => (
+            2,
+            Here(|it, a| {
+                let (b, i) = loc(it, a[0]);
+                atomic_fetch_add_at(it, b, i, a[1])
+            }),
+        ),
         // (OCaml >= 5.6: Atomic.Array; the location of a.(i))
         b"%atomic_unsafe_index" => (2, Here(|it, a| Ok(it.make_block(0, &a[..2])))),
-        b"%check_array_bound" => (2, Here(|it, a| { check_index(it.block_size(a[0]), a[1])?; Ok(Value::UNIT) })),
+        b"%check_array_bound" => (
+            2,
+            Here(|it, a| {
+                check_index(it.block_size(a[0]), a[1])?;
+                Ok(Value::UNIT)
+            }),
+        ),
         b"%dls_get" => (1, Runtime("caml_domain_dls_get")),
         b"%poll" => (1, Here(|_, _| Ok(Value::UNIT))),
         // The system (a 64-bit Unix, bytecode)

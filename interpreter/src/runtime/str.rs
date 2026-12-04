@@ -2,10 +2,10 @@
 //! OCaml code that calls the blits and fills; here an out-of-bounds index
 //! panics, where the C would write anywhere.)
 
-use crate::runtime::fail::{Res, bound_error, invalid_argument};
-use crate::runtime::{Prim, Runtime};
 use crate::runtime::alloc::{load_le, store_le};
+use crate::runtime::fail::{Res, bound_error, invalid_argument};
 use crate::runtime::mlvalues::{Value, header};
+use crate::runtime::{Prim, Runtime};
 
 /// The index of `width` bytes at index i of s, if they are in s.
 fn index(rt: &Runtime, s: Value, i: Value, width: usize) -> Res<usize> {

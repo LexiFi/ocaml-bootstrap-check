@@ -57,10 +57,10 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::disambiguate::*;
 use crate::env::*;
-use crate::runtime::hash::hash_variant;
 use crate::interp::*;
-use crate::translprim::Special;
+use crate::runtime::hash::hash_variant;
 use crate::runtime::mlvalues::{Value, tag};
+use crate::translprim::Special;
 
 pub(crate) const NONE: Value = Value::of_int(0);
 
@@ -104,7 +104,10 @@ impl Shared {
 pub enum Static {
     Const,
     /// A constructor or polymorphic variant (constant without argument)
-    Construct { no_arg: bool, shared: Rc<Shared> },
+    Construct {
+        no_arg: bool,
+        shared: Rc<Shared>,
+    },
     Shared(Rc<Shared>),
     Never,
 }
@@ -737,7 +740,11 @@ impl Interp {
     }
 
     fn resolved_of<T>(&mut self, node: &T, name: &Name, arity: i64, applied_in: Option<&Name>) -> Rc<Resolved> {
-        self.caches.resolutions.entry(addr(node)).or_insert_with(|| Rc::new(Resolved::new(name, arity, applied_in))).clone()
+        self.caches
+            .resolutions
+            .entry(addr(node))
+            .or_insert_with(|| Rc::new(Resolved::new(name, arity, applied_in)))
+            .clone()
     }
 
     /// How to tell whether the value of e is a constant.
@@ -793,14 +800,19 @@ impl Interp {
                 Some(a) => self.binds_variables(a),
                 None => false,
             },
-            Expr::Tuple(items) | Expr::Array(items) | Expr::Object(items) => items.iter().any(|x| self.binds_variables(x)),
+            Expr::Tuple(items) | Expr::Array(items) | Expr::Object(items) => {
+                items.iter().any(|x| self.binds_variables(x))
+            }
             Expr::Record { fields, base } => {
-                fields.iter().any(|(_, x)| self.binds_variables(x)) || base.as_deref().is_some_and(|b| self.binds_variables(b))
+                fields.iter().any(|(_, x)| self.binds_variables(x))
+                    || base.as_deref().is_some_and(|b| self.binds_variables(b))
             }
             Expr::Field { expr, .. } | Expr::AtomicLoc { expr, .. } => self.binds_variables(expr),
             Expr::SetField { expr, value, .. } => self.binds_variables(expr) || self.binds_variables(value),
             Expr::Assert { cond, .. } => self.binds_variables(cond),
-            Expr::Apply { func, args, .. } => self.binds_variables(func) || args.iter().any(|x| self.binds_variables(x)),
+            Expr::Apply { func, args, .. } => {
+                self.binds_variables(func) || args.iter().any(|x| self.binds_variables(x))
+            }
             Expr::If { cond, then_, else_ } => {
                 self.binds_variables(cond)
                     || self.binds_variables(then_)
@@ -834,8 +846,13 @@ impl Interp {
             }
             Expr::Match { scrutinee, cases, loc, exn_cases } => {
                 let compiled = self.compile_cases(cases, sc, tail);
-                let mut m =
-                    MatchCode { scrutinee: None, items: Vec::new(), cases: compiled, exn_cases: None, loc: loc.clone() };
+                let mut m = MatchCode {
+                    scrutinee: None,
+                    items: Vec::new(),
+                    cases: compiled,
+                    exn_cases: None,
+                    loc: loc.clone(),
+                };
                 if let Some(exn_cases) = exn_cases {
                     m.scrutinee = Some(self.compile(scrutinee, sc, false));
                     m.exn_cases = Some(self.compile_cases(exn_cases, sc, tail));
@@ -914,7 +931,9 @@ impl Interp {
                 let body = self.compile(body, &inner, false);
                 Code::For(Box::new(ForCode { start, stop, upward: *upward, body, slot }))
             }
-            Expr::Assert { cond, keyword_loc } => Code::Assert(Box::new(self.compile(cond, sc, false)), keyword_loc.clone()),
+            Expr::Assert { cond, keyword_loc } => {
+                Code::Assert(Box::new(self.compile(cond, sc, false)), keyword_loc.clone())
+            }
             Expr::Lazy(x) => self.compile_lazy(x, sc),
             Expr::Try { body, cases } => {
                 let body = self.compile(body, sc, false);
@@ -934,7 +953,12 @@ impl Interp {
         }
     }
 
-    fn new_funcode(&mut self, params: Vec<&'static Param>, body: &'static Expr, sc: &Rc<Scope>) -> (usize, Rc<FunCode>) {
+    fn new_funcode(
+        &mut self,
+        params: Vec<&'static Param>,
+        body: &'static Expr,
+        sc: &Rc<Scope>,
+    ) -> (usize, Rc<FunCode>) {
         let labelled = params.iter().any(|p| !p.label.is_empty());
         let simple = params.iter().all(|p| matches!(p.pat.desc, PatDesc::PVar { .. }) && p.default.is_none());
         let outer = sc.frame.clone();
@@ -1021,20 +1045,22 @@ impl Interp {
             return Code::Labelled(Box::new(c));
         }
         if let Expr::Var { name, .. } = func
-            && args.len() == 2 && is_special_name(name) {
-                // (compiled again in tail position only if needed: compiling
-                // it twice at every level of e1 && e2 && ... would be
-                // exponential)
-                if tail {
-                    c.a1_tail = Some(self.compile(&args[1], sc, true));
-                }
-                c.revapply = match &**name {
-                    b"|>" => Special::RevApply,
-                    b"@@" => Special::Apply,
-                    _ => Special::Ordinary,
-                };
-                return Code::Special(Box::new(c));
+            && args.len() == 2
+            && is_special_name(name)
+        {
+            // (compiled again in tail position only if needed: compiling
+            // it twice at every level of e1 && e2 && ... would be
+            // exponential)
+            if tail {
+                c.a1_tail = Some(self.compile(&args[1], sc, true));
             }
+            c.revapply = match &**name {
+                b"|>" => Special::RevApply,
+                b"@@" => Special::Apply,
+                _ => Special::Ordinary,
+            };
+            return Code::Special(Box::new(c));
+        }
         Code::Apply(Box::new(c))
     }
 
@@ -1135,10 +1161,11 @@ impl Interp {
         let mut annot = None;
         if let Expr::Var { name: x, path: None, .. } = expr
             && !name.contains(&b'.')
-                && let Some((binding, opens)) = resolve(sc, x)
-                    && opens.is_empty() {
-                        annot = binding.annot.clone();
-                    }
+            && let Some((binding, opens)) = resolve(sc, x)
+            && opens.is_empty()
+        {
+            annot = binding.annot.clone();
+        }
         Code::Field(Box::new(FieldCode {
             record,
             name: name.clone(),
@@ -1222,11 +1249,12 @@ impl Interp {
         }
         let mut values: Vec<Code> = bindings.iter().map(|b| self.compile(&b.expr, sc, false)).collect();
         if bindings.len() == 1
-            && let PatDesc::PVar { name, .. } = &bindings[0].pat.desc {
-                let slot = alloc_slot(&frame);
-                let inner = bind(sc, name, slot, None);
-                return (Code::LetVar(slot, Box::new(values.pop().unwrap())), inner);
-            }
+            && let PatDesc::PVar { name, .. } = &bindings[0].pat.desc
+        {
+            let slot = alloc_slot(&frame);
+            let inner = bind(sc, name, slot, None);
+            return (Code::LetVar(slot, Box::new(values.pop().unwrap())), inner);
+        }
         let env = env_getter(sc);
         let n = bindings.len();
         let mut s = sc.clone();
@@ -1262,8 +1290,12 @@ impl Interp {
     /// modules (`(module M)`), the post that puts them in a new
     /// environment, after the match.
     fn bind_pattern(&mut self, pat: &'static Pat, sc: &Rc<Scope>) -> (Rc<Scope>, Matcher, Option<Post>) {
-        let mut ps =
-            PatternScope { frame: sc.frame.clone(), slots: Vec::new(), module_keys: Vec::new(), module_slots: Vec::new() };
+        let mut ps = PatternScope {
+            frame: sc.frame.clone(),
+            slots: Vec::new(),
+            module_keys: Vec::new(),
+            module_slots: Vec::new(),
+        };
         let matcher = self.compile_pattern(pat, &mut ps);
         let mut sc = sc.clone();
         for (name, slot) in &ps.slots {
@@ -1293,8 +1325,7 @@ impl Interp {
             PatDesc::PVar { name, .. } => Matcher::Var(ps.slot(name)),
             PatDesc::PAny => Matcher::Any,
             PatDesc::PConstruct { name, arg, siblings, annot, where_ } => {
-                let resolved =
-                    self.resolved_of(pat, name, written_pattern_arity(arg.as_deref()), None);
+                let resolved = self.resolved_of(pat, name, written_pattern_arity(arg.as_deref()), None);
                 let siblings = match siblings {
                     Siblings::Exception => Some(self.names.exception.clone()),
                     Siblings::Names(names) => Some(Rc::new(Hint::Names(names.clone()))),

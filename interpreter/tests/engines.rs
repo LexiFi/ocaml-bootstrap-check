@@ -2,8 +2,8 @@
 //! (tests/data/oracle_engines.txt, written by tests/oracle_engines.ml):
 //! the same tables, the same inputs, the same driver as there.
 
-use interpreter::runtime::{Runtime, primitive};
 use interpreter::runtime::mlvalues::Value;
+use interpreter::runtime::{Runtime, primitive};
 
 mod common;
 use common::{data_text, hex, int, runtime, unhex};
@@ -34,8 +34,20 @@ const LEX_MEM: usize = 9;
 fn lexbuf(rt: &mut Runtime, input: &[u8]) -> Value {
     let buffer = rt.string(input);
     let empty = rt.heap.atom(0);
-    let fields =
-        [Value::UNIT, buffer, int(input.len() as i64), int(0), int(0), int(0), int(0), int(0), Value::FALSE, empty, int(0), int(0)];
+    let fields = [
+        Value::UNIT,
+        buffer,
+        int(input.len() as i64),
+        int(0),
+        int(0),
+        int(0),
+        int(0),
+        int(0),
+        Value::FALSE,
+        empty,
+        int(0),
+        int(0),
+    ];
     rt.tuple(&fields)
 }
 
@@ -118,7 +130,24 @@ fn token(rt: &mut Runtime, t: &str) -> Value {
 fn parse(rt: &mut Runtime, tables: Value, start: i64, tokens: &[&str]) -> String {
     let stack = |rt: &mut Runtime| int_array(rt, &[0; 4]);
     let (s, v, ss, se) = (stack(rt), stack(rt), stack(rt), stack(rt));
-    let fields = [s, v, ss, se, int(4), int(1), int(start), int(0), int(0), int(0), int(0), int(0), int(0), int(0), int(0), int(0)];
+    let fields = [
+        s,
+        v,
+        ss,
+        se,
+        int(4),
+        int(1),
+        int(start),
+        int(0),
+        int(0),
+        int(0),
+        int(0),
+        int(0),
+        int(0),
+        int(0),
+        int(0),
+        int(0),
+    ];
     let e = rt.tuple(&fields);
     let field = |rt: &Runtime, i| rt.heap.field(e, i).int();
     let grow = |rt: &mut Runtime| {

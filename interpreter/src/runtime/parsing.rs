@@ -4,8 +4,8 @@
 //! the C's labels are the states of a loop here.
 
 use crate::runtime::fail::Res;
-use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::Value;
+use crate::runtime::{Prim, Runtime};
 
 /// The fields of Parsing.parse_tables.
 mod tables {
@@ -156,7 +156,8 @@ impl Parser<'_> {
                     let lval = self.rt.heap.field(arg, 0);
                     self.set(env::LVAL, lval);
                 } else {
-                    let c = self.rt.heap.field(self.rt.heap.field(self.tables, tables::TRANSL_CONST), arg.int() as usize);
+                    let c =
+                        self.rt.heap.field(self.rt.heap.field(self.tables, tables::TRANSL_CONST), arg.int() as usize);
                     self.set(env::CURR_CHAR, c);
                     self.set(env::LVAL, Value::of_int(0));
                 }
@@ -304,6 +305,4 @@ fn parse_engine(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     p.run(a[2].int(), a[3])
 }
 
-pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
-    ("caml_parse_engine", parse_engine),
-]];
+pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[("caml_parse_engine", parse_engine)]];

@@ -55,8 +55,8 @@
 use std::fmt;
 
 use crate::ast::*;
-use crate::runtime::floats;
 use crate::lexer::{Kind, LexError, Token, tokenize};
+use crate::runtime::floats;
 
 /// A syntax error (or a lexical one): its message, with the position.
 #[derive(Clone, Debug, PartialEq)]
@@ -344,8 +344,13 @@ fn make_pvar(name: Name, loc: Option<Loc>) -> Pat {
 /// (PConstruct.where_ is its location when it is made: relocate_pattern
 /// changes the location of the pattern only)
 fn make_pconstruct(name: Name, arg: Option<Pat>, loc: Option<Loc>) -> Pat {
-    let desc =
-        PatDesc::PConstruct { name, arg: arg.map(Box::new), siblings: Siblings::None, annot: None, where_: loc.clone() };
+    let desc = PatDesc::PConstruct {
+        name,
+        arg: arg.map(Box::new),
+        siblings: Siblings::None,
+        annot: None,
+        where_: loc.clone(),
+    };
     pat(desc, loc)
 }
 
@@ -600,8 +605,11 @@ impl Parser {
         if k == Kind::EXTERNAL {
             self.advance();
             self.skip_attributes()?;
-            let name =
-                if self.accepts(Kind::LPAREN) { self.parse_operator_in_parens()? } else { value(&self.expect(Kind::LIDENT)?) };
+            let name = if self.accepts(Kind::LPAREN) {
+                self.parse_operator_in_parens()?
+            } else {
+                value(&self.expect(Kind::LIDENT)?)
+            };
             self.expect(Kind::COLON)?;
             let params = self.parse_poly_type()?;
             self.expect(Kind::EQUAL)?;
@@ -1240,12 +1248,8 @@ impl Parser {
         }
         if k == Kind::FUNCTION {
             let cases = self.parse_cases()?;
-            let match_ = Expr::Match {
-                scrutinee: Box::new(var(FUNCTION_PARAM)),
-                cases,
-                loc: location(&tok),
-                exn_cases: None,
-            };
+            let match_ =
+                Expr::Match { scrutinee: Box::new(var(FUNCTION_PARAM)), cases, loc: location(&tok), exn_cases: None };
             let param = make_param(name(b""), false, make_pvar(name(FUNCTION_PARAM), None), None);
             return Ok(Expr::Fun { params: vec![param], body: Box::new(match_) });
         }
@@ -1614,7 +1618,8 @@ impl Parser {
                 }
                 if self.accepts(Kind::MODULE) {
                     // (module M), (module M : S)
-                    let name = if self.accepts(Kind::UNDERSCORE) { None } else { Some(value(&self.expect(Kind::UIDENT)?)) };
+                    let name =
+                        if self.accepts(Kind::UNDERSCORE) { None } else { Some(value(&self.expect(Kind::UIDENT)?)) };
                     if self.accepts(Kind::COLON) {
                         self.parse_package_type()?;
                     }
@@ -2187,7 +2192,8 @@ impl Parser {
         // functor applications: F(X)(Y), F()
         while self.kind(0) == Kind::LPAREN {
             self.advance();
-            let arg = if self.accepts(Kind::RPAREN) { None } else { Some(Box::new(self.parse_parenthesized_module_expr()?)) };
+            let arg =
+                if self.accepts(Kind::RPAREN) { None } else { Some(Box::new(self.parse_parenthesized_module_expr()?)) };
             mexpr = ModExpr::MApply { func: Box::new(mexpr), arg };
         }
         self.skip_attributes()?;
@@ -2218,7 +2224,8 @@ impl Parser {
     fn parse_module_type(&mut self) -> Res<ModType> {
         let at_params = |p: &Self| {
             p.kind(0) == Kind::LPAREN
-                && (p.kind(1) == Kind::RPAREN || (matches!(p.kind(1), Kind::UIDENT | Kind::UNDERSCORE) && p.kind(2) == Kind::COLON))
+                && (p.kind(1) == Kind::RPAREN
+                    || (matches!(p.kind(1), Kind::UIDENT | Kind::UNDERSCORE) && p.kind(2) == Kind::COLON))
         };
         if self.accepts(Kind::FUNCTOR) || at_params(self) {
             let params = self.parse_functor_params()?;
@@ -2314,8 +2321,11 @@ impl Parser {
         let k = tok.kind;
         self.skip_attributes()?;
         if k == Kind::VAL || k == Kind::EXTERNAL {
-            let name =
-                if self.accepts(Kind::LPAREN) { self.parse_operator_in_parens()? } else { value(&self.expect(Kind::LIDENT)?) };
+            let name = if self.accepts(Kind::LPAREN) {
+                self.parse_operator_in_parens()?
+            } else {
+                value(&self.expect(Kind::LIDENT)?)
+            };
             self.expect(Kind::COLON)?;
             self.parse_poly_type()?;
             if k == Kind::EXTERNAL {

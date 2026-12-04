@@ -3,8 +3,8 @@
 //! tests/oracle_prims.ml), and channels on a file.
 
 use interpreter::runtime::fail::{Fail, Res};
-use interpreter::runtime::{Runtime, primitive, primitive_names};
 use interpreter::runtime::mlvalues::Value;
+use interpreter::runtime::{Runtime, primitive, primitive_names};
 
 mod common;
 use common::{call, data_text, hex, int, runtime, unhex};
@@ -108,10 +108,7 @@ fn channels() -> Res<()> {
     call(&mut rt, "caml_ml_flush", &[oc])?;
     call(&mut rt, "caml_ml_close_channel", &[oc])?;
     // Writing to a closed channel: Sys_error
-    assert_eq!(
-        call(&mut rt, "caml_ml_output_char", &[oc, int(0)]),
-        Err(Fail::SysError("Bad file descriptor".into()))
-    );
+    assert_eq!(call(&mut rt, "caml_ml_output_char", &[oc, int(0)]), Err(Fail::SysError("Bad file descriptor".into())));
     call(&mut rt, "caml_ml_flush", &[oc])?;
     call(&mut rt, "caml_ml_close_channel", &[oc])?;
 

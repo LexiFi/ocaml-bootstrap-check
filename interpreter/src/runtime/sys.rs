@@ -11,8 +11,8 @@ use std::path::Path;
 
 use crate::runtime::fail::errno::{self, EINVAL, ENOENT};
 use crate::runtime::fail::{Fail, Res, sys_io_error};
-use crate::runtime::{Prim, Runtime};
 use crate::runtime::mlvalues::Value;
+use crate::runtime::{Prim, Runtime};
 
 /// A path, if it has no NUL (caml_sys_check_path: ENOENT otherwise).
 fn path(rt: &Runtime, v: Value) -> Res<Vec<u8>> {

@@ -54,11 +54,11 @@ use std::fmt::Display;
 use std::rc::Rc;
 
 use crate::ast::{Bytes, Loc, Name};
-pub use crate::lexer::show;
 use crate::env::{Env, RecordType};
-use crate::runtime::fail::Fail;
+pub use crate::lexer::show;
 use crate::modules::Module;
 use crate::runtime::Runtime;
+use crate::runtime::fail::Fail;
 use crate::runtime::mlvalues::{Value, closinfo, tag};
 
 pub use crate::compile::{Compiled, FunCode, Shared};
