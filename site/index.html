@@ -36,6 +36,9 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
+  /* (room for the scrollbar even without one: opening a row must not
+     narrow the page when it then becomes taller than the window) */
+  html { scrollbar-gutter: stable; }
   body {
     background: var(--bg);
     color: var(--text);
