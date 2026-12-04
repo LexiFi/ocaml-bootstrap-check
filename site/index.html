@@ -134,14 +134,14 @@
     <p>
       The OCaml compiler is written in OCaml. To build it from scratch, its
       repository contains a compiled bytecode compiler
-      (<code>boot/ocamlc</code>), the <em>bootstrap compiler</em>. Every build
-      of OCaml starts by building the <em>current compiler</em> using the
-      bootstrap compiler. From time to time the bootstrap compiler is replaced
-      by the current compiler which was built using it. Each OCaml compiler thus
-      descends from a chain of binaries that goes back decades. In other words,
-      building the current compiler ultimately relies not only on its source
-      code, but also on the bootstrap compiler, which is a binary blob and thus
-      opaque.
+      (<code>boot/ocamlc</code>), the <strong>bootstrap compiler</strong>. Every
+      build of OCaml starts by building the <strong>current compiler</strong>
+      using the bootstrap compiler. From time to time the bootstrap compiler is
+      replaced by the current compiler which was built using it. Each OCaml
+      compiler thus descends from a chain of binaries that goes back decades. In
+      other words, building the current compiler ultimately relies not only on
+      its source code, but also on the bootstrap compiler, which is a binary
+      blob and thus opaque.
     </p>
     <p>
       In his 1984 Turing Award lecture, <a
@@ -156,23 +156,23 @@
       this kind of attack.
     </p>
     <p>
-      In 2005, David A. Wheeler proposed a countermeasure to this attack, called
-      <a href="https://dwheeler.com/trusting-trust/"><em>diverse
-      double-compiling</em></a>: build the compiler source code with a second,
-      independent compiler, then use the result of <em>that</em> to build the
-      source code a second time. If this gives exactly the original binary, bit
-      for bit, then one can be confident that the binary compiler blob matches
-      its sources, unless the second compiler was also compromised in an exactly
-      matching manner, which would be rather unlikely.
+      In 2005, David A. Wheeler <a href="https://dwheeler.com/trusting-trust/">proposed</a> a countermeasure to this attack, called
+      <strong>diverse double-compiling</strong>: build the compiler source
+      code with a second, independent compiler, then use the result of
+      <em>that</em>
+      to build the source code a second time. If this gives exactly the original
+      binary, bit for bit, then one can be confident that the binary compiler
+      blob matches its sources, unless the second compiler was also compromised
+      in an exactly matching manner, which would be rather unlikely.
     </p>
     <p>
-      Here the role of the second compiler is played by an
-      <a href="https://github.com/__REPOSITORY__">independent interpreter of
-      OCaml written in Rust</a>. It is used to build the compiler directly from
-      the source code. The resulting compiler is then used in place of the
-      bootstrap compiler to build the same sources once more. The result is
-      compared, bit for bit, with the committed binaries (which are themselves
-      never run).
+      Here the role of the second compiler is played by an <a
+      href="https://github.com/__REPOSITORY__/tree/master/interpreter">OCaml
+      interpreter written in Rust</a>. It is used to build the compiler
+      directly from the source code. The resulting compiler is then used in
+      place of the bootstrap compiler to build the same sources once more. The
+      result is compared, bit for bit, with the committed binaries (which are
+      themselves never run).
     </p>
   </details>
 
