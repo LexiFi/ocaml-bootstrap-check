@@ -132,8 +132,8 @@
       href="https://doi.org/10.1145/358198.358210"><em>Reflections on Trusting
       Trust</em></a>, Ken Thompson showed that a compiler binary can be made to
       insert a backdoor into a specific program it compiles, and also to insert
-      this same backdoor-inserting trick into any compiler it compiles, even
-      from unmodified sources. The source code stays unmodified, so reading it
+      this same backdoor-inserting trick into any compiler it builds, even from
+      unmodified sources. The source code stays unmodified, so reading it
       reveals nothing, but rebuilding from it with the compromised binary
       carries the attack on to the next version of the compiler. All
       bootstrapped compilers (including OCaml's) are in principle vulnerable to
@@ -142,21 +142,21 @@
     <p>
       In 2005, David A. Wheeler proposed a countermeasure to this attack, called
       <a href="https://dwheeler.com/trusting-trust/"><em>diverse
-      double-compiling</em></a>: compile the compiler source code with a second,
-      independent compiler, then use the result of <em>that</em> to compile the
+      double-compiling</em></a>: build the compiler source code with a second,
+      independent compiler, then use the result of <em>that</em> to build the
       source code a second time. If this gives exactly the original binary, bit
       for bit, then one can be confident that the binary compiler blob matches
       its sources, unless the second compiler was also compromised in an exactly
-      matching manner, which would be extremely unlikely.
+      matching manner, which would be rather unlikely.
     </p>
     <p>
       Here the role of the second compiler is played by an
-      <a href="https://github.com/__REPOSITORY__">interpreter of OCaml written
-      in Rust</a>, independently of the OCaml bootstrap compiler. It is used to
-      build the compiler directly from the source code. That compiler is then
-      used in place of the bootstrap compiler to build the same sources once
-      more. The result is compared, bit for bit, with the committed binaries
-      (which are themselves never run).
+      <a href="https://github.com/__REPOSITORY__">independent interpreter of
+      OCaml written in Rust</a>. It is used to build the compiler directly from
+      the source code. The resulting compiler is then used in place of the
+      bootstrap compiler to build the same sources once more. The result is
+      compared, bit for bit, with the committed binaries (which are themselves
+      never run).
     </p>
   </details>
 
