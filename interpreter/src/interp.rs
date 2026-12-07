@@ -63,7 +63,7 @@ use crate::runtime::fail::Fail;
 use crate::runtime::mlvalues::{Value, closinfo, tag};
 
 pub use crate::compile::ConstructorName;
-pub use crate::compile::{Compiled, FunCode, Shared};
+pub use crate::compile::{Compiled, FunCode};
 pub use crate::translprim::PrimDesc;
 
 // -- Errors ----------------------------------------------------------------------
@@ -211,9 +211,7 @@ pub struct Interp {
 /// kind and location) and formats (by the address of their string).
 #[derive(Default)]
 pub struct NodeCaches {
-    pub shared: HashMap<usize, Rc<Shared>>,
     pub constants: HashMap<usize, Value>,
-    pub some_constants: HashMap<usize, Value>,
     pub constructor_names: HashMap<usize, Rc<ConstructorName>>,
     pub compiled_exprs: HashMap<usize, Rc<Compiled>>,
     pub compiled_lets: HashMap<usize, Rc<Compiled>>,

@@ -67,50 +67,6 @@ pub(crate) fn addr<T: ?Sized>(x: &T) -> usize {
     x as *const T as *const u8 as usize
 }
 
-// -- Constants ---------------------------------------------------------------------
-
-/// Whether an expression is a constant, once evaluated (see is_static).
-#[derive(Clone, Copy)]
-pub enum SharedState {
-    Unknown,
-    Not,
-    Value(Value),
-}
-
-pub struct Shared(Cell<SharedState>);
-
-impl Shared {
-    pub(crate) fn get(&self) -> SharedState {
-        self.0.get()
-    }
-
-    pub(crate) fn is(&self, v: Value) -> bool {
-        matches!(self.0.get(), SharedState::Value(x) if x == v)
-    }
-
-    /// Remember whether the expression is a constant, once evaluated.
-    pub(crate) fn set(&self, is_constant: bool, v: Value) {
-        self.0.set(if is_constant { SharedState::Value(v) } else { SharedState::Not });
-    }
-
-    pub(crate) fn unknown(&self) -> bool {
-        matches!(self.0.get(), SharedState::Unknown)
-    }
-}
-
-/// How to tell whether the value of an expression is a constant (see
-/// is_static).
-pub enum Static {
-    Const,
-    /// A constructor or polymorphic variant (constant without argument)
-    Construct {
-        no_arg: bool,
-        shared: Rc<Shared>,
-    },
-    Shared(Rc<Shared>),
-    Never,
-}
-
 // -- Frames and scopes (when compiling) ----------------------------------------------------
 
 /// The frame of a function (or of an expression at the level of a
@@ -380,7 +336,7 @@ pub enum Code {
     Labelled(Box<ApplyCode>),
     Fun(usize, Rc<FunCode>),
     Construct(Box<ConstructCode>),
-    Tuple(Box<TupleCode>),
+    Tuple(Vec<Code>),
     Record(Box<RecordCode>),
     Variant(Box<VariantCode>),
     Field(Box<FieldCode>),
@@ -427,8 +383,6 @@ pub struct VarCode {
 pub struct ApplyCode {
     pub func: Code,
     pub args: Vec<Code>,
-    /// the arguments
-    pub exprs: &'static [Expr],
     pub labels: Option<&'static [Name]>,
     pub is_var: bool,
     pub tail: bool,
@@ -443,7 +397,6 @@ pub struct ApplyCode {
 pub struct FieldInit {
     pub name: Name,
     pub code: Code,
-    pub is_static: Static,
 }
 
 /// For a record type, the fields in the order of evaluation: their indices
@@ -463,21 +416,14 @@ pub struct RecordBuilder {
 pub struct RecordCode {
     pub build: RecordBuilder,
     pub names: Vec<Name>,
-    pub shared: Rc<Shared>,
-}
-
-pub struct TupleCode {
-    pub codes: Vec<Code>,
-    pub statics: Vec<Static>,
-    pub shared: Rc<Shared>,
 }
 
 /// The argument of a constructor, compiled once (the code of a tuple or
 /// record is made from the code of its components).
 pub enum ConstructArg {
     Record(Box<RecordCode>),
-    Tuple(Box<TupleCode>),
-    Other(Code, Static),
+    Tuple(Vec<Code>),
+    Other(Code),
 }
 
 /// A constructor as written in an expression or a pattern: its name
@@ -499,15 +445,12 @@ impl ConstructorName {
 pub struct ConstructCode {
     pub name: Rc<ConstructorName>,
     pub where_: Option<Loc>,
-    pub shared: Rc<Shared>,
     pub arg: Option<ConstructArg>,
 }
 
 pub struct VariantCode {
     pub hash: Value,
     pub arg: Code,
-    pub arg_static: Static,
-    pub shared: Rc<Shared>,
 }
 
 /// `x.f`.
@@ -692,24 +635,8 @@ fn leak<T>(x: T) -> &'static T {
 // -- Compiling ------------------------------------------------------------------------------
 
 impl Interp {
-    fn shared_of<T>(&mut self, node: &T) -> Rc<Shared> {
-        self.caches.shared.entry(addr(node)).or_insert_with(|| Rc::new(Shared(Cell::new(SharedState::Unknown)))).clone()
-    }
-
     fn constructor_name_of<T>(&mut self, node: &T, name: &Name) -> Rc<ConstructorName> {
         self.caches.constructor_names.entry(addr(node)).or_insert_with(|| Rc::new(ConstructorName::new(name))).clone()
-    }
-
-    /// How to tell whether the value of e is a constant.
-    pub(crate) fn static_of(&mut self, e: &Expr) -> Static {
-        match e {
-            Expr::Const(_) => Static::Const,
-            Expr::Construct { arg, .. } | Expr::Variant { arg, .. } => {
-                Static::Construct { no_arg: arg.is_none(), shared: self.shared_of(e) }
-            }
-            Expr::Tuple(_) | Expr::Record { .. } => Static::Shared(self.shared_of(e)),
-            _ => Static::Never,
-        }
     }
 
     /// The OCaml value of a constant of the syntax tree, made once (it is
@@ -783,8 +710,7 @@ impl Interp {
                 Code::Sequence(Box::new((a, b)))
             }
             Expr::Tuple(items) => {
-                let codes = items.iter().map(|x| self.compile(x, sc, false)).collect();
-                Code::Tuple(Box::new(self.tuple_code(e, items, codes)))
+                Code::Tuple(items.iter().map(|x| self.compile(x, sc, false)).collect())
             }
             Expr::Fun { params, body } => {
                 let (id, fc) = self.new_funcode(params.iter().collect(), body, sc);
@@ -800,9 +726,7 @@ impl Interp {
                     None => Code::Const(hash),
                     Some(a) => {
                         let arg = self.compile(a, sc, false);
-                        let arg_static = self.static_of(a);
-                        let shared = self.shared_of(e);
-                        Code::Variant(Box::new(VariantCode { hash, arg, arg_static, shared }))
+                        Code::Variant(Box::new(VariantCode { hash, arg }))
                     }
                 }
             }
@@ -938,7 +862,6 @@ impl Interp {
         let mut c = ApplyCode {
             func: fcode,
             args: codes,
-            exprs: args,
             labels: None,
             is_var,
             tail,
@@ -969,18 +892,12 @@ impl Interp {
         Code::Apply(Box::new(c))
     }
 
-    fn tuple_code(&mut self, e: &Expr, items: &[Expr], codes: Vec<Code>) -> TupleCode {
-        let statics = items.iter().map(|x| self.static_of(x)).collect();
-        TupleCode { codes, statics, shared: self.shared_of(e) }
-    }
-
     fn record_builder(&mut self, e: &'static Expr, sc: &Rc<Scope>) -> RecordBuilder {
         let Expr::Record { fields, base } = e else { unreachable!() };
         let mut inits = Vec::new();
         for (name, x) in fields {
             let code = self.compile(x, sc, false);
-            let is_static = self.static_of(x);
-            inits.push(FieldInit { name: name.clone(), code, is_static });
+            inits.push(FieldInit { name: name.clone(), code });
         }
         let base = base.as_ref().map(|b| self.compile(b, sc, false));
         RecordBuilder { fields: inits, base, orders: RefCell::new(Vec::new()) }
@@ -993,29 +910,21 @@ impl Interp {
 
     fn record_code_with(&mut self, e: &'static Expr, build: RecordBuilder) -> RecordCode {
         let Expr::Record { fields, .. } = e else { unreachable!() };
-        RecordCode { build, names: fields.iter().map(|(n, _)| n.clone()).collect(), shared: self.shared_of(e) }
+        RecordCode { build, names: fields.iter().map(|(n, _)| n.clone()).collect() }
     }
 
     fn compile_construct(&mut self, e: &'static Expr, sc: &Rc<Scope>) -> Code {
         let Expr::Construct { name, arg, where_ } = e else { unreachable!() };
         let name = self.constructor_name_of(e, name);
-        let shared = self.shared_of(e);
-        let mut c = ConstructCode { name, where_: where_.clone(), shared, arg: None };
+        let mut c = ConstructCode { name, where_: where_.clone(), arg: None };
         if let Some(a) = arg {
             c.arg = Some(match &**a {
                 Expr::Record { .. } => {
                     let b = self.record_builder(a, sc);
                     ConstructArg::Record(Box::new(self.record_code_with(a, b)))
                 }
-                Expr::Tuple(items) => {
-                    let codes = items.iter().map(|x| self.compile(x, sc, false)).collect();
-                    ConstructArg::Tuple(Box::new(self.tuple_code(a, items, codes)))
-                }
-                _ => {
-                    let code = self.compile(a, sc, false);
-                    let s = self.static_of(a);
-                    ConstructArg::Other(code, s)
-                }
+                Expr::Tuple(items) => ConstructArg::Tuple(items.iter().map(|x| self.compile(x, sc, false)).collect()),
+                _ => ConstructArg::Other(self.compile(a, sc, false)),
             });
         }
         Code::Construct(Box::new(c))

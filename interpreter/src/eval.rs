@@ -298,33 +298,14 @@ impl Interp {
         Ok(self.tail_call)
     }
 
-    /// `Some v`, for an argument `~l:e` (of value v) given for an optional
-    /// parameter `?l`: the type checker wraps it in `Some`, which is a
-    /// constant if e is (see is_static), the same value each time.
-    fn some(&mut self, e: Option<&'static Expr>, v: Value) -> Value {
-        let Some(e) = e else { return self.make_block(0, &[v]) };
-        let s = self.static_of(e);
-        if !self.is_static(&s, v) {
-            return self.make_block(0, &[v]);
-        }
-        if let Some(&c) = self.caches.some_constants.get(&addr(e)) {
-            return c;
-        }
-        let c = self.make_block(0, &[v]);
-        self.caches.some_constants.insert(addr(e), c);
-        c
-    }
-
     /// Give arguments to the closure `g`. `assignment` is the result of
-    /// `assign` for these arguments if already known; `exprs`, the
-    /// expressions of the arguments, if known (see some).
+    /// `assign` for these arguments if already known.
     fn saturate(
         &mut self,
         g: Value,
         values: &[Value],
         labels: Option<&[Name]>,
         assignment: Option<Vec<i64>>,
-        exprs: Option<&'static [Expr]>,
     ) -> Res<Sat> {
         let fc = self.closure_code(g);
         let np = fc.params.len();
@@ -373,7 +354,9 @@ impl Interp {
             let j = j as usize;
             used[j] = true;
             filled[i] = if fc.params[i].optional && labels[j].first() == Some(&b'~') {
-                self.some(exprs.map(|e| &e[j]), values[j])
+                // (`Some v`, for an argument `~l:v` given for an optional
+                // parameter `?l`)
+                self.make_block(0, &[values[j]])
             } else {
                 values[j]
             };
@@ -407,7 +390,7 @@ impl Interp {
     }
 
     /// Apply the function value `g` to the values of the arguments of an
-    /// application (see saturate for `assignment` and `exprs`). All calls
+    /// application (see saturate for `assignment`). All calls
     /// but the last are made here; the last one is a tail call if `tail`.
     fn call(
         &mut self,
@@ -415,14 +398,12 @@ impl Interp {
         values: &[Value],
         labels: Option<&[Name]>,
         assignment: Option<Vec<i64>>,
-        exprs: Option<&'static [Expr]>,
         tail: bool,
     ) -> Res<Value> {
         let mut g = g;
         let mut values = values.to_vec();
         let mut labels: Option<Vec<Name>> = labels.map(|l| l.to_vec());
         let mut assignment = assignment;
-        let mut exprs = exprs;
         loop {
             let result;
             if self.is_code(g) {
@@ -431,7 +412,7 @@ impl Interp {
                     // Fast path: exactly its arguments, no labels
                     return if tail { self.tail_call(fc, g, &values) } else { self.run_fn(fc, g, &values) };
                 }
-                let sat = self.saturate(g, &values, labels.as_deref(), assignment.take(), exprs.take())?;
+                let sat = self.saturate(g, &values, labels.as_deref(), assignment.take())?;
                 let Sat::Full { code, closure, args, rest, rest_labels } = sat else {
                     let Sat::Partial(p) = sat else { unreachable!() };
                     return Ok(p);
@@ -477,7 +458,7 @@ impl Interp {
     /// Apply the function value `g` to `values` (with their labels, if
     /// any).
     pub fn apply(&mut self, g: Value, values: &[Value], labels: Option<&[Name]>) -> Res<Value> {
-        self.call(g, values, labels, None, None, false)
+        self.call(g, values, labels, None, false)
     }
 
     /// An application, once the function and its arguments are evaluated
@@ -498,7 +479,7 @@ impl Interp {
                 _ => {}
             }
         }
-        self.call(g, values, None, None, None, tail)
+        self.call(g, values, None, None, tail)
     }
 
     // -- Code --
@@ -789,7 +770,7 @@ impl Interp {
                         values[j as usize] = self.run(&c.args[j as usize], f)?;
                     }
                 }
-                return self.call(g, &values, Some(labels), Some(assignment), Some(c.exprs), c.tail);
+                return self.call(g, &values, Some(labels), Some(assignment), c.tail);
             }
             for j in (0..n).rev() {
                 values[j] = self.run(&c.args[j], f)?;
@@ -800,44 +781,10 @@ impl Interp {
             }
             g = self.run(&c.func, f)?;
         }
-        self.call(g, &values, Some(labels), None, Some(c.exprs), c.tail)
+        self.call(g, &values, Some(labels), None, c.tail)
     }
 
     // -- Constructors, tuples, records --
-
-    /// Is the expression, whose value is v, a constant? As ocamlc compiles
-    /// them (Translcore), constructors (but extension constructors),
-    /// tuples, polymorphic variants and immutable records whose arguments
-    /// are constants are constants: the same block each time they are
-    /// evaluated (this matters for Marshal, which shares physically equal
-    /// values).
-    fn is_static(&self, s: &Static, v: Value) -> bool {
-        match s {
-            Static::Const => true,
-            Static::Construct { no_arg, shared } => {
-                (*no_arg
-                    && (v.is_int() || (self.is_block(v) && self.tag(v) == tag::BY_NAME && self.block_size(v) == 1)))
-                    || shared.is(v)
-            }
-            Static::Shared(shared) => shared.is(v),
-            Static::Never => false,
-        }
-    }
-
-    /// Is the record built by `b` (without base), whose value is `v`, of
-    /// type `record`, a constant (see is_static)?
-    fn static_record(&mut self, b: &RecordBuilder, record: &RecordType, v: Value) -> bool {
-        if b.base.is_some() || record.mutable.iter().any(|&m| m) {
-            return false;
-        }
-        for fi in &b.fields {
-            let x = self.get_field(v, record.index(&fi.name));
-            if !self.is_static(&fi.is_static, x) {
-                return false;
-            }
-        }
-        true
-    }
 
     fn field_value(&mut self, fi: &FieldInit, f: usize) -> Res<Value> {
         self.run(&fi.code, f)
@@ -894,22 +841,14 @@ impl Interp {
         Ok(self.make_block(t, &values))
     }
 
-    /// The tuple of a TupleCode.
-    fn run_tuple(&mut self, c: &TupleCode, f: usize) -> Res<Value> {
-        if let SharedState::Value(v) = c.shared.get() {
-            return Ok(v);
-        }
-        let n = c.codes.len();
+    /// A tuple (its components evaluated right to left, as in ocamlc).
+    fn run_tuple(&mut self, codes: &[Code], f: usize) -> Res<Value> {
+        let n = codes.len();
         let mut values = vec![Value::UNIT; n];
         for i in (0..n).rev() {
-            values[i] = self.run(&c.codes[i], f)?;
+            values[i] = self.run(&codes[i], f)?;
         }
-        let block = self.make_block(0, &values);
-        if c.shared.unknown() {
-            let is_constant = (0..n).all(|i| self.is_static(&c.statics[i], values[i]));
-            c.shared.set(is_constant, block);
-        }
-        Ok(block)
+        Ok(self.make_block(0, &values))
     }
 
     /// A constructor with an argument (see Runtime::constructor_name).
@@ -919,9 +858,9 @@ impl Interp {
         if t.is_some() && &*cc.name.name == b"::" {
             // [hd; tl], as the lists of OCaml (evaluated right to left)
             let fields = match arg {
-                ConstructArg::Tuple(t) if t.codes.len() == 2 => {
-                    let tl = self.run(&t.codes[1], f)?;
-                    [self.run(&t.codes[0], f)?, tl]
+                ConstructArg::Tuple(t) if t.len() == 2 => {
+                    let tl = self.run(&t[1], f)?;
+                    [self.run(&t[0], f)?, tl]
                 }
                 _ => {
                     let a = self.run_whole(arg, f)?;
@@ -945,51 +884,15 @@ impl Interp {
         match arg {
             ConstructArg::Record(r) => self.run_record_code(r, f),
             ConstructArg::Tuple(t) => self.run_tuple(t, f),
-            ConstructArg::Other(code, _) => self.run(code, f),
-        }
-    }
-
-    /// Is `a`, made by `arg`, a constant?
-    fn static_arg(&mut self, arg: &ConstructArg, a: Value) -> bool {
-        match arg {
-            ConstructArg::Record(r) => r.shared.is(a),
-            ConstructArg::Tuple(t) => t.shared.is(a),
-            ConstructArg::Other(_, s) => self.is_static(s, a),
+            ConstructArg::Other(code) => self.run(code, f),
         }
     }
 
     fn run_construct(&mut self, cc: &ConstructCode, f: usize) -> Res<Value> {
-        let Some(arg) = &cc.arg else {
-            let v = self.constructor_name(&cc.name).1;
-            if cc.shared.unknown() {
-                cc.shared.set(true, v);
-            }
-            return Ok(v);
-        };
-        if let SharedState::Value(v) = cc.shared.get() {
-            return Ok(v);
+        match &cc.arg {
+            None => Ok(self.constructor_name(&cc.name).1),
+            Some(arg) => self.build_construct(cc, arg, f),
         }
-        let v = self.build_construct(cc, arg, f)?;
-        if cc.shared.unknown() {
-            let name = &cc.name.name;
-            let is_constant = match (Runtime::predefined_constructor(name), arg) {
-                (Some(_), ConstructArg::Tuple(t)) if &**name == b"::" && t.codes.len() == 2 => (0..2).all(|i| {
-                    let a = self.field(v, i);
-                    self.is_static(&t.statics[i], a)
-                }),
-                (Some(_), _) if &**name == b"::" => false,
-                (Some(_), _) => {
-                    let a = self.field(v, 0);
-                    self.static_arg(arg, a)
-                }
-                (None, _) => {
-                    let a = self.field(v, 1);
-                    self.static_arg(arg, a)
-                }
-            };
-            cc.shared.set(is_constant, v);
-        }
-        Ok(v)
     }
 
     fn run_record_code(&mut self, r: &RecordCode, f: usize) -> Res<Value> {
@@ -997,16 +900,8 @@ impl Interp {
     }
 
     fn run_record(&mut self, r: &RecordCode, f: usize) -> Res<Value> {
-        if let SharedState::Value(v) = r.shared.get() {
-            return Ok(v);
-        }
         let record = self.declared.borrow().record_type(&r.names);
-        let v = self.build_record(&r.build, f, &record, 0, None)?;
-        if r.shared.unknown() {
-            let s = self.static_record(&r.build, &record, v);
-            r.shared.set(s, v);
-        }
-        Ok(v)
+        self.build_record(&r.build, f, &record, 0, None)
     }
 
     /// { base with ... }: the base is evaluated first; its record type is
@@ -1018,16 +913,8 @@ impl Interp {
     }
 
     fn run_variant(&mut self, c: &VariantCode, f: usize) -> Res<Value> {
-        if let SharedState::Value(v) = c.shared.get() {
-            return Ok(v);
-        }
         let a = self.run(&c.arg, f)?;
-        let block = self.make_block(0, &[c.hash, a]);
-        if c.shared.unknown() {
-            let s = self.is_static(&c.arg_static, a);
-            c.shared.set(s, block);
-        }
-        Ok(block)
+        Ok(self.make_block(0, &[c.hash, a]))
     }
 
     /// The position of the field `name` in the record r (from its
