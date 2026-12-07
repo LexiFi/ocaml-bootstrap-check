@@ -150,12 +150,13 @@ impl Interp {
                     self.eval_expr(e, &env)?;
                     continue;
                 }
-                StrItem::SType(decls) => env = declare_types(&self.names.declared, decls, &env, path),
-                StrItem::SException { decl, alias: None } => self.declare_extension_constructors(std::slice::from_ref(decl)),
-                // (an alias is an exception of its own: see disambiguate.rs)
-                StrItem::SException { decl, alias: Some(_) } => {
-                    self.names.declared.borrow_mut().extensions.insert(decl.name.clone());
+                StrItem::SType(decls) => env = declare_types(&self.declared, decls, &env, path),
+                StrItem::SException { decl, alias: None } => {
+                    self.declare_extension_constructors(std::slice::from_ref(decl))
                 }
+                // (an alias is an exception of its own: see
+                // Runtime::constructor_name)
+                StrItem::SException { alias: Some(_), .. } => {}
                 StrItem::STypeExtension(decls) => self.declare_extension_constructors(decls),
                 StrItem::SExternal { name, params, prim } => {
                     let v = self.make_external(prim, params)?;

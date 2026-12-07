@@ -335,11 +335,7 @@ fn make_pvar(name: Name, loc: Option<Loc>) -> Pat {
 /// (PConstruct.where_ is its location when it is made: relocate_pattern
 /// changes the location of the pattern only)
 fn make_pconstruct(name: Name, arg: Option<Pat>, loc: Option<Loc>) -> Pat {
-    let desc = PatDesc::PConstruct {
-        name,
-        arg: arg.map(Box::new),
-        where_: loc.clone(),
-    };
+    let desc = PatDesc::PConstruct { name, arg: arg.map(Box::new), where_: loc.clone() };
     pat(desc, loc)
 }
 

@@ -49,20 +49,21 @@
 //! functions, which are OCaml values, hold environments that way. Nothing
 //! is ever freed.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
 
 use crate::ast::{Bytes, Loc, Name};
-use crate::env::{Env, RecordType};
+use crate::env::{Declared, Env, RecordType};
 pub use crate::lexer::show;
 use crate::modules::Module;
 use crate::runtime::Runtime;
 use crate::runtime::fail::Fail;
 use crate::runtime::mlvalues::{Value, closinfo, tag};
 
+pub use crate::compile::ConstructorName;
 pub use crate::compile::{Compiled, FunCode, Shared};
-pub use crate::disambiguate::{ConstructorName, Disambiguation};
 pub use crate::translprim::PrimDesc;
 
 // -- Errors ----------------------------------------------------------------------
@@ -198,8 +199,9 @@ pub struct Interp {
     pub force_lazy_block: Option<Value>,
     pub fmt_ebb_of_string: Option<Value>,
     pub caches: NodeCaches,
-    /// What the disambiguation of constructors and fields knows
-    pub names: Disambiguation,
+    /// The record types declared so far (shared with the computations of
+    /// the modules of interfaces: driver.rs)
+    pub declared: Rc<RefCell<Declared>>,
     /// The source files parsed so far (see driver.rs)
     pub parsed: HashMap<Bytes, Rc<crate::driver::Parsed>>,
 }
@@ -256,7 +258,7 @@ impl Interp {
             force_lazy_block: None,
             fmt_ebb_of_string: None,
             caches: NodeCaches::default(),
-            names: Disambiguation::default(),
+            declared: Rc::default(),
             parsed: HashMap::new(),
         }
     }
@@ -367,7 +369,7 @@ impl Interp {
         }
         let heap = &self.rt.heap;
         let labels: Vec<Name> = (0..heap.wosize(d)).map(|i| Name::from(heap.bytes(heap.field(d, i)))).collect();
-        let declared = self.names.declared.borrow().records.get(&labels).cloned();
+        let declared = self.declared.borrow().records.get(&labels).cloned();
         let r = declared.unwrap_or_else(|| Rc::new(RecordType::of_labels(labels)));
         self.record_types.insert(d.0, r.clone());
         Some(r)

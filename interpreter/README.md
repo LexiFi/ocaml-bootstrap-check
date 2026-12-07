@@ -74,8 +74,8 @@ toplevel, Dynlink, `Condition.wait`, and marshalling bigarrays.
 ## The interpreter
 
 It runs the source, without types: constructors and records are
-represented by name, so that what a name refers to needs no type
-(`src/disambiguate.rs`). A constructor is a block `[name; arg]` with a tag
+represented by name, so that what a name refers to needs no type. A
+constructor is a block `[name; arg]` with a tag
 of its own (one argument: the tuple of the arguments, if several), and
 `[name]` if constant, whatever its type, exceptions included
 (`Runtime::constructor_name` in `src/runtime/mod.rs`); those named as the
@@ -98,10 +98,9 @@ be wrong. This cannot make a check succeed wrongly.
 |---|---|
 | `src/lexer.rs` | the OCaml lexer: tokens, positions, line directives |
 | `src/ast.rs` | the syntax tree (typed: expressions, patterns, modules...) |
-| `src/parser.rs` | the OCaml parser, with the hints for disambiguation |
+| `src/parser.rs` | the OCaml parser |
 | `src/interp.rs` | the interpreter's state, predefined exceptions, closures |
-| `src/env.rs` | environments, types, constructors, records |
-| `src/disambiguate.rs` | which constructor or field a name is, without types |
+| `src/env.rs` | environments, types, record types |
 | `src/modules.rs` | structures, functors, signatures, first-class modules |
 | `src/translprim.rs` | the `%` primitives, as the compiler translates them |
 | `src/compile.rs` | expressions and patterns compiled to trees of code; frames, flat closures, tail calls |

@@ -563,8 +563,15 @@ pub fn intern(
     } else {
         None
     };
-    let mut s =
-        State { heap, r: Reader::new(data), fun_name, obj_table, num_objects: h.num_objects, root: Value::UNIT, interned };
+    let mut s = State {
+        heap,
+        r: Reader::new(data),
+        fun_name,
+        obj_table,
+        num_objects: h.num_objects,
+        root: Value::UNIT,
+        interned,
+    };
     s.intern_rec()?;
     Ok(s.root)
 }

@@ -220,9 +220,9 @@ impl Runtime {
         let p: std::rc::Rc<[usize]> = labels
             .iter()
             .map(|l| {
-                (0..n).find(|&i| self.heap.bytes(self.heap.field(d, i)) == l.as_bytes()).unwrap_or_else(|| {
-                    crate::interp::fatal(format!("record without the field {l}"))
-                })
+                (0..n)
+                    .find(|&i| self.heap.bytes(self.heap.field(d, i)) == l.as_bytes())
+                    .unwrap_or_else(|| crate::interp::fatal(format!("record without the field {l}")))
             })
             .collect();
         self.label_positions.insert(k, p.clone());

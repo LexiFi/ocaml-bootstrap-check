@@ -20,7 +20,8 @@ let () =
     (same (fun () -> (x, 1)))
     (same (fun () -> { c = 1 }))
     (same (fun () -> C { y = 1 }))
-    (same (fun () -> E 1))
+    (same (fun () -> E 1)) (* (unlike ocamlc, which allocates exceptions:
+                              constructors are by name, exceptions too) *)
     (same (fun () -> [| 1; 2 |]))
     (same (fun () -> Some (x, 1)));
   Printf.printf "%b %b\n" (same (fun () -> __LOC__)) (same (fun () -> __POS__))

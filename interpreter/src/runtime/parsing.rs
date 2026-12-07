@@ -230,8 +230,7 @@ impl Parser<'_> {
                     let lval = self.rt.heap.field(arg, 0);
                     self.set(env::LVAL, lval);
                 } else {
-                    let c =
-                        self.rt.heap.field(self.table(tables::TRANSL_CONST), arg.int() as usize);
+                    let c = self.rt.heap.field(self.table(tables::TRANSL_CONST), arg.int() as usize);
                     self.set(env::CURR_CHAR, c);
                     self.set(env::LVAL, Value::of_int(0));
                 }

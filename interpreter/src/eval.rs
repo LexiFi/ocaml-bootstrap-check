@@ -8,8 +8,8 @@ use crate::compile::*;
 use crate::env::*;
 use crate::interp::*;
 use crate::modules::Module;
-use crate::runtime::fail::{Fail, Res};
 use crate::runtime::Runtime;
+use crate::runtime::fail::{Fail, Res};
 use crate::runtime::mlvalues::{Value, tag};
 use crate::translprim::Special;
 
@@ -522,12 +522,7 @@ impl Interp {
             Code::SetField(x) => self.run_set_field(x, f),
             Code::Array(items) => self.run_array(items, f),
             Code::Object(items) => self.run_object(items, f),
-            Code::ExtensionConstructor(c) => {
-                if !self.names.is_extension(&c.name) {
-                    fatal(format!("{} is not an extension constructor", show(&c.name)))
-                }
-                Ok(self.constructor_name(c).1)
-            }
+            Code::ExtensionConstructor(c) => Ok(self.constructor_name(c).1),
             Code::AtomicLoc(x) => {
                 let (name, code) = &**x;
                 let r = self.run(code, f)?;
@@ -820,7 +815,8 @@ impl Interp {
         match s {
             Static::Const => true,
             Static::Construct { no_arg, shared } => {
-                (*no_arg && (v.is_int() || (self.is_block(v) && self.tag(v) == tag::BY_NAME && self.block_size(v) == 1)))
+                (*no_arg
+                    && (v.is_int() || (self.is_block(v) && self.tag(v) == tag::BY_NAME && self.block_size(v) == 1)))
                     || shared.is(v)
             }
             Static::Shared(shared) => shared.is(v),
@@ -975,24 +971,22 @@ impl Interp {
         }
         let v = self.build_construct(cc, arg, f)?;
         if cc.shared.unknown() {
-            // (exceptions are not constants: ocamlc allocates them)
             let name = &cc.name.name;
-            let is_constant = !self.names.is_extension(&name)
-                && match (Runtime::predefined_constructor(&name), arg) {
-                    (Some(_), ConstructArg::Tuple(t)) if &**name == b"::" && t.codes.len() == 2 => (0..2).all(|i| {
-                        let a = self.field(v, i);
-                        self.is_static(&t.statics[i], a)
-                    }),
-                    (Some(_), _) if &**name == b"::" => false,
-                    (Some(_), _) => {
-                        let a = self.field(v, 0);
-                        self.static_arg(arg, a)
-                    }
-                    (None, _) => {
-                        let a = self.field(v, 1);
-                        self.static_arg(arg, a)
-                    }
-                };
+            let is_constant = match (Runtime::predefined_constructor(name), arg) {
+                (Some(_), ConstructArg::Tuple(t)) if &**name == b"::" && t.codes.len() == 2 => (0..2).all(|i| {
+                    let a = self.field(v, i);
+                    self.is_static(&t.statics[i], a)
+                }),
+                (Some(_), _) if &**name == b"::" => false,
+                (Some(_), _) => {
+                    let a = self.field(v, 0);
+                    self.static_arg(arg, a)
+                }
+                (None, _) => {
+                    let a = self.field(v, 1);
+                    self.static_arg(arg, a)
+                }
+            };
             cc.shared.set(is_constant, v);
         }
         Ok(v)
@@ -1006,7 +1000,7 @@ impl Interp {
         if let SharedState::Value(v) = r.shared.get() {
             return Ok(v);
         }
-        let record = self.names.record_type(&r.names);
+        let record = self.declared.borrow().record_type(&r.names);
         let v = self.build_record(&r.build, f, &record, 0, None)?;
         if r.shared.unknown() {
             let s = self.static_record(&r.build, &record, v);
@@ -1444,7 +1438,14 @@ impl Interp {
 
     /// Match the fields of a record pattern against a block of the given
     /// record type.
-    fn match_record(&mut self, fields: &[FieldMatcher], v: Value, f: usize, env: &Rc<Env>, record: &RecordType) -> Res<bool> {
+    fn match_record(
+        &mut self,
+        fields: &[FieldMatcher],
+        v: Value,
+        f: usize,
+        env: &Rc<Env>,
+        record: &RecordType,
+    ) -> Res<bool> {
         for fm in fields {
             let x = self.get_field(v, record.index(&fm.name));
             if !self.matches(&fm.matcher, x, f, env)? {

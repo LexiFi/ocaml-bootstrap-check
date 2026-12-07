@@ -8,9 +8,9 @@
 
 use std::collections::HashMap;
 
+use crate::runtime::Runtime;
 use crate::runtime::alloc::Heap;
 use crate::runtime::fail::{Fail, Res, failwith, invalid_argument};
-use crate::runtime::Runtime;
 use crate::runtime::mlvalues::{Value, closinfo, header, tag};
 
 // The codes of the format (runtime/caml/intext.h)

@@ -141,8 +141,14 @@ fn bad_input() {
     let good = output_value_to_bytes(&heap, Value::of_int(5), Flags::default()).unwrap();
     assert_eq!(input_val_from_bytes(&mut heap, &good, 0, None), Ok(Value::of_int(5)));
     let fail = |msg: &str| Err(Fail::Failure(msg.into()));
-    assert_eq!(input_val_from_bytes(&mut heap, b"not marshalled data", 0, None), fail("input_val_from_string: bad object"));
-    assert_eq!(input_val_from_bytes(&mut heap, &good[..good.len() - 1], 0, None), fail("input_val_from_string: bad length"));
+    assert_eq!(
+        input_val_from_bytes(&mut heap, b"not marshalled data", 0, None),
+        fail("input_val_from_string: bad object")
+    );
+    assert_eq!(
+        input_val_from_bytes(&mut heap, &good[..good.len() - 1], 0, None),
+        fail("input_val_from_string: bad length")
+    );
     assert_eq!(input_val_from_bytes(&mut heap, &good[..3], 0, None), fail("input_value: invalid read"));
     // A header announcing more data than there is in a block's fields
     let mut lying = good.clone();

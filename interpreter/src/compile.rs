@@ -55,7 +55,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::ast::*;
-use crate::disambiguate::*;
 use crate::env::*;
 use crate::interp::*;
 use crate::runtime::hash::hash_variant;
@@ -479,6 +478,21 @@ pub enum ConstructArg {
     Record(Box<RecordCode>),
     Tuple(Box<TupleCode>),
     Other(Code, Static),
+}
+
+/// A constructor as written in an expression or a pattern: its name
+/// (without the path of its module), and once known the string of its name
+/// and its value if constant (Interp::constructor_name). (Constructors are
+/// represented by their names: see Runtime::constructor_name.)
+pub struct ConstructorName {
+    pub name: Name,
+    pub values: Cell<Option<(Value, Value)>>,
+}
+
+impl ConstructorName {
+    pub fn new(name: &[u8]) -> ConstructorName {
+        ConstructorName { name: short_name(name).into(), values: Cell::new(None) }
+    }
 }
 
 /// A constructor (applied or not).
@@ -979,11 +993,7 @@ impl Interp {
 
     fn record_code_with(&mut self, e: &'static Expr, build: RecordBuilder) -> RecordCode {
         let Expr::Record { fields, .. } = e else { unreachable!() };
-        RecordCode {
-            build,
-            names: fields.iter().map(|(n, _)| n.clone()).collect(),
-            shared: self.shared_of(e),
-        }
+        RecordCode { build, names: fields.iter().map(|(n, _)| n.clone()).collect(), shared: self.shared_of(e) }
     }
 
     fn compile_construct(&mut self, e: &'static Expr, sc: &Rc<Scope>) -> Code {
@@ -1033,11 +1043,7 @@ impl Interp {
             _ => {
                 // fun () -> e
                 let unit = Pat {
-                    desc: PatDesc::PConstruct {
-                        name: b"()".as_slice().into(),
-                        arg: None,
-                        where_: None,
-                    },
+                    desc: PatDesc::PConstruct { name: b"()".as_slice().into(), arg: None, where_: None },
                     loc: None,
                 };
                 let param = leak(Param { label: b"".as_slice().into(), optional: false, pat: unit, default: None });
@@ -1149,10 +1155,7 @@ impl Interp {
     fn record_matchers(&mut self, fields: &'static [(Name, Pat)], ps: &mut PatternScope) -> Vec<FieldMatcher> {
         fields
             .iter()
-            .map(|(name, p)| FieldMatcher {
-                name: name.clone(),
-                matcher: self.compile_pattern(p, ps),
-            })
+            .map(|(name, p)| FieldMatcher { name: name.clone(), matcher: self.compile_pattern(p, ps) })
             .collect()
     }
 

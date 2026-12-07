@@ -345,8 +345,7 @@ impl Interp {
             // A unit with only an interface (e.g. type definitions): its
             // module is computed when first used (it can use units that
             // come later in the link order).
-            let m = lazy_interface(self.parse(s).sigs, env, &self.names.declared);
-            self.names.pending.borrow_mut().push(m.clone());
+            let m = lazy_interface(self.parse(s).sigs, env, &self.declared);
             units.borrow_mut().set(k, Entry::Module(m.clone()));
             return Ok(m);
         }
@@ -395,8 +394,7 @@ impl Interp {
             let k = key(Ns::Module, &name);
             if file_exists(&interface) && !units.borrow().has(&k) {
                 let sigs = self.parse(&read_source(&interface)).sigs;
-                let m = lazy_interface(sigs, self.initial_env(units, true), &self.names.declared);
-                self.names.pending.borrow_mut().push(m.clone());
+                let m = lazy_interface(sigs, self.initial_env(units, true), &self.declared);
                 units.borrow_mut().set(k, Entry::Module(m));
             }
         }
@@ -489,9 +487,11 @@ impl Interp {
     }
 }
 
-/// A unit with only an interface: its module, computed when first used (or
-/// when a constructor or field is found nowhere: Disambiguation::pending).
+/// A unit with only an interface: its module, computed when first used.
+/// (The record types it declares are known before: record expressions
+/// need them.)
 fn lazy_interface(sigs: &'static [SigItem], env: Rc<Env>, declared: &Rc<RefCell<Declared>>) -> Rc<Module> {
+    declare_signature_records(declared, sigs);
     let declared = declared.clone();
     Module::lazy(Box::new(move || interface_module(&declared, sigs, &env)))
 }

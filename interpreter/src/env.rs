@@ -7,19 +7,20 @@
 //! the compilation units last (see driver.rs). The namespace is the first
 //! byte of a key (`Ns`), the name follows.
 //!
-//! What a type declaration brings into scope is described here: its
-//! constructors (Constructor: arity, inline record...) and the type itself
-//! (TypeInfo). Constructors and record types are also recorded in
-//! registries (Declared), by name and by labels: the interpreter has no
-//! type checker, and a constructor not in scope is found there
-//! (disambiguate.rs), as the record type of a record expression.
+//! What a type declaration brings into scope is described here: the type
+//! itself (TypeInfo, for `#t` patterns), and its record type if it is a
+//! record type (or has inline records), which is recorded by labels
+//! (Declared). The interpreter has no type checker, and needs none:
+//! constructors and records are represented by name (see
+//! Runtime::constructor_name, Runtime::descriptor), and a record expression
+//! takes the record type of its labels.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::ast::{Bytes, ConstructorDecl, FieldDecl, Name, Path, TypeDecl};
-use crate::interp::{Interp, PREDEFINED, fatal};
+use crate::ast::{Bytes, ConstructorDecl, FieldDecl, ModType, Name, Path, SigItem, TypeDecl};
+use crate::interp::{Interp, fatal};
 use crate::lexer::show;
 use crate::modules::{Module, resolve_module};
 use crate::runtime::hash::hash_variant;
@@ -84,7 +85,6 @@ impl Entry {
             _ => None,
         }
     }
-
 }
 
 /// A table that remembers the order in which keys were added. Small tables
@@ -417,13 +417,59 @@ pub fn type_has_tag(t: &Rc<TypeInfo>, tag: Value) -> bool {
     has_tag(t, tag, &mut Vec::new())
 }
 
-/// What the declarations of types so far say (see disambiguate.rs).
+/// The record types declared so far.
 #[derive(Default)]
 pub struct Declared {
     /// the record types (the last declared) by labels (sorted)
     pub records: HashMap<Vec<Name>, Rc<RecordType>>,
-    /// the names of exceptions and other extension constructors
-    pub extensions: HashSet<Name>,
+}
+
+impl Declared {
+    /// The record type of a record expression with these fields (possibly
+    /// qualified: "M.f"): the last declared with these labels. (Records are
+    /// represented by their labels: it only gives the mutability of the
+    /// fields and their order in the declaration.)
+    pub fn record_type(&self, names: &[Name]) -> Rc<RecordType> {
+        let mut labels: Vec<Name> = names.iter().map(|n| short_name(n).into()).collect();
+        labels.sort();
+        match self.records.get(&labels) {
+            Some(r) => r.clone(),
+            None => fatal(format!(
+                "no record type with the fields {}",
+                labels.iter().map(|l| show(l)).collect::<Vec<_>>().join(", ")
+            )),
+        }
+    }
+}
+
+/// The record types of the declarations of a signature (and of its
+/// modules): those of a unit with only an interface, whose module is
+/// computed when first used (driver.rs), are known before.
+pub fn declare_signature_records(declared: &RefCell<Declared>, items: &[SigItem]) {
+    for item in items {
+        match item {
+            SigItem::SigType(decls) => {
+                for decl in decls {
+                    for c in decl.constructors.iter().flatten() {
+                        inline_record(declared, c);
+                    }
+                    if let Some(fs) = &decl.fields {
+                        new_record_type(declared, fs);
+                    }
+                }
+            }
+            SigItem::SigException(c) => {
+                inline_record(declared, c);
+            }
+            SigItem::SigTypeExtension(cs) => {
+                for c in cs {
+                    inline_record(declared, c);
+                }
+            }
+            SigItem::SigModule { mtype: ModType::MTSig(items), .. } => declare_signature_records(declared, items),
+            _ => {}
+        }
+    }
 }
 
 /// A record type, its fields sorted by label (see RecordType), registered
@@ -486,22 +532,17 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
 
 impl Interp {
     /// Exceptions and `type t += ...` (constructors by name, as those of
-    /// variant types: see Runtime::constructor_name).
+    /// variant types: see Runtime::constructor_name): the record types of
+    /// their inline records.
     pub fn declare_extension_constructors(&mut self, decls: &[ConstructorDecl]) {
         for decl in decls {
-            inline_record(&self.names.declared, decl);
-            self.names.declared.borrow_mut().extensions.insert(decl.name.clone());
+            inline_record(&self.declared, decl);
         }
     }
 
     /// The initial environment of a program linked with the real standard
-    /// library: the compilation units (`units`: modules by key). (The
-    /// predefined exceptions are exceptions.)
+    /// library: the compilation units (`units`: modules by key).
     pub fn predefined_env(&self, units: &Vars) -> Rc<Env> {
-        let mut declared = self.names.declared.borrow_mut();
-        for (name, _) in PREDEFINED.iter() {
-            declared.extensions.insert(name.as_bytes().into());
-        }
         new_env(units.clone(), None)
     }
 }
