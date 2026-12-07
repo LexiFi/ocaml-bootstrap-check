@@ -371,8 +371,7 @@ pub fn interface_module(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> 
                 env = new_env(vars_of(&m), Some(env));
             }
             // (only the types)
-            SigItem::SigValue(_) | SigItem::SigException | SigItem::SigTypeExtension | SigItem::SigInclude(_) => {
-            }
+            SigItem::SigValue(_) | SigItem::SigException | SigItem::SigTypeExtension | SigItem::SigInclude(_) => {}
         }
     }
     Module::structure(vars)

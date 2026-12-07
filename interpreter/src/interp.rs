@@ -1,31 +1,28 @@
 //! The interpreter's state, and the values it makes that are not plain
 //! data.
 //!
-//! Values are OCaml's own, in the runtime's heap (see mlvalues.rs):
+//! Values are OCaml's own, in the runtime's heap (see mlvalues.rs), but
+//! for constructors and records, which are represented by name, whatever
+//! their types (there are no types):
 //!
 //!   OCaml                      here
 //!   int, char, bool, unit      tagged integers
-//!   constant constructors      tagged integers, numbered in order from 0
+//!   constructors (exceptions   [name] or [name; arg] (tag::BY_NAME), the
+//!     included)                  arguments in a tuple if several; those
+//!                                named as the predefined ones as in OCaml
+//!                                (see Runtime::constructor_name)
+//!   records                    [fields in the order of their labels;
+//!                                descriptor] (see Runtime::descriptor)
 //!   float                      a Double_tag block
 //!   string, bytes              a String_tag block
-//!   tuples, records, arrays,   a block: tag 0, but for constructors
-//!     non-constant               (numbered in order, from 0, apart from
-//!     constructors               the constant ones)
-//!   float arrays, records      a Double_array_tag block (see get_field)
-//!     of floats only
+//!   tuples, arrays             a block with tag 0
+//!   float arrays               a Double_array_tag block (see get_field)
 //!   empty arrays               Atom(0)
 //!   polymorphic variants       hash_variant(name), or [hash; arg]
 //!   lazy values                [closure] with Lazy_tag, then Forward_tag
 //!   int32, int64, nativeint    the runtime's custom blocks
-//!   exceptions                 see below
 //!   functions                  Closure_tag blocks (see below)
 //!   modules (first-class)      an Abstract_tag block (see module_value)
-//!
-//! Exceptions (and constructors of extensible types) are identified by a
-//! "slot": a block with Object_tag holding the name of the exception and a
-//! unique id. A constant exception is its slot; an exception with
-//! arguments is [slot; arg1; ...; argn]. Matching compares slots
-//! physically.
 //!
 //! A function value is a Closure_tag block, so that compare and Marshal
 //! reject it as OCaml does ("functional value"):
@@ -141,7 +138,7 @@ pub enum Function {
 pub const PARTIAL: usize = 0;
 
 /// The arguments of a partial application for the function its closure
-/// returns (see compile.rs, saturate): their labels and values.
+/// returns (see eval.rs, saturate): their labels and values.
 pub struct Pending {
     pub labels: Vec<Name>,
     pub values: Vec<Value>,
@@ -208,11 +205,8 @@ pub struct Interp {
 /// kind and location) and formats (by the address of their string).
 #[derive(Default)]
 pub struct NodeCaches {
-    pub constants: HashMap<usize, Value>,
-    pub constructor_names: HashMap<usize, Rc<ConstructorName>>,
     pub compiled_exprs: HashMap<usize, Rc<Compiled>>,
     pub compiled_lets: HashMap<usize, Rc<Compiled>>,
-    pub location_values: HashMap<Vec<u8>, Value>,
     pub formats: HashMap<u64, Value>,
 }
 
@@ -227,7 +221,7 @@ impl Interp {
         let mut rt = rt;
         // The predefined exceptions (those of caml_global_data,
         // runtime/startup_aux.c, and Todo), by name like the other
-        // constructors (see env.rs, Constructor): the string of each name,
+        // constructors (see Runtime::constructor_name): the string of each name,
         // and its value if constant
         let mut predefined = [(Value::UNIT, Value::UNIT); N_PREDEFINED];
         for (i, (name, _)) in PREDEFINED.iter().enumerate() {
@@ -336,17 +330,6 @@ impl Interp {
 
     pub fn string(&mut self, s: &[u8]) -> Value {
         self.rt.string(s)
-    }
-
-    /// The string of the name of a constructor, and its value if constant
-    /// (Runtime::constructor_name).
-    pub fn constructor_name(&mut self, c: &ConstructorName) -> (Value, Value) {
-        if let Some(v) = c.values.get() {
-            return v;
-        }
-        let v = self.rt.constructor_name(&c.name);
-        c.values.set(Some(v));
-        v
     }
 
     /// Is v a constructor by name, of the name `name` (the shared string:

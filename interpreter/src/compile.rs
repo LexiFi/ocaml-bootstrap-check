@@ -44,12 +44,13 @@
 //! the components of tuples and constructors, right to left (then the
 //! function, for applications); `let ... and ...` left to right; the
 //! components of a tuple that is matched (without exception cases) left to
-//! right.
+//! right. (The fields of a record: right to left in the source, where
+//! ocamlc follows the declaration.)
 //!
 //! The syntax tree lives as long as the program (it is leaked, see
-//! driver.rs): code refers to its nodes, and the caches of nodes (whether
-//! an expression is a constant, which constructor a name resolves to) are
-//! in tables keyed by their address.
+//! driver.rs): code refers to its nodes, and the caches of nodes (the code
+//! of expressions and `let`s compiled once) are in tables keyed by their
+//! address.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -57,9 +58,9 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::env::*;
 use crate::interp::*;
+use crate::runtime::Runtime;
 use crate::runtime::hash::hash_variant;
 use crate::runtime::mlvalues::{Value, tag};
-use crate::translprim::Special;
 
 pub(crate) const NONE: Value = Value::of_int(0);
 
@@ -343,7 +344,6 @@ pub enum Code {
     SetField(Box<SetFieldCode>),
     Array(Vec<Code>),
     Object(Vec<Code>),
-    ExtensionConstructor(Rc<ConstructorName>),
     AtomicLoc(Box<(Name, Code)>),
     If(Box<(Code, Code, Option<Code>)>),
     Sequence(Box<(Code, Code)>),
@@ -389,7 +389,6 @@ pub struct ApplyCode {
     /// e1 && e2 and the like (see run_special): e2 in tail position, if
     /// this is
     pub a1_tail: Option<Code>,
-    pub revapply: Special,
 }
 
 /// A record expression (or the inline record of a constructor): the code
@@ -410,26 +409,22 @@ pub enum ConstructArg {
     Other(Code),
 }
 
-/// A constructor as written in an expression or a pattern: its name
-/// (without the path of its module), and once known the string of its name
-/// and its value if constant (Interp::constructor_name). (Constructors are
-/// represented by their names: see Runtime::constructor_name.)
+/// A constructor as written in an expression or a pattern (constructors
+/// are represented by their names: see Runtime::constructor_name): its name
+/// (without the path of its module), the string of its name, its value if
+/// constant, and for the names of the constructors of the predefined types,
+/// their value or tag.
 pub struct ConstructorName {
     pub name: Name,
-    pub values: Cell<Option<(Value, Value)>>,
+    pub string: Value,
+    pub constant: Value,
+    pub predefined: Option<i64>,
 }
 
-impl ConstructorName {
-    pub fn new(name: &[u8]) -> ConstructorName {
-        ConstructorName { name: short_name(name).into(), values: Cell::new(None) }
-    }
-}
-
-/// A constructor (applied or not).
+/// A constructor applied to an argument.
 pub struct ConstructCode {
-    pub name: Rc<ConstructorName>,
-    pub where_: Option<Loc>,
-    pub arg: Option<ConstructArg>,
+    pub name: ConstructorName,
+    pub arg: ConstructArg,
 }
 
 pub struct VariantCode {
@@ -545,8 +540,7 @@ pub struct Compiled {
 
 /// A pattern is compiled to a matcher: what `matches` does with the value,
 /// the frame where it binds its variables (in slots allocated when
-/// compiling), the environment (where constructors and fields are looked
-/// up) and the type of the value if known (see match_construct).
+/// compiling), and the environment (for the modules of patterns).
 pub enum Matcher {
     Any,
     Var(usize),
@@ -564,16 +558,14 @@ pub enum Matcher {
     Type(Path),
 }
 
-/// The fields of a record pattern, with their matchers (and whether they
-/// take the type of the field).
+/// The fields of a record pattern, with their matchers.
 pub struct FieldMatcher {
     pub name: Name,
     pub matcher: Matcher,
 }
 
 pub struct ConstructMatcher {
-    pub name: Rc<ConstructorName>,
-    pub has_arg: bool,
+    pub name: ConstructorName,
     /// the argument (a Matcher::Tuple for C (p1, ..., pn), whose items
     /// are then the n arguments; a Matcher::Record for an inline record)
     pub whole: Option<Matcher>,
@@ -581,7 +573,6 @@ pub struct ConstructMatcher {
 
 pub struct RecordPattern {
     pub fields: Vec<FieldMatcher>,
-    pub names: Vec<Name>,
 }
 
 /// When compiling a pattern: the frame and the slots of its variables (the
@@ -605,8 +596,8 @@ impl PatternScope {
     }
 }
 
-/// (the sub-patterns that use the declared type of the argument: see the
-/// matchers of constructors and records)
+/// The operators whose application may be special (see eval.rs,
+/// run_special), if they are the primitives.
 fn is_special_name(name: &[u8]) -> bool {
     matches!(name, b"&&" | b"||" | b"&" | b"or" | b"|>" | b"@@")
 }
@@ -618,26 +609,22 @@ fn leak<T>(x: T) -> &'static T {
 // -- Compiling ------------------------------------------------------------------------------
 
 impl Interp {
-    fn constructor_name_of<T>(&mut self, node: &T, name: &Name) -> Rc<ConstructorName> {
-        self.caches.constructor_names.entry(addr(node)).or_insert_with(|| Rc::new(ConstructorName::new(name))).clone()
+    fn constructor_name(&mut self, name: &[u8]) -> ConstructorName {
+        let name: Name = short_name(name).into();
+        let (string, constant) = self.rt.constructor_name(&name);
+        ConstructorName { predefined: Runtime::predefined_constructor(&name), name, string, constant }
     }
 
-    /// The OCaml value of a constant of the syntax tree, made once (it is
-    /// physically the same each time, as in OCaml).
-    fn constant_value(&mut self, e: &Expr, k: &Constant) -> Value {
-        if let Some(&v) = self.caches.constants.get(&addr(e)) {
-            return v;
-        }
-        let v = match k {
+    /// The OCaml value of a constant of the syntax tree.
+    fn constant_value(&mut self, k: &Constant) -> Value {
+        match k {
             Constant::Int(i) => Value::of_int(*i),
             Constant::Float(f) => self.rt.box_double(*f),
             Constant::String(s) => self.string(s),
             Constant::Int32(i) => self.rt.heap.copy_int32(*i as i32),
             Constant::Int64(i) => self.rt.heap.copy_int64(*i),
             Constant::Nativeint(i) => self.rt.heap.copy_nativeint(*i),
-        };
-        self.caches.constants.insert(addr(e), v);
-        v
+        }
     }
 
     fn compile_let_env(&mut self, binding: LetEnv, body: &'static Expr, sc: &Rc<Scope>, tail: bool) -> Code {
@@ -652,7 +639,7 @@ impl Interp {
         match e {
             Expr::Var { name, path, loc } => self.compile_var(name, path, loc, sc),
             Expr::Apply { func, args, labels } => self.compile_apply(func, args, labels.as_deref(), sc, tail),
-            Expr::Const(k) => Code::Const(self.constant_value(e, k)),
+            Expr::Const(k) => Code::Const(self.constant_value(k)),
             Expr::Construct { .. } => self.compile_construct(e, sc),
             Expr::Field { expr, name, where_ } => self.compile_field(expr, name, where_, sc),
             Expr::Let { rec_, bindings, body, loc } => {
@@ -692,16 +679,12 @@ impl Interp {
                 let b = self.compile(b, sc, tail);
                 Code::Sequence(Box::new((a, b)))
             }
-            Expr::Tuple(items) => {
-                Code::Tuple(items.iter().map(|x| self.compile(x, sc, false)).collect())
-            }
+            Expr::Tuple(items) => Code::Tuple(items.iter().map(|x| self.compile(x, sc, false)).collect()),
             Expr::Fun { params, body } => {
                 let (id, fc) = self.new_funcode(params.iter().collect(), body, sc);
                 Code::Fun(id, fc)
             }
-            Expr::Record { .. } => {
-                Code::Record(Box::new(self.record_code(e, sc)))
-            }
+            Expr::Record { .. } => Code::Record(Box::new(self.record_code(e, sc))),
             Expr::Variant { tag, arg } => {
                 let hash = Value::of_int(hash_variant(tag));
                 match arg {
@@ -718,7 +701,7 @@ impl Interp {
                 Code::SetField(Box::new(SetFieldCode { record, value, name: name.clone() }))
             }
             Expr::Object(vals) => Code::Object(vals.iter().map(|x| self.compile(x, sc, false)).collect()),
-            Expr::ExtensionConstructor(name) => Code::ExtensionConstructor(Rc::new(ConstructorName::new(name))),
+            Expr::ExtensionConstructor(name) => Code::Const(self.constructor_name(name).constant),
             Expr::AtomicLoc { expr, field } => {
                 let code = self.compile(expr, sc, false);
                 Code::AtomicLoc(Box::new((field.clone(), code)))
@@ -842,15 +825,7 @@ impl Interp {
         let fcode = self.compile(func, sc, false);
         let codes: Vec<Code> = args.iter().map(|x| self.compile(x, sc, false)).collect();
         let is_var = matches!(func, Expr::Var { .. });
-        let mut c = ApplyCode {
-            func: fcode,
-            args: codes,
-            labels: None,
-            is_var,
-            tail,
-            a1_tail: None,
-            revapply: Special::Ordinary,
-        };
+        let mut c = ApplyCode { func: fcode, args: codes, labels: None, is_var, tail, a1_tail: None };
         if labels.is_some() {
             c.labels = labels;
             return Code::Labelled(Box::new(c));
@@ -865,11 +840,6 @@ impl Interp {
             if tail {
                 c.a1_tail = Some(self.compile(&args[1], sc, true));
             }
-            c.revapply = match &**name {
-                b"|>" => Special::RevApply,
-                b"@@" => Special::Apply,
-                _ => Special::Ordinary,
-            };
             return Code::Special(Box::new(c));
         }
         Code::Apply(Box::new(c))
@@ -888,19 +858,15 @@ impl Interp {
     }
 
     fn compile_construct(&mut self, e: &'static Expr, sc: &Rc<Scope>) -> Code {
-        let Expr::Construct { name, arg, where_ } = e else { unreachable!() };
-        let name = self.constructor_name_of(e, name);
-        let mut c = ConstructCode { name, where_: where_.clone(), arg: None };
-        if let Some(a) = arg {
-            c.arg = Some(match &**a {
-                Expr::Record { .. } => {
-                    ConstructArg::Record(Box::new(self.record_code(a, sc)))
-                }
-                Expr::Tuple(items) => ConstructArg::Tuple(items.iter().map(|x| self.compile(x, sc, false)).collect()),
-                _ => ConstructArg::Other(self.compile(a, sc, false)),
-            });
-        }
-        Code::Construct(Box::new(c))
+        let Expr::Construct { name, arg, .. } = e else { unreachable!() };
+        let name = self.constructor_name(name);
+        let Some(a) = arg else { return Code::Const(name.constant) };
+        let arg = match &**a {
+            Expr::Record { .. } => ConstructArg::Record(Box::new(self.record_code(a, sc))),
+            Expr::Tuple(items) => ConstructArg::Tuple(items.iter().map(|x| self.compile(x, sc, false)).collect()),
+            _ => ConstructArg::Other(self.compile(a, sc, false)),
+        };
+        Code::Construct(Box::new(ConstructCode { name, arg }))
     }
 
     fn compile_field(&mut self, expr: &'static Expr, name: &Name, where_: &Option<Loc>, sc: &Rc<Scope>) -> Code {
@@ -917,7 +883,7 @@ impl Interp {
     fn compile_lazy(&mut self, x: &'static Expr, sc: &Rc<Scope>) -> Code {
         match x {
             Expr::Const(k) => {
-                let v = self.constant_value(x, k);
+                let v = self.constant_value(k);
                 Code::Const(if self.is_float(v) { self.make_block(tag::FORWARD, &[v]) } else { v })
             }
             Expr::Fun { .. } | Expr::Construct { arg: None, .. } => self.compile(x, sc, false),
@@ -1034,20 +1000,13 @@ impl Interp {
         (with_env(&sc, env_slot, false), matcher, Some(post))
     }
 
-    fn record_matchers(&mut self, fields: &'static [(Name, Pat)], ps: &mut PatternScope) -> Vec<FieldMatcher> {
-        fields
-            .iter()
-            .map(|(name, p)| FieldMatcher { name: name.clone(), matcher: self.compile_pattern(p, ps) })
-            .collect()
-    }
-
     fn compile_pattern(&mut self, pat: &'static Pat, ps: &mut PatternScope) -> Matcher {
         match &pat.desc {
             PatDesc::PVar { name, .. } => Matcher::Var(ps.slot(name)),
             PatDesc::PAny => Matcher::Any,
             PatDesc::PConstruct { name, arg, .. } => {
-                let name = self.constructor_name_of(pat, name);
-                let mut m = ConstructMatcher { name, has_arg: arg.is_some(), whole: None };
+                let name = self.constructor_name(name);
+                let mut m = ConstructMatcher { name, whole: None };
                 if let Some(a) = arg {
                     // (compiled once: its variables have one slot each)
                     m.whole = Some(self.compile_pattern(a, ps));
@@ -1057,9 +1016,11 @@ impl Interp {
             PatDesc::PConst(k) => Matcher::Const(k.clone()),
             PatDesc::PTuple(items) => Matcher::Tuple(items.iter().map(|p| self.compile_pattern(p, ps)).collect()),
             PatDesc::PRecord(fields) => {
-                let names = fields.iter().map(|(n, _)| n.clone()).collect();
-                let fields = self.record_matchers(fields, ps);
-                Matcher::Record(Box::new(RecordPattern { fields, names }))
+                let fields = fields
+                    .iter()
+                    .map(|(name, p)| FieldMatcher { name: name.clone(), matcher: self.compile_pattern(p, ps) })
+                    .collect();
+                Matcher::Record(Box::new(RecordPattern { fields }))
             }
             PatDesc::PAlias { pat, name } => {
                 let inner = self.compile_pattern(pat, ps);

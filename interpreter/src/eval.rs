@@ -8,7 +8,7 @@ use crate::compile::*;
 use crate::env::*;
 use crate::interp::*;
 use crate::modules::Module;
-use crate::runtime::Runtime;
+
 use crate::runtime::fail::{Fail, Res};
 use crate::runtime::mlvalues::{Value, tag};
 use crate::translprim::Special;
@@ -502,7 +502,6 @@ impl Interp {
             Code::SetField(x) => self.run_set_field(x, f),
             Code::Array(items) => self.run_array(items, f),
             Code::Object(items) => self.run_object(items, f),
-            Code::ExtensionConstructor(c) => Ok(self.constructor_name(c).1),
             Code::AtomicLoc(x) => {
                 let (name, code) = &**x;
                 let r = self.run(code, f)?;
@@ -575,8 +574,8 @@ impl Interp {
     // -- Variables and constants --
 
     /// The value of __LOC__ and the like at location `loc` (as computed by
-    /// Translprim.lambda_of_loc): a constant, the same value each time.
-    fn compute_location_value(&mut self, kind: &[u8], loc: Option<&Loc>) -> Value {
+    /// Translprim.lambda_of_loc).
+    fn location_value(&mut self, kind: &[u8], loc: Option<&Loc>) -> Value {
         let (file, line, col, end_col) = match loc {
             Some(l) => (l.file.to_vec(), l.line, l.col, l.end_col),
             None => (Vec::new(), 0, 0, 0),
@@ -602,19 +601,6 @@ impl Interp {
             }
             _ => fatal(format!("unsupported primitive %loc_{}", show(kind))),
         }
-    }
-
-    fn location_value(&mut self, kind: &[u8], loc: Option<&Loc>) -> Value {
-        let k = match loc {
-            Some(l) => format!("{} {}:{}:{}:{}", show(kind), show(&l.file), l.line, l.col, l.end_col),
-            None => format!("{} ", show(kind)),
-        };
-        if let Some(&v) = self.caches.location_values.get(k.as_bytes()) {
-            return v;
-        }
-        let v = self.compute_location_value(kind, loc);
-        self.caches.location_values.insert(k.into_bytes(), v);
-        v
     }
 
     /// The value v of a variable used at `loc`; for __LOC__ and the like,
@@ -712,7 +698,7 @@ impl Interp {
                 }
                 return self.run(c.a1_tail.as_ref().unwrap_or(&c.args[1]), f);
             }
-            if c.revapply != Special::Ordinary && p.special == c.revapply {
+            if p.special == Special::RevApply || p.special == Special::Apply {
                 let (x, h) = if p.special == Special::RevApply {
                     let x = self.run(&c.args[0], f)?;
                     (x, self.run(&c.args[1], f)?)
@@ -825,10 +811,9 @@ impl Interp {
     }
 
     /// A constructor with an argument (see Runtime::constructor_name).
-    fn build_construct(&mut self, cc: &ConstructCode, arg: &ConstructArg, f: usize) -> Res<Value> {
-        let (name, _) = self.constructor_name(&cc.name);
-        let t = Runtime::predefined_constructor(self.rt.heap.bytes(name));
-        if t.is_some() && &*cc.name.name == b"::" {
+    fn run_construct(&mut self, cc: &ConstructCode, f: usize) -> Res<Value> {
+        let (c, arg) = (&cc.name, &cc.arg);
+        if c.predefined.is_some() && &*c.name == b"::" {
             // [hd; tl], as the lists of OCaml (evaluated right to left)
             let fields = match arg {
                 ConstructArg::Tuple(t) if t.len() == 2 => {
@@ -845,10 +830,10 @@ impl Interp {
         // one argument: the argument, the tuple of the arguments, or the
         // inline record
         let a = self.run_whole(arg, f)?;
-        Ok(match t {
+        Ok(match c.predefined {
             // [arg], as Some
             Some(t) => self.make_block(t as u8, &[a]),
-            None => self.make_block(tag::BY_NAME, &[name, a]),
+            None => self.make_block(tag::BY_NAME, &[c.string, a]),
         })
     }
 
@@ -858,13 +843,6 @@ impl Interp {
             ConstructArg::Record(r) => self.run_record(r, f),
             ConstructArg::Tuple(t) => self.run_tuple(t, f),
             ConstructArg::Other(code) => self.run(code, f),
-        }
-    }
-
-    fn run_construct(&mut self, cc: &ConstructCode, f: usize) -> Res<Value> {
-        match &cc.arg {
-            None => Ok(self.constructor_name(&cc.name).1),
-            Some(arg) => self.build_construct(cc, arg, f),
         }
     }
 
@@ -885,7 +863,7 @@ impl Interp {
     fn run_field(&mut self, c: &FieldCode, f: usize) -> Res<Value> {
         let r = self.run(&c.record, f)?;
         let p = self.field_position(r, &c.short, c.where_.as_ref());
-        Ok(self.get_field(r, p))
+        Ok(self.field(r, p))
     }
 
     fn run_set_field(&mut self, c: &SetFieldCode, f: usize) -> Res<Value> {
@@ -1061,7 +1039,6 @@ impl Interp {
 
     // -- Modules in expressions --
 
-    /// Exceptions in a `let module` are not qualified by a path.
     fn run_module_expr(&mut self, m: &ModuleExprCode, f: usize) -> Res<Rc<Module>> {
         let menv = self.make_module_env(&m.menv, f);
         self.eval_module_expr(m.mexpr, &menv)
@@ -1177,7 +1154,7 @@ impl Interp {
         let ebb = self.apply(fmt_ebb_of_string, &[no, s], Some(&labels))?;
         // (Fmt_EBB fmt and Format (fmt, s) are [name; arg])
         let fmt = self.field(ebb, 1);
-        let name = self.constructor_name(format).0;
+        let name = format.string;
         let args = self.make_block(0, &[fmt, s]);
         let result = self.make_block(tag::BY_NAME, &[name, args]);
         self.caches.formats.insert(s.0, result);
@@ -1197,7 +1174,7 @@ impl Interp {
             Matcher::Const(k) => self.match_const(k, v),
             Matcher::Tuple(items) => {
                 for (i, item) in items.iter().enumerate() {
-                    let x = self.get_field(v, i);
+                    let x = self.field(v, i);
                     if !self.matches(item, x, f, env)? {
                         return Ok(false);
                     }
@@ -1275,18 +1252,12 @@ impl Interp {
         }
     }
 
-    /// Match the fields of a record pattern against a block of the given
-    /// record type.
-    fn match_record(
-        &mut self,
-        fields: &[FieldMatcher],
-        v: Value,
-        f: usize,
-        env: &Rc<Env>,
-        record: &RecordType,
-    ) -> Res<bool> {
-        for fm in fields {
-            let x = self.get_field(v, record.index(&fm.name));
+    /// Match the fields of a record pattern (their positions in the record
+    /// are those of its labels: see RecordType).
+    fn match_record_pattern(&mut self, r: &RecordPattern, v: Value, f: usize, env: &Rc<Env>) -> Res<bool> {
+        let Some(rt) = self.record_type_of(v) else { fatal("a record pattern matched against a value without record") };
+        for fm in &r.fields {
+            let x = self.field(v, rt.index(&fm.name));
             if !self.matches(&fm.matcher, x, f, env)? {
                 return Ok(false);
             }
@@ -1294,49 +1265,43 @@ impl Interp {
         Ok(true)
     }
 
-    fn match_record_pattern(&mut self, r: &RecordPattern, v: Value, f: usize, env: &Rc<Env>) -> Res<bool> {
-        let Some(rt) = self.record_type_of(v) else { fatal("a record pattern matched against a value without record") };
-        self.match_record(&r.fields, v, f, env, &rt)
-    }
-
     fn match_construct(&mut self, m: &ConstructMatcher, v: Value, f: usize, env: &Rc<Env>) -> Res<bool> {
-        let (name, constant) = self.constructor_name(&m.name);
+        let c = &m.name;
+        let Some(whole) = &m.whole else { return Ok(v == c.constant) };
         let mut v = v;
-        if m.has_arg && self.is_string(v) && &*m.name.name == b"Format" {
-            v = self.string_to_format(v, &m.name)?;
+        if self.is_string(v) && &*c.name == b"Format" {
+            v = self.string_to_format(v, c)?;
         }
-        // (see build_construct)
-        let a = match Runtime::predefined_constructor(self.rt.heap.bytes(name)) {
-            _ if !m.has_arg => return Ok(v == constant),
+        // (see run_construct)
+        let a = match c.predefined {
             None => {
                 // (a constructor of the same name may be constant: names are
                 // shared by types)
-                if !self.has_name(v, name) || self.block_size(v) != 2 {
+                if !self.has_name(v, c.string) || self.block_size(v) != 2 {
                     return Ok(false);
                 }
-                self.get_field(v, 1)
+                self.field(v, 1)
             }
             Some(t) => {
                 if !self.is_block(v) || self.tag(v) as i64 != t {
                     return Ok(false);
                 }
-                if &*m.name.name == b"::" {
-                    let (hd, tl) = (self.get_field(v, 0), self.get_field(v, 1));
-                    match &m.whole {
-                        Some(Matcher::Tuple(items)) if items.len() == 2 => {
+                if &*c.name == b"::" {
+                    let (hd, tl) = (self.field(v, 0), self.field(v, 1));
+                    match whole {
+                        Matcher::Tuple(items) if items.len() == 2 => {
                             return Ok(self.matches(&items[0], hd, f, env)? && self.matches(&items[1], tl, f, env)?);
                         }
                         _ => self.make_block(0, &[hd, tl]),
                     }
                 } else {
-                    self.get_field(v, 0)
+                    self.field(v, 0)
                 }
             }
         };
-        match &m.whole {
-            None => Ok(true),
-            Some(Matcher::Record(r)) => self.match_record_pattern(r, a, f, env),
-            Some(w) => self.matches(w, a, f, env),
+        match whole {
+            Matcher::Record(r) => self.match_record_pattern(r, a, f, env),
+            w => self.matches(w, a, f, env),
         }
     }
 }

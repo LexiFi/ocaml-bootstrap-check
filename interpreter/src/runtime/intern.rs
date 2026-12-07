@@ -363,7 +363,14 @@ impl State<'_, '_> {
                 stack.push(Op::FreshOid(v));
                 stack.push(Op::ReadItems { base: Some(v), index: 0, count: 2 });
             }
-            tag::CLOSURE | tag::INFIX | tag::CONT | tag::ABSTRACT | tag::STRING | tag::DOUBLE | tag::DOUBLE_ARRAY | tag::CUSTOM => {
+            tag::CLOSURE
+            | tag::INFIX
+            | tag::CONT
+            | tag::ABSTRACT
+            | tag::STRING
+            | tag::DOUBLE
+            | tag::DOUBLE_ARRAY
+            | tag::CUSTOM => {
                 return self.fail("bad block tag");
             }
             _ => stack.push(Op::ReadItems { base: Some(v), index: 0, count: size }),

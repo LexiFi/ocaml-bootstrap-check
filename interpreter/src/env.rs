@@ -333,12 +333,7 @@ impl RecordType {
     /// The record type of the labels `names` (sorted).
     pub fn of_labels(names: Vec<Name>) -> RecordType {
         let positions = names.iter().enumerate().map(|(i, n)| (n.clone(), i)).collect();
-        RecordType {
-            n: names.len(),
-            names,
-            positions,
-            descriptor: Cell::new(None),
-        }
+        RecordType { n: names.len(), names, positions, descriptor: Cell::new(None) }
     }
 
     /// The index of the field `name` (possibly qualified: "M.f") in the
@@ -353,7 +348,6 @@ impl RecordType {
             None => fatal(format!("no field {} in this record", show(short_name(name)))),
         }
     }
-
 }
 
 /// What we know of a type t, for `#t` patterns: the polymorphic variant

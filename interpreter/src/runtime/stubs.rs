@@ -83,7 +83,6 @@ const BACKTRACE: &[(&str, Prim)] = &[
     ("caml_ml_debug_info_status", |_, _| Ok(Value::of_int(0))),
 ];
 
-
 const MISC: &[(&str, Prim)] = &[
     ("caml_register_named_value", |rt, a| {
         let name = rt.bytes_of(a[0]);
