@@ -157,14 +157,10 @@ fn uniform_array_fill(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 // -- let rec (obj.c) ------------------------------------------------------------------
 
 pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
-    ("caml_array_get_addr", get_addr),
     ("caml_array_get", array_get),
-    ("caml_array_set_addr", set_addr),
+    ("caml_floatarray_get", floatarray_get),
     ("caml_floatarray_set", floatarray_set),
     ("caml_array_set", array_set),
-    ("caml_array_unsafe_get", array_get),
-    ("caml_floatarray_unsafe_set", floatarray_set),
-    ("caml_array_unsafe_set", array_set),
     ("caml_floatarray_create", floatarray_create),
     ("caml_array_create_float", floatarray_create),
     ("caml_make_float_vect", floatarray_create),
@@ -172,10 +168,8 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_array_make", array_make),
     ("caml_make_vect", array_make),
     ("caml_floatarray_blit", array_blit),
-    ("caml_uniform_array_blit", array_blit),
     ("caml_array_blit", array_blit),
     ("caml_array_sub", |rt, a| sub(rt, a, None)),
     ("caml_array_append", |rt, a| append(rt, a, None)),
-    ("caml_uniform_array_fill", uniform_array_fill),
     ("caml_array_fill", array_fill),
 ]];

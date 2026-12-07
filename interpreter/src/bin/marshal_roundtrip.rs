@@ -1,8 +1,8 @@
 //! marshal_roundtrip FILE...: reads every value marshalled in the given
-//! .cmi files, .cmo files and bytecode executables (their DATA, CRCS
-//! and SYMB sections) with input_value, writes it back with
-//! output_value, and checks that the bytes are those of the file: a test
-//! of intern.rs and extern.rs on what the compiler writes.
+//! .cmi files and bytecode executables (their DATA, CRCS and SYMB
+//! sections) with input_value, writes it back with output_value, and
+//! checks that the bytes are those of the file: a test of intern.rs and
+//! extern.rs on what the compiler writes.
 
 #![forbid(unsafe_code)]
 
@@ -50,17 +50,6 @@ fn check(path: &str) -> Result<usize, String> {
     if data.starts_with(b"Caml1999I") {
         // .cmi: the magic number, then the values
         return sequence(&mut heap, &data, 12, data.len());
-    }
-    if data.starts_with(b"Caml1999O") {
-        // .cmo: the magic number, the position of the compilation unit, the
-        // code, the debugging information if any, the compilation unit
-        let pos_compunit = be32(&data, 12);
-        let n = sequence(&mut heap, &data, pos_compunit, data.len())?;
-        // The code size is field 2 of the compilation unit (cu_codesize),
-        // the debugging information follows the code
-        let cu = input_val_from_bytes(&mut heap, &data, pos_compunit, None).map_err(|e| format!("{e:?}"))?;
-        let codesize = heap.field(cu, 2).int() as usize;
-        return Ok(n + sequence(&mut heap, &data, 16 + codesize, pos_compunit)?);
     }
     if data.len() >= 16 && data[data.len() - 12..].starts_with(b"Caml1999X") {
         // An executable: the sections, their table, the number of sections

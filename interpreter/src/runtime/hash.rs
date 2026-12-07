@@ -31,11 +31,6 @@ pub fn mix_intnat(h: u32, d: i64) -> u32 {
     mix(h, n)
 }
 
-pub fn mix_int64(h: u32, d: i64) -> u32 {
-    let h = mix(h, d as u32);
-    mix(h, (d >> 32) as u32)
-}
-
 /// Mix a float: +0.0 and -0.0 alike, and all NaNs alike.
 pub fn mix_double(hash: u32, d: f64) -> u32 {
     let bits = d.to_bits();
@@ -50,17 +45,6 @@ pub fn mix_double(hash: u32, d: f64) -> u32 {
     }
     let hash = mix(hash, l);
     mix(hash, h)
-}
-
-/// Mix a single-precision float: +0.0 and -0.0 alike, and all NaNs alike.
-pub fn mix_float(hash: u32, d: f32) -> u32 {
-    let mut n = d.to_bits();
-    if (n & 0x7F800000) == 0x7F800000 && (n & 0x007FFFFF) != 0 {
-        n = 0x7F800001;
-    } else if n == 0x80000000 {
-        n = 0;
-    }
-    mix(hash, n)
 }
 
 /// Mix a string: by 32-bit little-endian words, then the last bytes, then

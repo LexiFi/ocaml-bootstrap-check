@@ -11,7 +11,7 @@ use crate::runtime::alloc::Heap;
 use crate::runtime::custom::CustomOps;
 use crate::runtime::r#extern::*;
 use crate::runtime::fail::{Fail, Res, failwith};
-use crate::runtime::mlvalues::{Value, closinfo, header, tag};
+use crate::runtime::mlvalues::{Value, header, tag};
 
 /// The bytes being read.
 pub struct Reader<'a> {
@@ -68,23 +68,6 @@ impl<'a> Reader<'a> {
     pub fn readblock(&mut self, n: usize) -> Res<&'a [u8]> {
         self.take(n)
     }
-
-    /// A variable-length number (in compressed headers), and whether it
-    /// overflowed.
-    fn readvlq(&mut self) -> Res<(u64, bool)> {
-        let mut c = self.read8u()?;
-        let mut n = (c & 0x7F) as u64;
-        let mut overflow = false;
-        while c & 0x80 != 0 {
-            c = self.read8u()?;
-            let n7 = n << 7;
-            if n != n7 >> 7 {
-                overflow = true;
-            }
-            n = n7 | (c & 0x7F) as u64;
-        }
-        Ok((n, overflow))
-    }
 }
 
 /// The header of marshalled data.
@@ -93,7 +76,6 @@ pub struct MarshalHeader {
     pub data_len: u64,
     pub num_objects: u64,
     pub whsize: u64,
-    pub compressed: bool,
 }
 
 fn failwith2<T>(fun_name: &str, msg: &str) -> Res<T> {
@@ -108,27 +90,17 @@ pub fn parse_header(r: &mut Reader, fun_name: &str) -> Res<MarshalHeader> {
             let num_objects = r.read32u()? as u64;
             r.read32u()?;
             let whsize = r.read32u()? as u64;
-            Ok(MarshalHeader { header_len: 20, data_len, num_objects, whsize, compressed: false })
+            Ok(MarshalHeader { header_len: 20, data_len, num_objects, whsize })
         }
         INTEXT_MAGIC_NUMBER_BIG => {
             r.read32u()?;
             let data_len = r.read64u()?;
             let num_objects = r.read64u()?;
             let whsize = r.read64u()?;
-            Ok(MarshalHeader { header_len: 32, data_len, num_objects, whsize, compressed: false })
+            Ok(MarshalHeader { header_len: 32, data_len, num_objects, whsize })
         }
-        INTEXT_MAGIC_NUMBER_COMPRESSED => {
-            let header_len = (r.read8u()? & 0x3F) as usize;
-            let (data_len, o1) = r.readvlq()?;
-            let (_uncompressed_data_len, o2) = r.readvlq()?;
-            let (num_objects, o3) = r.readvlq()?;
-            r.readvlq()?;
-            let (whsize, o4) = r.readvlq()?;
-            if o1 || o2 || o3 || o4 {
-                return failwith2(fun_name, "object too large to be read back on this platform");
-            }
-            Ok(MarshalHeader { header_len, data_len, num_objects, whsize, compressed: true })
-        }
+        // (as an OCaml without zstd, as the bootstrap's)
+        INTEXT_MAGIC_NUMBER_COMPRESSED => failwith2(fun_name, "compressed object, cannot decompress"),
         _ => failwith2(fun_name, "bad object"),
     }
 }
@@ -142,15 +114,11 @@ enum Dest {
 
 enum Op {
     /// Read `count` values into the fields of `base` from `index` (or into
-    /// the result); code pointers are allowed in closures.
-    ReadItems { base: Option<Value>, index: usize, count: usize, code_pointers: bool },
+    /// the result).
+    ReadItems { base: Option<Value>, index: usize, count: usize },
     /// Give the object a fresh identifier (unless it is a predefined
     /// exception)
     FreshOid(Value),
-    /// Shift the pointer at `dest` by `ofs` bytes (an infix pointer)
-    Shift { dest: Dest, ofs: u64 },
-    /// Check that the closure is well formed
-    CheckClosure(Value),
     /// Take the shared constructor or descriptor (see Interned) for the
     /// block v at `dest`, the object `index` of the table
     Intern { dest: Dest, v: Value, index: Option<usize> },
@@ -177,13 +145,6 @@ impl State<'_, '_> {
         }
     }
 
-    fn get(&self, dest: Dest) -> Value {
-        match dest {
-            Dest::Root => self.root,
-            Dest::Field(b, i) => self.heap.field(b, i),
-        }
-    }
-
     fn record_obj(&mut self, v: Value) -> Res<()> {
         if let Some(table) = &mut self.obj_table {
             if table.len() as u64 >= self.num_objects {
@@ -200,9 +161,9 @@ impl State<'_, '_> {
 
     /// intern_rec: reads one value into the result.
     fn intern_rec(&mut self) -> Res<()> {
-        let mut stack = vec![Op::ReadItems { base: None, index: 0, count: 1, code_pointers: false }];
+        let mut stack = vec![Op::ReadItems { base: None, index: 0, count: 1 }];
         while let Some(op) = stack.last_mut() {
-            let (dest, code_pointers) = match op {
+            let dest = match op {
                 Op::FreshOid(v) => {
                     let v = *v;
                     stack.pop();
@@ -211,21 +172,6 @@ impl State<'_, '_> {
                         let id = self.heap.fresh_oo_id();
                         self.heap.set_field(v, 1, Value::of_int(id));
                     }
-                    continue;
-                }
-                Op::Shift { dest, ofs } => {
-                    let (dest, ofs) = (*dest, *ofs);
-                    stack.pop();
-                    let v = self.get(dest);
-                    let ok = v.is_block()
-                        && ofs % 8 == 0
-                        && ofs < 8 * self.heap.wosize(v) as u64
-                        && self.heap.tag(Value(v.0 + ofs)) == tag::INFIX
-                        && 8 * self.heap.wosize(Value(v.0 + ofs)) as u64 == ofs;
-                    if !ok {
-                        return self.fail("bad infix offset");
-                    }
-                    self.set(dest, Value(v.0 + ofs));
                     continue;
                 }
                 Op::Intern { dest, v, index } => {
@@ -240,26 +186,17 @@ impl State<'_, '_> {
                     }
                     continue;
                 }
-                Op::CheckClosure(v) => {
-                    let v = *v;
-                    stack.pop();
-                    if !well_formed_closure(self.heap, v) {
-                        return self.fail("ill-formed function closure");
-                    }
-                    continue;
-                }
-                Op::ReadItems { base, index, count, code_pointers } => {
+                Op::ReadItems { base, index, count } => {
                     let dest = match base {
                         None => Dest::Root,
                         Some(b) => Dest::Field(*b, *index),
                     };
-                    let code_pointers = *code_pointers;
                     *index += 1;
                     *count -= 1;
                     if *count == 0 {
                         stack.pop();
                     }
-                    (dest, code_pointers)
+                    dest
                 }
             };
             // Read a value into dest
@@ -348,27 +285,8 @@ impl State<'_, '_> {
                             self.heap.set_double_field(v, i, d);
                         }
                     }
-                    CODE_CODEPOINTER => {
-                        if !code_pointers {
-                            return self.fail("code pointer outside closure");
-                        }
-                        let _ofs = self.r.read32u()?;
-                        let digest = self.r.readblock(16)?;
-                        // No code fragment has a digest here
-                        let hex: String = digest.iter().map(|b| format!("{b:02X}")).collect();
-                        return failwith(format!("input_value: unknown code module {hex}"));
-                    }
-                    CODE_INFIXPOINTER => {
-                        let ofs = self.r.read32u()? as u64;
-                        // Read a value into dest, then shift it by ofs
-                        stack.push(Op::Shift { dest, ofs });
-                        let (base, index) = match dest {
-                            Dest::Root => (None, 0),
-                            Dest::Field(b, i) => (Some(b), i),
-                        };
-                        stack.push(Op::ReadItems { base, index, count: 1, code_pointers: false });
-                        continue; // (without setting dest)
-                    }
+                    // (no closures: the compiler marshals none)
+                    CODE_CODEPOINTER | CODE_INFIXPOINTER => return self.fail("code pointer"),
                     OLD_CODE_CUSTOM => {
                         return self
                             .fail("custom blocks serialized with OCaml 4.08.0 (or prior) are no longer supported");
@@ -433,11 +351,6 @@ impl State<'_, '_> {
             stack.push(Op::Intern { dest, v, index });
         }
         match tag {
-            tag::CLOSURE => {
-                // Check the closure once read; code pointers are allowed
-                stack.push(Op::CheckClosure(v));
-                stack.push(Op::ReadItems { base: Some(v), index: 0, count: size, code_pointers: true });
-            }
             tag::OBJECT => {
                 if size < 2 {
                     return self.fail("bad object block");
@@ -445,15 +358,15 @@ impl State<'_, '_> {
                 // The fields from 2, after refreshing the identifier, read
                 // after fields 0 and 1 (method table, old identifier)
                 if size > 2 {
-                    stack.push(Op::ReadItems { base: Some(v), index: 2, count: size - 2, code_pointers: false });
+                    stack.push(Op::ReadItems { base: Some(v), index: 2, count: size - 2 });
                 }
                 stack.push(Op::FreshOid(v));
-                stack.push(Op::ReadItems { base: Some(v), index: 0, count: 2, code_pointers: false });
+                stack.push(Op::ReadItems { base: Some(v), index: 0, count: 2 });
             }
-            tag::INFIX | tag::CONT | tag::ABSTRACT | tag::STRING | tag::DOUBLE | tag::DOUBLE_ARRAY | tag::CUSTOM => {
+            tag::CLOSURE | tag::INFIX | tag::CONT | tag::ABSTRACT | tag::STRING | tag::DOUBLE | tag::DOUBLE_ARRAY | tag::CUSTOM => {
                 return self.fail("bad block tag");
             }
-            _ => stack.push(Op::ReadItems { base: Some(v), index: 0, count: size, code_pointers: false }),
+            _ => stack.push(Op::ReadItems { base: Some(v), index: 0, count: size }),
         }
         Ok(v)
     }
@@ -508,43 +421,6 @@ fn read_float(r: &mut Reader, big_endian: bool) -> Res<f64> {
     Ok(if big_endian { f64::from_be_bytes(b) } else { f64::from_le_bytes(b) })
 }
 
-/// The C's well_formed_closure (its last check, that the environment
-/// holds no code pointers, is moot: no value is a code pointer here).
-fn well_formed_closure(heap: &Heap, v: Value) -> bool {
-    let sz = heap.wosize(v) as u64;
-    if sz < 2 {
-        return false;
-    }
-    let mut cinfo = heap.field(v, 1);
-    if !cinfo.is_int() {
-        return false;
-    }
-    let envofs = closinfo::start_env(cinfo.0);
-    if !(envofs >= 2 && envofs <= sz) {
-        return false;
-    }
-    let mut i = 0u64;
-    loop {
-        let arity = closinfo::arity(cinfo.0);
-        i += if arity == 0 || arity == 1 { 3 } else { 4 };
-        if i >= envofs {
-            break;
-        }
-        if i + 1 >= sz {
-            return false;
-        }
-        let h = heap.raw_field(v, i as usize - 1);
-        if !(header::tag(h) == tag::INFIX && header::wosize(h) == i) {
-            return false;
-        }
-        cinfo = heap.field(v, i as usize + 1);
-        if !cinfo.is_int() || closinfo::start_env(cinfo.0) + i != envofs {
-            return false;
-        }
-    }
-    i - 1 == envofs
-}
-
 /// Reads the marshalled data `data`, whose header was `h` (the end of
 /// caml_input_val and of caml_input_val_from_bytes).
 pub fn intern(
@@ -554,9 +430,6 @@ pub fn intern(
     fun_name: &str,
     interned: Option<&mut Interned>,
 ) -> Res<Value> {
-    if h.compressed {
-        return failwith2(fun_name, "compressed object, cannot decompress");
-    }
     let obj_table = if h.num_objects > 0 {
         // (capacity bounded by the input: each object takes a byte)
         Some(Vec::with_capacity(h.num_objects.min(data.len() as u64) as usize))

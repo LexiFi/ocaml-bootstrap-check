@@ -47,9 +47,10 @@ fn oracle_prims() {
                 (hex(rt.heap.bytes(d)), f[f.len() - 1].to_string())
             }
             "lxm" => {
-                let kind = int(7); // Int64
+                // (constructors by name: see Runtime::constructor_name)
+                let (kind, layout) = (rt.constant("Int64"), rt.constant("C_layout"));
                 let dims = rt.tuple(&[int(4)]);
-                let st = call(&mut rt, "caml_ba_create", &[kind, int(0), dims]).unwrap();
+                let st = call(&mut rt, "caml_ba_create", &[kind, layout, dims]).unwrap();
                 for i in 0..4 {
                     let x = rt.heap.copy_int64(u64::from_str_radix(f[1 + i], 16).unwrap() as i64);
                     call(&mut rt, "caml_ba_set_1", &[st, int(i as i64), x]).unwrap();
@@ -90,8 +91,10 @@ fn channels() -> Res<()> {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("channels.bin");
     let path_v = rt.string(path.to_str().unwrap().as_bytes());
-    // Open_wronly, Open_creat, Open_trunc, Open_binary
-    let flags = rt.list(&[int(1), int(3), int(4), int(6)]);
+    // (constructors by name: see Runtime::constructor_name)
+    let open_flags: Vec<Value> =
+        ["Open_wronly", "Open_creat", "Open_trunc", "Open_binary"].iter().map(|f| rt.constant(f)).collect();
+    let flags = rt.list(&open_flags);
     let fd = call(&mut rt, "caml_sys_open", &[path_v, flags, int(0o644)])?;
     let oc = call(&mut rt, "caml_ml_open_descriptor_out", &[fd])?;
     let text = rt.string(b"first line\nsecond line\nno newline");
@@ -112,8 +115,8 @@ fn channels() -> Res<()> {
     call(&mut rt, "caml_ml_flush", &[oc])?;
     call(&mut rt, "caml_ml_close_channel", &[oc])?;
 
-    // Open_rdonly
-    let flags = rt.list(&[int(0)]);
+    let rdonly = rt.constant("Open_rdonly");
+    let flags = rt.list(&[rdonly]);
     let fd = call(&mut rt, "caml_sys_open", &[path_v, flags, int(0)])?;
     let ic = call(&mut rt, "caml_ml_open_descriptor_in", &[fd])?;
     assert_eq!(call(&mut rt, "caml_ml_input_scan_line", &[ic])?, int(11));

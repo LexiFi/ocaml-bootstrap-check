@@ -11,11 +11,8 @@
 //! byte offset of its own elements there.
 
 use crate::runtime::alloc::{Heap, load_le, store_le};
-use crate::runtime::compare::cmp;
 use crate::runtime::custom::CustomOps;
 use crate::runtime::fail::{Res, bound_error, failwith, invalid_argument};
-use crate::runtime::floats::float_compare;
-use crate::runtime::hash;
 use crate::runtime::mlvalues::Value;
 use crate::runtime::{Prim, Runtime};
 
@@ -33,7 +30,6 @@ const INT64: u64 = 7;
 const CAML_INT: u64 = 8;
 const NATIVE_INT: u64 = 9;
 const COMPLEX32: u64 = 10;
-const COMPLEX64: u64 = 11;
 const CHAR: u64 = 12;
 const FLOAT16: u64 = 13;
 
@@ -204,93 +200,6 @@ fn set_n(rt: &mut Runtime, v: Value, index: &[Value], x: Value) -> Res<Value> {
     let offset = b.offset(&index)?;
     set_element(rt, v, offset, x);
     Ok(Value::UNIT)
-}
-
-/// caml_ba_compare: kinds and layouts, numbers of dimensions, dimensions,
-/// then the elements. (A NaN compares as in compare, below the other
-/// floats; that `=` is false on NaNs is not reported.)
-pub fn compare(heap: &Heap, v1: Value, v2: Value) -> i64 {
-    let (b1, b2) = (Ba::of_value(heap, v1), Ba::of_value(heap, v2));
-    let (f1, f2) = (b1.flags & (KIND_MASK | FORTRAN_LAYOUT), b2.flags & (KIND_MASK | FORTRAN_LAYOUT));
-    if f1 != f2 {
-        return f2 as i64 - f1 as i64;
-    }
-    if b1.dims.len() != b2.dims.len() {
-        return b2.dims.len() as i64 - b1.dims.len() as i64;
-    }
-    for (d1, d2) in b1.dims.iter().zip(&b2.dims) {
-        if d1 != d2 {
-            return cmp(d1, d2);
-        }
-    }
-    let (p1, p2) = (data(heap, v1), data(heap, v2));
-    /// The first difference of the elements (of n bytes), by `compare`
-    fn elements<T>(p1: &[u8], p2: &[u8], n: usize, conv: impl Fn(&[u8]) -> T, compare: impl Fn(T, T) -> i64) -> i64 {
-        let mut differences = p1.chunks_exact(n).zip(p2.chunks_exact(n)).map(|(a, b)| compare(conv(a), conv(b)));
-        differences.find(|&c| c != 0).unwrap_or(0)
-    }
-    fn le<const N: usize>(b: &[u8]) -> [u8; N] {
-        b.try_into().unwrap()
-    }
-    match b1.kind() {
-        FLOAT32 | COMPLEX32 => elements(p1, p2, 4, |b| f32::from_le_bytes(le(b)) as f64, float_compare),
-        FLOAT64 | COMPLEX64 => elements(p1, p2, 8, |b| f64::from_le_bytes(le(b)), float_compare),
-        UINT8 | CHAR => elements(p1, p2, 1, |b| b[0], cmp),
-        SINT8 => elements(p1, p2, 1, |b| b[0] as i8, cmp),
-        UINT16 => elements(p1, p2, 2, |b| u16::from_le_bytes(le(b)), cmp),
-        SINT16 => elements(p1, p2, 2, |b| i16::from_le_bytes(le(b)), cmp),
-        INT32 => elements(p1, p2, 4, |b| i32::from_le_bytes(le(b)), cmp),
-        _ => elements(p1, p2, 8, |b| i64::from_le_bytes(le(b)), cmp),
-    }
-}
-
-/// caml_ba_hash: the first elements (256 bytes at most).
-pub fn hash(heap: &Heap, v: Value) -> i64 {
-    let b = Ba::of_value(heap, v);
-    let p = data(heap, v);
-    let mut num_elts = b.num_elts();
-    let mut h = 0u32;
-    let word = load_le;
-    match b.kind() {
-        CHAR | SINT8 | UINT8 => {
-            num_elts = num_elts.min(256);
-            for c in p[..num_elts].chunks(4) {
-                h = hash::mix(h, word(c) as u32);
-            }
-        }
-        SINT16 | UINT16 => {
-            num_elts = num_elts.min(128);
-            for c in p[..2 * num_elts].chunks(4) {
-                h = hash::mix(h, word(c) as u32);
-            }
-        }
-        INT32 => {
-            for c in p.as_chunks::<4>().0.iter().take(64) {
-                h = hash::mix(h, word(c) as u32);
-            }
-        }
-        CAML_INT | NATIVE_INT => {
-            for c in p.as_chunks::<8>().0.iter().take(64) {
-                h = hash::mix_intnat(h, word(c) as i64);
-            }
-        }
-        INT64 => {
-            for c in p.as_chunks::<8>().0.iter().take(32) {
-                h = hash::mix_int64(h, word(c) as i64);
-            }
-        }
-        FLOAT32 | COMPLEX32 => {
-            for c in p.as_chunks::<4>().0.iter().take(64) {
-                h = hash::mix_float(h, f32::from_bits(word(c) as u32));
-            }
-        }
-        _ => {
-            for c in p.as_chunks::<8>().0.iter().take(32) {
-                h = hash::mix_double(h, f64::from_bits(word(c)));
-            }
-        }
-    }
-    h as i64
 }
 
 /// The dimensions in an OCaml array (for the function `name`).

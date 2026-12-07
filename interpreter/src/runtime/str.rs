@@ -86,11 +86,9 @@ fn fill_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
 
 pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_create_bytes", create_bytes),
-    ("caml_create_string", create_bytes),
     ("caml_string_get", string_get),
     ("caml_bytes_get", string_get),
     ("caml_bytes_set", bytes_set),
-    ("caml_string_set", bytes_set),
     ("caml_string_get32", get32),
     ("caml_bytes_get32", get32),
     ("caml_string_get64", get64),
@@ -103,5 +101,4 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
     ("caml_blit_bytes", blit_bytes),
     ("caml_blit_string", blit_bytes),
     ("caml_fill_bytes", fill_bytes),
-    ("caml_fill_string", fill_bytes),
 ]];

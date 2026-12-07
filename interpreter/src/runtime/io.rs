@@ -491,7 +491,6 @@ fn input_value(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     }
     let hlen = match u32::from_be_bytes(header[..4].try_into().unwrap()) {
         r#extern::INTEXT_MAGIC_NUMBER_BIG => 32,
-        r#extern::INTEXT_MAGIC_NUMBER_COMPRESSED => (header[4] & 0x3F) as usize,
         _ => 20,
     };
     if hlen <= 5 || rt.io.really_getblock(ch, &mut header[5..hlen])? < hlen - 5 {
@@ -605,6 +604,5 @@ pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[
         Ok(Value::of_int(rt.io.input_scan_line(ch)?))
     }),
     ("caml_input_value", input_value),
-    ("caml_input_value_to_outside_heap", input_value),
     ("caml_output_value", output_value),
 ]];

@@ -76,7 +76,9 @@ impl CustomOps {
             CustomOps::Nativeint => cmp(heap.nativeint_val(v1), heap.nativeint_val(v2)),
             // (the C compares the pointers to the channels)
             CustomOps::Channel => cmp(heap.raw_field(v1, 1), heap.raw_field(v2, 1)),
-            CustomOps::Bigarray => crate::runtime::bigarray::compare(heap, v1, v2),
+            // (the compiler compares no bigarrays: Random's states, its
+            // buffers of code)
+            CustomOps::Bigarray => crate::interp::fatal("compare: a bigarray"),
         }
     }
 
@@ -95,7 +97,7 @@ impl CustomOps {
                 (n >> 32) ^ (n >> 63) ^ n
             }
             CustomOps::Channel => heap.raw_field(v, 1) as i64,
-            CustomOps::Bigarray => crate::runtime::bigarray::hash(heap, v),
+            CustomOps::Bigarray => crate::interp::fatal("hash: a bigarray"),
         }
     }
 

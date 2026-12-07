@@ -69,7 +69,6 @@ const MARSHAL: &[(&str, Prim)] = &[
     ("caml_output_value_to_bytes", output_value_to_bytes),
     ("caml_output_value_to_string", output_value_to_bytes),
     ("caml_input_value_from_bytes", input_value_from_bytes),
-    ("caml_input_value_from_string", input_value_from_bytes),
     ("caml_marshal_data_size", marshal_data_size),
 ];
 

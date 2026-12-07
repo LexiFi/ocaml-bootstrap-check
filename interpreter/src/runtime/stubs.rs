@@ -83,7 +83,6 @@ const BACKTRACE: &[(&str, Prim)] = &[
     ("caml_ml_debug_info_status", |_, _| Ok(Value::of_int(0))),
 ];
 
-const EVENTS: &[(&str, Prim)] = &[("caml_ml_runtime_events_are_active", falsity)];
 
 const MISC: &[(&str, Prim)] = &[
     ("caml_register_named_value", |rt, a| {
@@ -95,4 +94,4 @@ const MISC: &[(&str, Prim)] = &[
     ("caml_zstd_initialize", falsity),
 ];
 
-pub const PRIMITIVES: &[&[(&str, Prim)]] = &[GC, DOMAIN, BACKTRACE, EVENTS, MISC];
+pub const PRIMITIVES: &[&[(&str, Prim)]] = &[GC, DOMAIN, BACKTRACE, MISC];

@@ -1,6 +1,11 @@
 //! output_value: a port of runtime/extern.c (Marshal.to_string,
-//! Marshal.to_channel). The bytes must be exactly OCaml's: the compiler
-//! writes .cmi, .cmo and executables with it.
+//! Marshal.to_channel). The bytes must be exactly OCaml's for the values
+//! the compiler writes in the executables it links (the global data, built
+//! with Obj, which the real ocamlrun reads). (Its .cmi and .cmo files are
+//! read by the interpreter only, and have the interpreter's representation
+//! of constructors and records.) Closures and objects are not marshalled
+//! (the compiler does not), and Compat_32 and Compression are ignored (the
+//! bootstrap uses neither).
 //!
 //! The C records the objects already written in a hash table keyed by
 //! their address, to share them; here, a HashMap keyed by the value. Only
@@ -10,8 +15,8 @@ use std::collections::HashMap;
 
 use crate::runtime::Runtime;
 use crate::runtime::alloc::Heap;
-use crate::runtime::fail::{Fail, Res, failwith, invalid_argument};
-use crate::runtime::mlvalues::{Value, closinfo, header, tag};
+use crate::runtime::fail::{Fail, Res, invalid_argument};
+use crate::runtime::mlvalues::{Value, header, tag};
 
 // The codes of the format (runtime/caml/intext.h)
 pub const INTEXT_MAGIC_NUMBER_SMALL: u32 = 0x8495A6BE;
@@ -52,7 +57,6 @@ pub const CODE_CUSTOM_FIXED: u8 = 0x19;
 pub struct Flags {
     pub no_sharing: bool,
     pub closures: bool,
-    pub compat_32: bool,
 }
 
 impl Flags {
@@ -66,9 +70,6 @@ impl Flags {
             match rt.constant_index(rt.heap.field(l, 0), NAMES) {
                 0 => flags.no_sharing = true,
                 1 => flags.closures = true,
-                2 => flags.compat_32 = true,
-                // Compression: ignored, as by an OCaml without zstd (the
-                // bootstrap's)
                 _ => {}
             }
             l = rt.heap.field(l, 1);
@@ -127,9 +128,6 @@ impl State<'_> {
         } else if (-(1 << 15)..(1 << 15)).contains(&n) {
             self.writecode16(CODE_INT16, n);
         } else if !(-(1 << 30)..(1 << 30)).contains(&n) {
-            if self.flags.compat_32 {
-                return failwith("output_value: integer cannot be read back on 32-bit platform");
-            }
             self.writecode64(CODE_INT64, n);
         } else {
             self.writecode32(CODE_INT32, n);
@@ -155,9 +153,6 @@ impl State<'_> {
             self.writebyte(PREFIX_SMALL_BLOCK + tag + ((sz as u8) << 4));
         } else {
             let hd = header::make(sz, tag) | header::NOT_MARKABLE;
-            if sz > 0x3FFFFF && self.flags.compat_32 {
-                return failwith("output_value: array cannot be read back on 32-bit platform");
-            }
             if hd < 1 << 32 {
                 self.writecode32(CODE_BLOCK32, hd as i64);
             } else {
@@ -174,9 +169,6 @@ impl State<'_> {
         } else if len < 0x100 {
             self.writecode8(CODE_STRING8, len as i64);
         } else {
-            if len > 0xFFFFFB && self.flags.compat_32 {
-                return failwith("output_value: string cannot be read back on 32-bit platform");
-            }
             if len < 1 << 32 {
                 self.writecode32(CODE_STRING32, len as i64);
             } else {
@@ -196,9 +188,6 @@ impl State<'_> {
         if nfloats < 0x100 {
             self.writecode8(CODE_DOUBLE_ARRAY8_LITTLE, nfloats as i64);
         } else {
-            if nfloats > 0x1FFFFF && self.flags.compat_32 {
-                return failwith("output_value: float array cannot be read back on 32-bit platform");
-            }
             if nfloats < 1 << 32 {
                 self.writecode32(CODE_DOUBLE_ARRAY32_LITTLE, nfloats as i64);
             } else {
@@ -213,71 +202,13 @@ impl State<'_> {
 
     /// Writes a custom block, returns the sizes of its data on 32 and 64
     /// bits.
+    /// (Those that can be, the integers, have a fixed length.)
     fn extern_custom(&mut self, v: Value) -> (u64, u64) {
         let ops = self.heap.custom_ops(v);
-        let ident = ops.identifier().as_bytes();
-        match ops.fixed_length() {
-            None => {
-                self.writebyte(CODE_CUSTOM_LEN);
-                self.out.extend_from_slice(ident);
-                self.out.push(0);
-                // 12 bytes for the lengths (sz_32 and sz_64), before the data
-                let size_header = self.out.len();
-                self.out.extend_from_slice(&[0; 12]);
-                let (sz_32, sz_64) = ops.serialize(self.heap, v, &mut self.out);
-                self.out[size_header..size_header + 4].copy_from_slice(&(sz_32 as u32).to_be_bytes());
-                self.out[size_header + 4..size_header + 12].copy_from_slice(&sz_64.to_be_bytes());
-                (sz_32, sz_64)
-            }
-            Some(fixed) => {
-                self.writebyte(CODE_CUSTOM_FIXED);
-                self.out.extend_from_slice(ident);
-                self.out.push(0);
-                let sizes = ops.serialize(self.heap, v, &mut self.out);
-                assert_eq!(sizes, fixed, "output_value: incorrect fixed sizes specified by {}", ops.identifier());
-                sizes
-            }
-        }
-    }
-
-    /// Code pointers: those of the interpreter's closures are in
-    /// no code fragment with a digest.
-    fn extern_code_pointer(&mut self) -> Res<()> {
-        if !self.flags.closures {
-            return invalid_argument("output_value: functional value");
-        }
-        invalid_argument("output_value: private function")
-    }
-
-    /// The part of a closure before its environment; returns where the
-    /// environment starts.
-    fn extern_closure_up_to_env(&mut self, v: Value) -> Res<usize> {
-        let startenv = closinfo::start_env(self.heap.raw_field(v, 1)) as usize;
-        let mut i = 0;
-        loop {
-            // The infix header
-            if i > 0 {
-                self.extern_int(self.heap.field(v, i).int())?;
-                i += 1;
-            }
-            // The default entry point
-            self.extern_code_pointer()?;
-            i += 1;
-            // The closure info
-            let info = self.heap.raw_field(v, i);
-            i += 1;
-            self.extern_int(Value(info).int())?;
-            // The direct entry point if the arity is neither 0 nor 1
-            let arity = closinfo::arity(info);
-            if arity != 0 && arity != 1 {
-                self.extern_code_pointer()?;
-                i += 1;
-            }
-            if i >= startenv {
-                break;
-            }
-        }
-        Ok(startenv)
+        self.writebyte(CODE_CUSTOM_FIXED);
+        self.out.extend_from_slice(ops.identifier().as_bytes());
+        self.out.push(0);
+        ops.serialize(self.heap, v, &mut self.out)
     }
 
     /// The object v, already written: its number (in `pos`).
@@ -353,12 +284,11 @@ impl State<'_> {
                         self.record_location(v);
                     }
                     tag::ABSTRACT => return invalid_argument("output_value: abstract value (Abstract)"),
-                    tag::INFIX => {
-                        let offset = 8 * sz;
-                        self.writecode32(CODE_INFIXPOINTER, offset as i64);
-                        v = Value(v.0 - offset); // PR#5772
-                        continue 'write;
+                    // (the compiler marshals no closures)
+                    tag::CLOSURE | tag::INFIX if self.flags.closures => {
+                        return invalid_argument("output_value: private function");
                     }
+                    tag::CLOSURE | tag::INFIX => return invalid_argument("output_value: functional value"),
                     tag::CUSTOM => {
                         if !self.heap.custom_ops(v).serializable() {
                             return invalid_argument("output_value: abstract value (Custom)");
@@ -367,27 +297,6 @@ impl State<'_> {
                         self.size_32 += 2 + ((sz_32 + 3) >> 2); // header + ops + data
                         self.size_64 += 2 + ((sz_64 + 7) >> 3);
                         self.record_location(v);
-                    }
-                    tag::CLOSURE => {
-                        self.extern_header(sz, tag)?;
-                        self.size_32 += 1 + sz;
-                        self.size_64 += 1 + sz;
-                        self.record_location(v);
-                        let i = self.extern_closure_up_to_env(v)?;
-                        let sz = sz as usize;
-                        if i >= sz {
-                            break 'next_item;
-                        }
-                        // Fields i + 1 ... sz - 1 remain to write
-                        if i < sz - 1 {
-                            if stack.len() + 1 >= STACK_MAX {
-                                return Err(Fail::OutOfMemory);
-                            }
-                            stack.push((v, i + 1, sz - i - 1));
-                        }
-                        // Continue with the first field of the environment
-                        v = heap.field(v, i);
-                        continue 'write;
                     }
                     tag::CONT => return invalid_argument("output_value: continuation value"),
                     _ => {
@@ -431,9 +340,6 @@ pub fn extern_value(heap: &Heap, v: Value, flags: Flags) -> Res<(Vec<u8>, Vec<u8
     let mut header = Vec::with_capacity(32);
     if res_len >= 1 << 32 || s.size_32 >= 1 << 32 || s.size_64 >= 1 << 32 {
         // Too big for the small header format
-        if flags.compat_32 {
-            return failwith("output_value: object too big to be read back on 32-bit platform");
-        }
         header.extend_from_slice(&INTEXT_MAGIC_NUMBER_BIG.to_be_bytes());
         header.extend_from_slice(&0u32.to_be_bytes());
         header.extend_from_slice(&res_len.to_be_bytes());

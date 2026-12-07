@@ -126,6 +126,20 @@ fn token(rt: &mut Runtime, t: &str) -> Value {
     rt.block(tag.parse().unwrap(), &[arg])
 }
 
+/// The constructors of Parsing.parser_input and parser_output (by name in
+/// the interpreter: see Runtime::constructor_name), in the order of their
+/// declarations, which the oracle prints the indices of.
+const INPUTS: &[&str] =
+    &["Start", "Token_read", "Stacks_grown_1", "Stacks_grown_2", "Semantic_action_computed", "Error_detected"];
+const OUTPUTS: &[&str] = &[
+    "Read_token",
+    "Raise_parse_error",
+    "Grow_stacks_1",
+    "Grow_stacks_2",
+    "Compute_semantic_action",
+    "Call_error_function",
+];
+
 /// The driver of tests/oracle_engines.ml.
 fn parse(rt: &mut Runtime, tables: Value, start: i64, tokens: &[&str]) -> String {
     let stack = |rt: &mut Runtime| int_array(rt, &[0; 4]);
@@ -166,7 +180,9 @@ fn parse(rt: &mut Runtime, tables: Value, start: i64, tokens: &[&str]) -> String
     let mut steps = vec![];
     let (mut cmd, mut arg) = (0, Value::UNIT);
     for n in 0.. {
-        let r = call(rt, "caml_parse_engine", &[tables, e, int(cmd), arg]).int();
+        let input = rt.constant(INPUTS[cmd as usize]);
+        let output = call(rt, "caml_parse_engine", &[tables, e, input, arg]);
+        let r = rt.constant_index(output, OUTPUTS) as i64;
         steps.push(format!(
             "{cmd},{r},{},{},{},{},{},{},{},{}",
             field(rt, env::SP),
