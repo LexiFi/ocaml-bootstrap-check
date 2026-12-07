@@ -1,4 +1,7 @@
-(* Representations that depend on types *)
+(* Representations that depend on types in OCaml (records of floats,
+   [@@unboxed]): the interpreter represents records and constructors by name
+   (see interpreter/README.md), whatever their types; the values behave as
+   in OCaml *)
 let hex s = String.iter (fun c -> Printf.printf "%02x" (Char.code c)) s; print_newline ()
 let show name v =
   let r = Obj.repr v in

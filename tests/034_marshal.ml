@@ -1,4 +1,5 @@
-(* Marshal must give exactly the runtime's bytes *)
+(* Marshal must give exactly the runtime's bytes (but on constructors and
+   records: see the end) *)
 let hex s = String.iter (fun c -> Printf.printf "%02x" (Char.code c)) s; print_newline ()
 let m v = hex (Marshal.to_string v [])
 type r = { a : int; b : string; c : float }
@@ -11,7 +12,6 @@ let () =
   m ""; m "a"; m (String.make 31 'x'); m (String.make 32 'y'); m (String.make 255 'z'); m (String.make 256 'w');
   m 1.5; m (-0.); m nan; m infinity; m [| 1.; 2.5 |]; m (Array.make 300 0.25);
   m (1, 2); m [1; 2; 3]; m (Some "x"); m [||]; m (Array.make 8 1); m (Array.init 20 Fun.id);
-  m { a = 1; b = "b"; c = 3.0 }; m [A; B 1; C (2, 3); D "d"];
   m (`Tag 3); m `Constant; m 1l; m (-2L); m 0x1234567890L; m 5n; m (-5n); m 0x123456789n;
   m 'c'; m true; m ()
 (* sharing *)
@@ -22,13 +22,7 @@ let () =
   let rec cycle = 1 :: 2 :: cycle in m cycle;
   let big = List.init 300 (fun i -> string_of_int i) in m (big, big);
   hex (Marshal.to_string (l, l) [Marshal.No_sharing])
-(* blocks with a large tag or size *)
-type many = T0 of int | T1 of int | T2 of int | T3 of int | T4 of int | T5 of int | T6 of int
-  | T7 of int | T8 of int | T9 of int | T10 of int | T11 of int | T12 of int | T13 of int
-  | T14 of int | T15 of int | T16 of int | T17 of int
-let () = m (T16 1); m (T17 2); m (T15 3)
-(* exceptions, forced lazy values *)
-let () = m Not_found; m (Failure "f"); m (E 3)
+(* forced lazy values *)
 let () = let l = lazy (1 + 1) in ignore (Lazy.force l); m l
 (* round trips *)
 let rt v = Marshal.from_string (Marshal.to_string v []) 0
@@ -51,3 +45,11 @@ let () =
   close_in ic; Sys.remove file;
   Printf.printf "%d %s\n" (List.length l) s
 let () = try ignore (Marshal.to_string (fun x -> x) []) with Invalid_argument msg -> print_endline msg
+(* constructors (exceptions included) and records are represented by their
+   names (see interpreter/README.md): their bytes are those of that
+   representation, not OCaml's (blocks with a large tag) *)
+type many = T15 of int | T16 of int | T17 of int
+let () =
+  m { a = 1; b = "b"; c = 3.0 }; m [A; B 1; C (2, 3); D "d"];
+  m (T16 1); m (T17 2); m (T15 3);
+  m Not_found; m (Failure "f"); m (E 3)

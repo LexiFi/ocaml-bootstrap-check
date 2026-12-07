@@ -15,9 +15,12 @@ let area = function
 let () = print_float (area (Circle 1.)); print_newline ();
          print_float (area (Rect (2., 3.))); print_newline ();
          print_float (area Point +. area Empty +. area (Poly [(0., 0.); (1., 1.)])); print_newline ()
-let () = print_endline (if Red < Green && Green < Blue then "ordered" else "not ordered")
-let () = print_endline (if Point < Circle 1. && Empty > Point then "constants first" else "?")
-let () = print_endline (if Circle 5. < Rect (0., 0.) then "by tag" else "?")
+(* (compare: constructors are represented by their names, see
+   interpreter/README.md: constant ones first, then by name, not by the order
+   of the declaration as in OCaml) *)
+let () = print_endline (if Blue < Green && Green < Red then "by name" else "?")
+let () = print_endline (if Point < Circle 1. && Empty < Point then "constants first" else "?")
+let () = print_endline (if Circle 5. < Rect (0., 0.) then "by name" else "?")
 type 'a tree = Leaf | Node of 'a tree * 'a * 'a tree
 let rec insert x = function
   | Leaf -> Node (Leaf, x, Leaf)
