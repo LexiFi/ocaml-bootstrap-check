@@ -34,6 +34,10 @@ impl Value {
 
 /// The tags of blocks with a meaning for the runtime.
 pub mod tag {
+    /// The constructors of variant types (but a few, see
+    /// env.rs, Constructor), represented by their names: [name; arg1; ...;
+    /// argn], or [name] without arguments. Not a tag of OCaml's runtime.
+    pub const BY_NAME: u8 = 243;
     pub const FORCING: u8 = 244;
     pub const CONT: u8 = 245;
     pub const LAZY: u8 = 246;

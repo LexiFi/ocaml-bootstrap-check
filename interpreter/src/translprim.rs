@@ -220,8 +220,8 @@ fn translated(name: &[u8]) -> Option<(usize, Impl)> {
         b"%greaterthan" => (2, Runtime("caml_greaterthan")),
         b"%greaterequal" => (2, Runtime("caml_greaterequal")),
         b"%compare" => (2, Runtime("caml_compare")),
-        b"%eq" => (2, Here(|_, a| Ok(Value::of_bool(a[0] == a[1])))),
-        b"%noteq" => (2, Here(|_, a| Ok(Value::of_bool(a[0] != a[1])))),
+        b"%eq" => (2, Here(|i, a| Ok(Value::of_bool(i.physically_equal(a[0], a[1]))))),
+        b"%noteq" => (2, Here(|i, a| Ok(Value::of_bool(!i.physically_equal(a[0], a[1]))))),
         // Booleans
         b"%boolnot" => (1, Here(|_, a| Ok(Value::of_bool(a[0] == Value::FALSE)))),
         b"%sequand" => (2, Here(|_, a| Ok(Value::of_bool(a[0] != Value::FALSE && a[1] != Value::FALSE)))),

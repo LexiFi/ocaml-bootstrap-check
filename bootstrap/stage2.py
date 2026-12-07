@@ -8,7 +8,9 @@ Exit status: 0 if the build succeeded (verify.py then compares).
 In bootstrap/_build/stage2, a copy of bootstrap/_build/stage1 (see
 stage1.py: ocamlc and ocamllex built by the interpreted ocamlc), with the
 stage 1 ocamlc and ocamllex as boot/ocamlc and boot/ocamllex (they run on
-boot/ocamlrun, built from C), runs `make coreboot`, the first part of
+boot/ocamlrun, built from C), rebuilds the library (`make coldstart`: the
+one of stage 1 has the interpreter's representation of values), then runs
+`make coreboot`, the first part of
 `make bootstrap`: the compiler rebuilds itself (with the fixed
 configuration of bootstrap compilers) and the library, is promoted to
 boot/ (without debug information), rebuilds itself again, and the
@@ -42,7 +44,16 @@ def main(argv):
         shutil.copy(os.path.join(STAGE1, built),
                     os.path.join(STAGE2, "boot", tool))
     start = time.time()
-    status = run(["make", "-j%d" % args.jobs, "coreboot"], cwd=STAGE2)
+    # The library of stage 1 was compiled by the interpreted ocamlc, whose
+    # values (in .cmi and .cmo files) have the interpreter's representation
+    # of constructors (see interpreter/src/env.rs, Constructor): the stage 1
+    # ocamlc rebuilds it first, as from a distribution compiler (make
+    # coldstart), and only the stage 1 binaries are used.
+    status = run(["make", "-C", "stdlib", "clean"], cwd=STAGE2)
+    if status == 0:
+        status = run(["make", "-j%d" % args.jobs, "coldstart"], cwd=STAGE2)
+    if status == 0:
+        status = run(["make", "-j%d" % args.jobs, "coreboot"], cwd=STAGE2)
     print("(%.0f s)" % (time.time() - start))
     return status
 

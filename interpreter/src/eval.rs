@@ -830,7 +830,10 @@ impl Interp {
     fn is_static(&self, s: &Static, v: Value) -> bool {
         match s {
             Static::Const => true,
-            Static::Construct { no_arg, shared } => (*no_arg && v.is_int()) || shared.is(v),
+            Static::Construct { no_arg, shared } => {
+                (*no_arg && (v.is_int() || (self.is_block(v) && self.tag(v) == tag::BY_NAME && self.block_size(v) == 1)))
+                    || shared.is(v)
+            }
             Static::Shared(shared) => shared.is(v),
             Static::Never => false,
         }
@@ -839,7 +842,9 @@ impl Interp {
     /// Is the record built by `b` (without base), whose value is `v`, of
     /// type `record`, a constant (see is_static)?
     fn static_record(&mut self, b: &RecordBuilder, record: &RecordType, v: Value) -> bool {
-        if b.base.is_some() || record.unboxed || record.offset != 0 || record.mutable.iter().any(|&m| m) {
+        // (record.offset: an inline record, of a constructor by name; those
+        // of extension constructors are never constants, see run_construct)
+        if b.base.is_some() || record.unboxed || record.mutable.iter().any(|&m| m) {
             return false;
         }
         for fi in &b.fields {
@@ -947,13 +952,18 @@ impl Interp {
         let arg = cc.arg.as_ref().unwrap();
         if let Some(record) = &x.record {
             let ConstructArg::Record(r) = arg else { fatal(format!("constructor {} expects a record", show(&x.name))) };
-            let block = self.build_record(&r.build, f, record, x.tag as u8, None)?;
+            let t = if x.by_name { tag::BY_NAME } else { x.tag as u8 };
+            let block = self.build_record(&r.build, f, record, t, None)?;
             if let Some(slot) = x.slot {
                 self.rt.heap.set_field(block, 0, slot);
             }
+            if x.by_name {
+                let (name, _) = self.by_name_values(x);
+                self.rt.heap.set_field(block, 0, name);
+            }
             return Ok(block);
         }
-        let offset = if x.slot.is_some() { 1 } else { 0 };
+        let offset = x.offset();
         let mut args = vec![Value::UNIT; offset + x.arity as usize];
         if x.arity == 1 {
             args[offset] = self.run_whole(arg, f, Some(x))?;
@@ -976,6 +986,10 @@ impl Interp {
         if let Some(slot) = x.slot {
             args[0] = slot;
             return Ok(self.make_block(0, &args));
+        }
+        if x.by_name {
+            args[0] = self.by_name_values(x).0;
+            return Ok(self.make_block(tag::BY_NAME, &args));
         }
         Ok(self.make_block(x.tag as u8, &args))
     }
@@ -1004,7 +1018,7 @@ impl Interp {
                 format!("constructor {} used without its argument (wrong constructor of that name?)", show(&x.name)),
             );
         }
-        let v = x.slot.unwrap_or(Value::of_int(x.tag));
+        let v = if x.by_name { self.by_name_values(x).1 } else { x.slot.unwrap_or(Value::of_int(x.tag)) };
         if cc.shared.unknown() {
             cc.shared.set(x.slot.is_none(), v);
         }
@@ -1036,7 +1050,7 @@ impl Interp {
                 is_constant = match (arg, &x.record) {
                     (ConstructArg::Record(r), Some(record)) => self.static_record(&r.build, record, v),
                     _ if x.arity == 1 => {
-                        let a = self.field(v, 0);
+                        let a = self.field(v, x.offset());
                         match arg {
                             ConstructArg::Other(_, _, s) => self.is_static(s, a),
                             ConstructArg::Tuple(t, _) => t.shared.is(a),
@@ -1044,7 +1058,7 @@ impl Interp {
                         }
                     }
                     (ConstructArg::Tuple(t, _), _) => (0..x.arity as usize).all(|i| {
-                        let a = self.field(v, i);
+                        let a = self.field(v, x.offset() + i);
                         self.is_static(&t.statics[i], a)
                     }),
                     _ => false,
@@ -1468,8 +1482,14 @@ impl Interp {
         let no = self.make_block(0, &[Value::FALSE]);
         let labels: [Name; 2] = [b"?legacy_behavior".as_slice().into(), b"".as_slice().into()];
         let ebb = self.apply(fmt_ebb_of_string, &[no, s], Some(&labels))?;
-        let fmt = self.field(ebb, 0);
-        let result = self.make_block(format.tag as u8, &[fmt, s]);
+        // (Fmt_EBB and Format are constructors by name)
+        let fmt = self.field(ebb, if self.tag(ebb) == tag::BY_NAME { 1 } else { 0 });
+        let result = if format.by_name {
+            let name = self.by_name_values(format).0;
+            self.make_block(tag::BY_NAME, &[name, fmt, s])
+        } else {
+            self.make_block(format.tag as u8, &[fmt, s])
+        };
         self.caches.formats.insert(s.0, result);
         Ok(result)
     }
@@ -1651,6 +1671,13 @@ impl Interp {
             };
         }
         let offset = match c.slot {
+            None if c.by_name => {
+                let (name, _) = self.by_name_values(&c);
+                if !self.has_name(v, name) {
+                    return Ok(false);
+                }
+                1
+            }
             None => {
                 if c.arity == 0 {
                     return Ok(v.is_int() && v.int() == c.tag);

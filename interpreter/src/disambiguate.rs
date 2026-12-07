@@ -184,9 +184,21 @@ fn unique<'a, T>(items: impl IntoIterator<Item = &'a T>, same: impl Fn(&T, &T) -
     last
 }
 
-/// Do the constructors have the same representation (tag and arity)?
-fn same_representation(a: &Rc<Constructor>, b: &Rc<Constructor>) -> bool {
-    a.tag == b.tag && a.arity == b.arity
+/// Do the constructors have the same representation (tag and arity; for
+/// constructors by name, the tag does not matter, but an inline record must
+/// have the same fields)?
+pub fn same_representation(a: &Constructor, b: &Constructor) -> bool {
+    if a.arity != b.arity || a.by_name != b.by_name || a.unboxed != b.unboxed {
+        return false;
+    }
+    if !a.by_name {
+        return a.tag == b.tag;
+    }
+    match (&a.record, &b.record) {
+        (None, None) => true,
+        (Some(r), Some(s)) => r.names == s.names && r.float == s.float,
+        _ => false,
+    }
 }
 
 /// (tag, arity) of a constructor, as the type checker counts: an inline
@@ -296,7 +308,7 @@ impl Disambiguation {
                         && (*t.name == *h.type_ || t.name.ends_with(&dot_type))
                         && h.repr.is_none_or(|(tag, arity)| x.tag == tag && representation_arity(x) == arity)
                 });
-                unique(candidates, same_representation).cloned()
+                unique(candidates, |a, b| same_representation(a, b)).cloned()
             };
             return match found {
                 Some(f) => {
@@ -351,7 +363,7 @@ impl Disambiguation {
                 Err(_) => fatal_at(where_, format!("constructor {}: not found, and not in the oracle", show(name))),
             };
         };
-        let same = matches!(&result, Ok(r) if r.tag == x.tag && r.arity == x.arity && r.slot == x.slot);
+        let same = matches!(&result, Ok(r) if same_representation(r, &x) && r.slot == x.slot);
         if !same {
             self.oracle_log(&line);
         }
@@ -500,7 +512,7 @@ impl Disambiguation {
         let declared = self.declared.borrow();
         let all = declared.constructors_named(short_name(name));
         let Some(last) = all.last() else { return Err(format!("Unbound constructor {}", show(name))) };
-        if all.iter().any(|x| x.tag != last.tag || x.arity != last.arity) {
+        if all.iter().any(|x| !same_representation(x, last)) {
             return Err(format!("ambiguous constructor {} (out of scope, {} candidates)", show(name), all.len()));
         }
         Ok(last.clone())
@@ -535,7 +547,7 @@ impl Disambiguation {
                     let candidates = all
                         .iter()
                         .filter(|y| self.in_group(g, y, c.as_ref(), where_, origin.as_ref()) && self.fits(u, y, exact));
-                    if let Some(l) = unique(candidates, same_representation) {
+                    if let Some(l) = unique(candidates, |a, b| same_representation(a, b)) {
                         return Ok(l.clone());
                     }
                 }

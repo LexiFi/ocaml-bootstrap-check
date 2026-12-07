@@ -344,6 +344,15 @@ pub enum Hint {
 ///
 /// The only constructor (with a single argument) of a type declared
 /// [@@unboxed] is represented by its argument (`unboxed`).
+///
+/// The other constructors of variant types are represented by their
+/// names (`by_name`, see tag::BY_NAME), not by tags: a block [name; arg1;
+/// ...; argn], and [name] for a constant one (one such block per name,
+/// Interp::by_name). So a constructor needs no type to be built or matched:
+/// two constructors of the same name, in different types, have the same
+/// values. Not so (positional, as in OCaml) for the predefined types, and
+/// the types of the standard library whose values the runtime reads or
+/// makes (positional_type).
 pub struct Constructor {
     pub name: Name,
     pub tag: i64,
@@ -358,6 +367,9 @@ pub struct Constructor {
     pub env: Option<Rc<Env>>,
     /// the file declaring it (no extension)
     pub origin: Option<Bytes>,
+    pub by_name: bool,
+    /// (by_name) its name, and its value if constant (see Interp::by_name)
+    pub by_name_values: Cell<Option<(Value, Value)>>,
 }
 
 impl Constructor {
@@ -375,8 +387,60 @@ impl Constructor {
             arg_types: None,
             env: None,
             origin: None,
+            by_name: false,
+            by_name_values: Cell::new(None),
         }
     }
+
+    /// The number of fields before the arguments: 1 for the slot of an
+    /// extension constructor or the name of a constructor by name.
+    pub fn offset(&self) -> usize {
+        if self.slot.is_some() || self.by_name { 1 } else { 0 }
+    }
+}
+
+/// For `type t = M.t = A | B`: whether the constructors of M.t are
+/// positional (those of the predefined types are), if known.
+fn manifest_positional(env: &Rc<Env>, path: &Path) -> Option<bool> {
+    if let [name] = &path[..]
+        && [&b"list"[..], b"option", b"bool", b"unit"].contains(&&name[..])
+        && env_find_path(env, Ns::Type, path).is_none()
+    {
+        return Some(true);
+    }
+    let Some(Entry::Type(t)) = env_find_path(env, Ns::Type, path) else { return None };
+    let t = resolve_type(&t);
+    let first = t.constructors.borrow().first().cloned()?;
+    Some(!first.by_name && !first.unboxed)
+}
+
+/// The types of the standard library (by file and name) whose values the
+/// runtime reads or makes: their constructors are positional, as in OCaml
+/// (see Constructor).
+fn positional_type(file: &[u8], name: &[u8]) -> bool {
+    let base = match file.iter().rposition(|&c| c == b'/') {
+        Some(i) => &file[i + 1..],
+        None => file,
+    };
+    const TYPES: &[(&str, &str)] = &[
+        ("stdlib.ml", "open_flag"),
+        ("stdlib.ml", "fpclass"),
+        ("float.ml", "fpclass"),
+        ("in_channel.ml", "open_flag"),
+        ("out_channel.ml", "open_flag"),
+        ("sys.ml", "signal_behavior"),
+        ("sys.ml", "backend_type"),
+        ("sys.ml.in", "signal_behavior"),
+        ("sys.ml.in", "backend_type"),
+        ("parsing.ml", "parser_input"),
+        ("parsing.ml", "parser_output"),
+        ("marshal.ml", "extern_flags"),
+        ("compression.ml", "extern_flags"),
+        ("bigarray.ml", "kind"),
+        ("bigarray.ml", "layout"),
+        ("printexc.ml", "backtrace_slot"),
+    ];
+    TYPES.iter().any(|(f, t)| f.as_bytes() == base && t.as_bytes() == name)
 }
 
 /// Bind the exception constructor c (as an exception and a constructor).
@@ -616,6 +680,13 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
         });
         new.vars.borrow_mut().set(key(Ns::Type, &decl.name), Entry::Type(info.clone()));
         if let Some(cs) = &decl.constructors {
+            let positional = match &decl.variant {
+                // type t = M.t = A | B: as M.t
+                Some((tags, paths)) if tags.is_empty() && paths.len() == 1 => {
+                    manifest_positional(env, &paths[0]).unwrap_or_else(|| positional_type(&decl.file, &decl.name))
+                }
+                _ => positional_type(&decl.file, &decl.name),
+            };
             let (mut constant_tag, mut block_tag) = (0, 0);
             for c in cs {
                 let tag = if c.arity() == 0 {
@@ -625,8 +696,10 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
                     block_tag += 1;
                     block_tag - 1
                 };
-                let unboxed = decl.unboxed && cs.len() == 1 && c.arity() == 1;
-                let record = inline_record(c, 0, &mut new.vars.borrow_mut(), unboxed);
+                // ([@@unboxed] does not matter to constructors by name)
+                let by_name = !positional;
+                let unboxed = !by_name && decl.unboxed && cs.len() == 1 && c.arity() == 1;
+                let record = inline_record(c, by_name as usize, &mut new.vars.borrow_mut(), unboxed);
                 let x = Rc::new(Constructor {
                     record,
                     unboxed,
@@ -634,6 +707,7 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
                     arg_types: c.arg_types(),
                     env: Some(new.clone()),
                     origin: if decl.file.is_empty() { None } else { Some(strip_extension(&decl.file)) },
+                    by_name,
                     ..Constructor::new(&c.name, tag, c.arity(), None)
                 });
                 {

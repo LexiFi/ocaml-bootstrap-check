@@ -147,6 +147,9 @@ def ocamlc_command(argv0=None):
 def hints():
     """The option giving the hints of this version of OCaml (bootstrap/
     hints/MAJOR.MINOR.txt, from VERSION), if there are any."""
+    if "OCAML_HINTS" in os.environ:  # a file, or empty for none
+        f = os.environ["OCAML_HINTS"]
+        return ["--hints", f] if f else []
     version = read("VERSION").split("\n")[0]
     major_minor = ".".join(version.split("+")[0].split(".")[:2])
     f = os.path.join(HINTS, major_minor + ".txt")

@@ -54,7 +54,7 @@ use std::fmt::Display;
 use std::rc::Rc;
 
 use crate::ast::{Bytes, Loc, Name};
-use crate::env::{Env, RecordType};
+use crate::env::{Constructor, Env, RecordType};
 pub use crate::lexer::show;
 use crate::modules::Module;
 use crate::runtime::Runtime;
@@ -192,6 +192,9 @@ pub struct Interp {
     pub stack_limit: usize,
     /// The record type a block was made with by a record expression
     pub record_types: HashMap<u64, Rc<RecordType>>,
+    /// The constructors by name (see env.rs, Constructor): by name, the
+    /// string of the name and the value of the constant constructor
+    pub by_name: HashMap<Name, (Value, Value)>,
     /// CamlinternalLazy.force_lazy_block and
     /// CamlinternalFormat.fmt_ebb_of_string, once loaded
     pub force_lazy_block: Option<Value>,
@@ -252,6 +255,7 @@ impl Interp {
             tail: Tail { code: None, closure: Value::UNIT, args: Vec::new() },
             stack_limit: 0,
             record_types: HashMap::new(),
+            by_name: HashMap::new(),
             force_lazy_block: None,
             fmt_ebb_of_string: None,
             caches: NodeCaches::default(),
@@ -338,6 +342,46 @@ impl Interp {
 
     pub fn string(&mut self, s: &[u8]) -> Value {
         self.rt.string(s)
+    }
+
+    /// A constructor by name: the string of its name, and its value if it
+    /// is constant (one per name).
+    pub fn by_name_values(&mut self, c: &Constructor) -> (Value, Value) {
+        if let Some(v) = c.by_name_values.get() {
+            return v;
+        }
+        let v = match self.by_name.get(&c.name) {
+            Some(&v) => v,
+            None => {
+                let s = self.rt.string(&c.name);
+                let constant = self.rt.block(tag::BY_NAME, &[s]);
+                self.by_name.insert(c.name.clone(), (s, constant));
+                (s, constant)
+            }
+        };
+        c.by_name_values.set(Some(v));
+        v
+    }
+
+    /// Is v a constructor by name, of the name `name` (a string)? Values
+    /// read by input_value have their own copies of the names.
+    pub fn has_name(&self, v: Value, name: Value) -> bool {
+        if !v.is_block() || self.rt.heap.tag(v) != tag::BY_NAME {
+            return false;
+        }
+        let n = self.rt.heap.field(v, 0);
+        n == name || self.rt.heap.bytes(n) == self.rt.heap.bytes(name)
+    }
+
+    /// Physical equality (==), with the constant constructors by name read
+    /// by input_value equal to those made here (as integers would be).
+    pub fn physically_equal(&self, a: Value, b: Value) -> bool {
+        if a == b {
+            return true;
+        }
+        let heap = &self.rt.heap;
+        let constant = |v: Value| v.is_block() && heap.tag(v) == tag::BY_NAME && heap.wosize(v) == 1;
+        constant(a) && constant(b) && heap.bytes(heap.field(a, 0)) == heap.bytes(heap.field(b, 0))
     }
 
     pub fn record_type_of(&self, b: Value) -> Option<Rc<RecordType>> {

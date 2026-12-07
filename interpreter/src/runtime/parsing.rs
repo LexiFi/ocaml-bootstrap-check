@@ -4,7 +4,7 @@
 //! the C's labels are the states of a loop here.
 
 use crate::runtime::fail::Res;
-use crate::runtime::mlvalues::Value;
+use crate::runtime::mlvalues::{Value, tag};
 use crate::runtime::{Prim, Runtime};
 
 /// The fields of Parsing.parse_tables.
@@ -21,6 +21,8 @@ mod tables {
     pub const TABLESIZE: usize = 10;
     pub const TABLE: usize = 11;
     pub const CHECK: usize = 12;
+    pub const NAMES_CONST: usize = 14;
+    pub const NAMES_BLOCK: usize = 15;
 }
 
 /// The fields of Parsing.parser_env.
@@ -149,7 +151,22 @@ impl Parser<'_> {
             }
             TOKEN_READ => {
                 self.restore();
-                if arg.is_block() {
+                if arg.is_block() && self.rt.heap.tag(arg) == tag::BY_NAME {
+                    // a token by name (the interpreter's representation of
+                    // constructors, see env.rs): its tag is the index of its
+                    // name in names_const or names_block
+                    let constant = self.rt.heap.wosize(arg) == 1;
+                    let name = self.rt.heap.bytes(self.rt.heap.field(arg, 0)).to_vec();
+                    let names = self.rt.heap.field(self.tables, if constant { tables::NAMES_CONST } else { tables::NAMES_BLOCK });
+                    let Some(t) = self.rt.heap.bytes(names).split(|&c| c == 0).position(|n| n == &name[..]) else {
+                        crate::interp::fatal(format!("parser: unknown token {}", String::from_utf8_lossy(&name)))
+                    };
+                    let translate = if constant { tables::TRANSL_CONST } else { tables::TRANSL_BLOCK };
+                    let c = self.rt.heap.field(self.rt.heap.field(self.tables, translate), t);
+                    self.set(env::CURR_CHAR, c);
+                    let lval = if constant { Value::of_int(0) } else { self.rt.heap.field(arg, 1) };
+                    self.set(env::LVAL, lval);
+                } else if arg.is_block() {
                     let t = self.rt.heap.tag(arg) as usize;
                     let c = self.rt.heap.field(self.rt.heap.field(self.tables, tables::TRANSL_BLOCK), t);
                     self.set(env::CURR_CHAR, c);
