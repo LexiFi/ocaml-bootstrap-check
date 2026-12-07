@@ -377,12 +377,11 @@ impl Interp {
         Ok(m)
     }
 
-    /// Make the types of the units of the program (from their .mli)
-    /// available before their code runs: as in OCaml, where a unit can use
-    /// the constructors and fields of a later unit (they are compiled to
-    /// constants), e.g. the compiler's Typeopt opens Lambda. The real
-    /// module replaces this one when the unit is loaded (and this one then
-    /// stands for it).
+    /// Make the interfaces of the units of the program (from their .mli)
+    /// available before their code runs: as in OCaml, where a unit can
+    /// open a later unit for its types, e.g. the compiler's Typeopt opens
+    /// Lambda. The real module replaces this one when the unit is loaded
+    /// (and this one then stands for it).
     fn declare_interfaces(&mut self, units: &Vars, paths: &[Bytes]) {
         for path in paths {
             if !path.ends_with(b".ml") {

@@ -1,7 +1,8 @@
 //! Hashing: a port of runtime/hash.c (Hashtbl.hash, based on MurmurHash
-//! 3). The result must be the same as OCaml's: it decides the order in
-//! which Hashtbl.iter sees the bindings, which ends up in what the
-//! compiler writes.
+//! 3), with OCaml's results (on the interpreter's representation of
+//! constructors and records: see Runtime::constructor_name). (They decide
+//! the order in which Hashtbl.iter sees the bindings: only being the same
+//! from run to run matters to the bootstrap.)
 
 use crate::runtime::alloc::Heap;
 use crate::runtime::mlvalues::{Value, closinfo, header, tag};

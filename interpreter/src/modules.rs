@@ -343,8 +343,8 @@ pub fn eval_signature(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
 }
 
 /// The module of a compilation unit that has an interface (.mli) but no
-/// implementation, such as Parsetree: it only defines types, whose
-/// constructors and fields the units using it need (and module types).
+/// implementation, such as Parsetree: what the units using it may open or
+/// refer to (types, for `#t` patterns, and module types).
 pub fn interface_module(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
     let mut vars = Table::new();
     let mut env = env.clone();

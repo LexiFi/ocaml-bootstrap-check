@@ -22,7 +22,7 @@ own Makefile (stage 2).
     python3 bootstrap/verify.py --json result.json
 
 This needs Python 3, a C toolchain and cargo, a few minutes on a multicore
-machine, and about 3.5 GB of memory. The result is `verified`, `mismatch`,
+machine, and about 4.5 GB of memory. The result is `verified`, `mismatch`,
 or `unverified` (a step failed: nothing is known about the binaries). For a
 branch, check the last commit that changed `boot/ocamlc`. `ocaml/` is only
 read: the build happens in `bootstrap/_build/`.

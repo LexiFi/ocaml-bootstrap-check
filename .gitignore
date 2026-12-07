@@ -2,8 +2,5 @@ __pycache__/
 *.pyc
 /ocaml/
 /_opam/
-tools/*.byte
-tools/*.cm*
 /bootstrap/_build/
-/ocaml_ref/
 /interpreter/target/

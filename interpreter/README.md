@@ -2,17 +2,21 @@
 
 An interpreter of OCaml in Rust, to bootstrap the OCaml compiler
 (see `../README.md`): it runs the compiler's sources, without types, and
-gives exactly the results of the compiled compiler.
+compiles the compiler as the compiled compiler would. (Not with the same
+bytes for its own `.cmi` and `.cmo` files, which hold values whose
+representation is the interpreter's, but with the same meaning: the
+compiler built in stage 1 then rebuilds itself, see `../bootstrap/`.)
 
 It does not link OCaml's C runtime: the runtime is its own, a port
 of the C (`runtime/` in the OCaml sources). Values
-have OCaml's representation (but for most constructors, see below), in a
-heap of its own: blocks with a header,
+have OCaml's representation (but for constructors and records, see below),
+in a heap of its own: blocks with a header,
 in a byte vector that only grows, and a value is either a tagged integer
 or the address of a block (`src/runtime/mlvalues.rs`, `src/runtime/alloc.rs`). So the
 runtime's algorithms, which walk blocks, can follow the C line by line,
 and produce the same results: the same hashes, the same order in
-comparisons, the same marshalled bytes. The interpreter's own data (syntax
+comparisons, the same marshalled bytes (for constructors and records,
+those of their representation by name). The interpreter's own data (syntax
 tree, compiled code, environments) is ordinary typed Rust; heap values
 refer to it by number (a closure's code, an environment, a module).
 
@@ -25,7 +29,10 @@ collector): each compilation is a process of its own.
 
 ## The runtime
 
-The core of the runtime, the parts that must give exactly OCaml's results:
+The core of the runtime, ports of the C that give OCaml's results (on
+numbers and strings, as the compiler sees them; and on the values the
+compiler marshals in the executables it links, which the real `ocamlrun`
+reads):
 
 | File | Port of | |
 |---|---|---|
@@ -66,10 +73,11 @@ Around this core, the rest of the runtime's primitives, each a function
 | `src/runtime/bigarray.rs` | `bigarray.c`, `prng.c` | `Bigarray`, `Random`'s generator |
 | `src/runtime/stubs.rs` | | the garbage collector, domains, mutexes, backtraces... as one domain without a GC has them |
 
-`cargo run --bin primitives` lists them: all those of `boot/ocamlc` and
-`boot/ocamllex` but `caml_ml_gc_ramp_up`, which calls an OCaml function
-and so belongs to the interpreter. Not supported: effects, the bytecode
-toplevel, Dynlink, `Condition.wait`, and marshalling bigarrays.
+`cargo run --bin primitives` lists them: those the sources of the
+compiler and its standard library call (`caml_ml_gc_ramp_up`, which calls
+an OCaml function, belongs to the interpreter). Not supported: effects,
+the bytecode toplevel, Dynlink, `Condition.wait`, marshalling closures,
+bigarrays or compressed data, and comparing or hashing bigarrays.
 
 ## The interpreter
 
@@ -155,11 +163,11 @@ writes, reads and seeks in a file through channels. And
 
     cargo run --release --bin marshal_roundtrip FILE...
 
-reads every value marshalled in `.cmi` and `.cmo` files and bytecode
-executables (DATA, CRCS, SYMB), writes it back, and checks that the bytes
-are the same. On the 551 `.cmi` and `.cmo` files of a stage 1, and on
-`boot/ocamlc` and `boot/ocamllex`, all 1,657 values come back identical,
-in half a second.
+reads every value marshalled in `.cmi` files and bytecode executables
+(DATA, CRCS, SYMB), writes it back, and checks that the bytes are the
+same. On the 327 `.cmi` files of a stage 1 (OCaml 5.5.2), and on
+`boot/ocamlc` and `boot/ocamllex`, all 985 values come back identical, in
+a fifth of a second.
 
 `src/bin/lexdump.rs` and `src/bin/astdump.rs` print the tokens (with
 their positions) and the syntax trees of files, for debugging. The parser
@@ -174,7 +182,7 @@ parses the standard library.
     python3 ../bootstrap/stage1.py
 
 builds the standard library, ocamlc and ocamllex with the interpreted
-ocamlc, run by the interpreter (OCaml 5.5.2: about 140 s with 16 jobs).
+ocamlc, run by the interpreter (OCaml 5.5.2: about 2 minutes with 16 jobs).
 Each run of ocamlc initialises the compiler afresh, in about half a
 second. The compiled files are not those of a build by the real
 `boot/ocamlc`: the `.cmi` and `.cmo` files hold values with the

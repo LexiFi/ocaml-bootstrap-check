@@ -8,12 +8,10 @@
 //! byte of a key (`Ns`), the name follows.
 //!
 //! What a type declaration brings into scope is described here: the type
-//! itself (TypeInfo, for `#t` patterns), and its record type if it is a
-//! record type (or has inline records), which is recorded by labels
-//! (Declared). The interpreter has no type checker, and needs none:
-//! constructors and records are represented by name (see
-//! Runtime::constructor_name, Runtime::descriptor), and a record expression
-//! takes the record type of its labels.
+//! itself (TypeInfo), for `#t` patterns. The interpreter has no type
+//! checker, and needs none: constructors and records are represented by
+//! name (see Runtime::constructor_name, Runtime::descriptor), and a record
+//! type is that of its labels (RecordType).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -28,9 +26,7 @@ use crate::runtime::mlvalues::Value;
 
 // -- Keys and tables ---------------------------------------------------------------
 
-/// Namespaces. Exceptions are also bound in their own namespace, where
-/// types declared after them (with a constructor of the same name) do not
-/// hide them: for interfaces (see modules.rs, coerce).
+/// Namespaces.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Ns {
