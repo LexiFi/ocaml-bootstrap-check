@@ -392,30 +392,14 @@ pub struct ApplyCode {
     pub revapply: Special,
 }
 
-/// For a record expression or a constructor with an inline record: the
-/// code of the fields, and of the base.
-pub struct FieldInit {
-    pub name: Name,
-    pub code: Code,
-}
-
-/// For a record type, the fields in the order of evaluation: their indices
-/// in the block, and in `fields`.
-pub struct RecordOrder {
-    pub record: Rc<RecordType>,
-    pub indices: Vec<usize>,
-    pub which: Vec<usize>,
-}
-
-pub struct RecordBuilder {
-    pub fields: Vec<FieldInit>,
-    pub base: Option<Code>,
-    pub orders: RefCell<Vec<Rc<RecordOrder>>>,
-}
-
+/// A record expression (or the inline record of a constructor): the code
+/// of its fields (in the order of the source) and of its base, if any;
+/// without base, its record type (that of its labels: see RecordType) and
+/// the positions of its fields.
 pub struct RecordCode {
-    pub build: RecordBuilder,
-    pub names: Vec<Name>,
+    pub fields: Vec<(Name, Code)>,
+    pub base: Option<Code>,
+    pub record: Option<(Rc<RecordType>, Vec<usize>)>,
 }
 
 /// The argument of a constructor, compiled once (the code of a tuple or
@@ -544,7 +528,6 @@ pub struct LetEnvCode {
 pub enum LetEnv {
     Module(Key, ModuleExprCode),
     Open(ModuleExprCode),
-    Exception(&'static ConstructorDecl),
 }
 
 /// Expressions and `let` items of structures, compiled once (by node): the
@@ -717,8 +700,7 @@ impl Interp {
                 Code::Fun(id, fc)
             }
             Expr::Record { .. } => {
-                let b = self.record_builder(e, sc);
-                self.record_code(e, b)
+                Code::Record(Box::new(self.record_code(e, sc)))
             }
             Expr::Variant { tag, arg } => {
                 let hash = Value::of_int(hash_variant(tag));
@@ -778,7 +760,8 @@ impl Interp {
                 let m = module_expr_code(sc, mexpr);
                 self.compile_let_env(LetEnv::Open(m), body, sc, tail)
             }
-            Expr::LetException { decl, body } => self.compile_let_env(LetEnv::Exception(decl), body, sc, tail),
+            // (exceptions are by name: see Runtime::constructor_name)
+            Expr::LetException { body, .. } => self.compile(body, sc, tail),
         }
     }
 
@@ -892,25 +875,16 @@ impl Interp {
         Code::Apply(Box::new(c))
     }
 
-    fn record_builder(&mut self, e: &'static Expr, sc: &Rc<Scope>) -> RecordBuilder {
+    fn record_code(&mut self, e: &'static Expr, sc: &Rc<Scope>) -> RecordCode {
         let Expr::Record { fields, base } = e else { unreachable!() };
-        let mut inits = Vec::new();
-        for (name, x) in fields {
-            let code = self.compile(x, sc, false);
-            inits.push(FieldInit { name: name.clone(), code });
-        }
+        let codes = fields.iter().map(|(name, x)| (name.clone(), self.compile(x, sc, false))).collect();
         let base = base.as_ref().map(|b| self.compile(b, sc, false));
-        RecordBuilder { fields: inits, base, orders: RefCell::new(Vec::new()) }
-    }
-
-    fn record_code(&mut self, e: &'static Expr, build: RecordBuilder) -> Code {
-        let r = self.record_code_with(e, build);
-        Code::Record(Box::new(r))
-    }
-
-    fn record_code_with(&mut self, e: &'static Expr, build: RecordBuilder) -> RecordCode {
-        let Expr::Record { fields, .. } = e else { unreachable!() };
-        RecordCode { build, names: fields.iter().map(|(n, _)| n.clone()).collect() }
+        let record = base.is_none().then(|| {
+            let r = self.record_type(fields.iter().map(|(n, _)| n));
+            let positions = fields.iter().map(|(n, _)| r.index(n)).collect();
+            (r, positions)
+        });
+        RecordCode { fields: codes, base, record }
     }
 
     fn compile_construct(&mut self, e: &'static Expr, sc: &Rc<Scope>) -> Code {
@@ -920,8 +894,7 @@ impl Interp {
         if let Some(a) = arg {
             c.arg = Some(match &**a {
                 Expr::Record { .. } => {
-                    let b = self.record_builder(a, sc);
-                    ConstructArg::Record(Box::new(self.record_code_with(a, b)))
+                    ConstructArg::Record(Box::new(self.record_code(a, sc)))
                 }
                 Expr::Tuple(items) => ConstructArg::Tuple(items.iter().map(|x| self.compile(x, sc, false)).collect()),
                 _ => ConstructArg::Other(self.compile(a, sc, false)),

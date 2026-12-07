@@ -49,13 +49,12 @@
 //! functions, which are OCaml values, hold environments that way. Nothing
 //! is ever freed.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
 
 use crate::ast::{Bytes, Loc, Name};
-use crate::env::{Declared, Env, RecordType};
+use crate::env::{Env, RecordType, short_name};
 pub use crate::lexer::show;
 use crate::modules::Module;
 use crate::runtime::Runtime;
@@ -191,17 +190,15 @@ pub struct Interp {
     /// Where the stack of the thread ends, with a margin: beyond, OCaml's
     /// Stack_overflow is raised (see set_stack_limit)
     pub stack_limit: usize,
-    /// The record types of descriptors (see record_type_of), by the
-    /// address of the descriptor
-    pub record_types: HashMap<u64, Rc<RecordType>>,
+    /// The record types, by labels (see record_type), and by the address
+    /// of their descriptor (see record_type_of)
+    pub record_types: HashMap<Vec<Name>, Rc<RecordType>>,
+    pub descriptor_types: HashMap<u64, Rc<RecordType>>,
     /// CamlinternalLazy.force_lazy_block and
     /// CamlinternalFormat.fmt_ebb_of_string, once loaded
     pub force_lazy_block: Option<Value>,
     pub fmt_ebb_of_string: Option<Value>,
     pub caches: NodeCaches,
-    /// The record types declared so far (shared with the computations of
-    /// the modules of interfaces: driver.rs)
-    pub declared: Rc<RefCell<Declared>>,
     /// The source files parsed so far (see driver.rs)
     pub parsed: HashMap<Bytes, Rc<crate::driver::Parsed>>,
 }
@@ -253,10 +250,10 @@ impl Interp {
             tail: Tail { code: None, closure: Value::UNIT, args: Vec::new() },
             stack_limit: 0,
             record_types: HashMap::new(),
+            descriptor_types: HashMap::new(),
             force_lazy_block: None,
             fmt_ebb_of_string: None,
             caches: NodeCaches::default(),
-            declared: Rc::default(),
             parsed: HashMap::new(),
         }
     }
@@ -358,18 +355,25 @@ impl Interp {
         v.is_block() && self.rt.heap.tag(v) == tag::BY_NAME && self.rt.heap.field(v, 0) == name
     }
 
-    /// The record type of a record, from its descriptor (see Runtime::descriptor): the
-    /// type declared last with these labels, or one made of the labels.
+    /// The record type of these labels (possibly qualified: "M.f"), made
+    /// once (see RecordType).
+    pub fn record_type<'a>(&mut self, labels: impl Iterator<Item = &'a Name>) -> Rc<RecordType> {
+        let mut labels: Vec<Name> = labels.map(|n| short_name(n).into()).collect();
+        labels.sort();
+        self.record_types.entry(labels.clone()).or_insert_with(|| Rc::new(RecordType::of_labels(labels))).clone()
+    }
+
+    /// The record type of a record, from its descriptor (see
+    /// Runtime::descriptor).
     pub fn record_type_of(&mut self, b: Value) -> Option<Rc<RecordType>> {
         let d = self.rt.record_descriptor(b)?;
-        if let Some(r) = self.record_types.get(&d.0) {
+        if let Some(r) = self.descriptor_types.get(&d.0) {
             return Some(r.clone());
         }
         let heap = &self.rt.heap;
         let labels: Vec<Name> = (0..heap.wosize(d)).map(|i| Name::from(heap.bytes(heap.field(d, i)))).collect();
-        let declared = self.declared.borrow().records.get(&labels).cloned();
-        let r = declared.unwrap_or_else(|| Rc::new(RecordType::of_labels(labels)));
-        self.record_types.insert(d.0, r.clone());
+        let r = self.record_type(labels.iter());
+        self.descriptor_types.insert(d.0, r.clone());
         Some(r)
     }
 

@@ -19,7 +19,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::ast::{Bytes, ConstructorDecl, FieldDecl, ModType, Name, Path, SigItem, TypeDecl};
+use crate::ast::{Bytes, Name, Path, TypeDecl};
 use crate::interp::{Interp, fatal};
 use crate::lexer::show;
 use crate::modules::{Module, resolve_module};
@@ -305,24 +305,20 @@ pub fn join_path<N: AsRef<[u8]>>(names: &[N]) -> String {
 
 // -- Declarations: types, constructors, records ------------------------------------------
 
-/// A record type: its fields in order. Records are represented by name
-/// (see Runtime::descriptor): blocks of the fields in the order of their
-/// labels (`names`), then the descriptor of the labels. So the records of
-/// all the types with the same labels have the same representation, and a
-/// record says where its fields are (Interp::record_type_of). An inline
-/// record is a record of its own, the argument of its constructor (see
-/// Constructor). Unlike OCaml, a record whose fields are all floats is not
-/// a float array, and a record with a single field declared [@@unboxed] is
-/// a block too.
+/// A record type, as far as values go: its labels. Records are
+/// represented by name (see Runtime::descriptor): blocks of the fields in
+/// the order of their labels (`names`), then the descriptor of the labels.
+/// So the records of all the types with the same labels have the same
+/// representation (one RecordType: Interp::record_type), building a record
+/// needs no type, and a record says where its fields are
+/// (Interp::record_type_of). An inline record is a record of its own, the
+/// argument of its constructor. Unlike OCaml, a record whose fields are all
+/// floats is not a float array, and a record with a single field declared
+/// [@@unboxed] is a block too.
 pub struct RecordType {
     pub n: usize,
     /// the labels, sorted
     pub names: Vec<Name>,
-    pub mutable: Vec<bool>,
-    /// for each field (in the order of `names`), its rank in the type
-    /// declaration: ocamlc evaluates the fields of a record expression in
-    /// the reverse order of the declaration
-    pub rank: Vec<usize>,
     pub positions: HashMap<Name, usize>,
     /// its descriptor, once made (Interp::descriptor)
     pub descriptor: Cell<Option<Value>>,
@@ -334,14 +330,11 @@ impl RecordType {
         self.n + 1
     }
 
-    /// The record type of the labels `names` (sorted), as found in a
-    /// descriptor, when no declared type has them (no field types).
+    /// The record type of the labels `names` (sorted).
     pub fn of_labels(names: Vec<Name>) -> RecordType {
         let positions = names.iter().enumerate().map(|(i, n)| (n.clone(), i)).collect();
         RecordType {
             n: names.len(),
-            mutable: vec![true; names.len()],
-            rank: (0..names.len()).collect(),
             names,
             positions,
             descriptor: Cell::new(None),
@@ -417,84 +410,10 @@ pub fn type_has_tag(t: &Rc<TypeInfo>, tag: Value) -> bool {
     has_tag(t, tag, &mut Vec::new())
 }
 
-/// The record types declared so far.
-#[derive(Default)]
-pub struct Declared {
-    /// the record types (the last declared) by labels (sorted)
-    pub records: HashMap<Vec<Name>, Rc<RecordType>>,
-}
-
-impl Declared {
-    /// The record type of a record expression with these fields (possibly
-    /// qualified: "M.f"): the last declared with these labels. (Records are
-    /// represented by their labels: it only gives the mutability of the
-    /// fields and their order in the declaration.)
-    pub fn record_type(&self, names: &[Name]) -> Rc<RecordType> {
-        let mut labels: Vec<Name> = names.iter().map(|n| short_name(n).into()).collect();
-        labels.sort();
-        match self.records.get(&labels) {
-            Some(r) => r.clone(),
-            None => fatal(format!(
-                "no record type with the fields {}",
-                labels.iter().map(|l| show(l)).collect::<Vec<_>>().join(", ")
-            )),
-        }
-    }
-}
-
-/// The record types of the declarations of a signature (and of its
-/// modules): those of a unit with only an interface, whose module is
-/// computed when first used (driver.rs), are known before.
-pub fn declare_signature_records(declared: &RefCell<Declared>, items: &[SigItem]) {
-    for item in items {
-        match item {
-            SigItem::SigType(decls) => {
-                for decl in decls {
-                    for c in decl.constructors.iter().flatten() {
-                        inline_record(declared, c);
-                    }
-                    if let Some(fs) = &decl.fields {
-                        new_record_type(declared, fs);
-                    }
-                }
-            }
-            SigItem::SigException(c) => {
-                inline_record(declared, c);
-            }
-            SigItem::SigTypeExtension(cs) => {
-                for c in cs {
-                    inline_record(declared, c);
-                }
-            }
-            SigItem::SigModule { mtype: ModType::MTSig(items), .. } => declare_signature_records(declared, items),
-            _ => {}
-        }
-    }
-}
-
-/// A record type, its fields sorted by label (see RecordType), registered
-/// in `declared` (by labels).
-fn new_record_type(declared: &RefCell<Declared>, decls: &[FieldDecl]) -> Rc<RecordType> {
-    let mut sorted: Vec<(usize, &FieldDecl)> = decls.iter().enumerate().collect();
-    sorted.sort_by(|a, b| a.1.name.cmp(&b.1.name));
-    let mut r = RecordType::of_labels(sorted.iter().map(|(_, f)| f.name.clone()).collect());
-    r.mutable = sorted.iter().map(|(_, f)| f.mutable).collect();
-    r.rank = sorted.iter().map(|&(i, _)| i).collect();
-    let r = Rc::new(r);
-    declared.borrow_mut().records.insert(r.names.clone(), r.clone());
-    r
-}
-
-/// The record type of the inline record argument of the constructor
-/// declaration `decl`, if it has one.
-fn inline_record(declared: &RefCell<Declared>, decl: &ConstructorDecl) -> Option<Rc<RecordType>> {
-    Some(new_record_type(declared, decl.record()?))
-}
-
-/// Bring the constructors and fields of type declarations in scope; return
-/// the new environment. `path`: that of the structure declaring them (e.g.
-/// "Clflags.Compiler_pass"), if known.
-pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<Env>, path: Option<&[u8]>) -> Rc<Env> {
+/// Bring the types of type declarations in scope (for `#t` patterns);
+/// return the new environment. `path`: that of the structure declaring them
+/// (e.g. "Clflags.Compiler_pass"), if known.
+pub fn declare_types(decls: &[TypeDecl], env: &Rc<Env>, path: Option<&[u8]>) -> Rc<Env> {
     // (the path of the types in their unit, e.g. "Compiler_pass.t")
     let mut prefix = Vec::new();
     if let Some(p) = path
@@ -519,27 +438,12 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
             includes,
             env: new.clone(),
         });
-        new.vars.borrow_mut().set(key(Ns::Type, &decl.name), Entry::Type(info.clone()));
-        for c in decl.constructors.iter().flatten() {
-            inline_record(declared, c);
-        }
-        if let Some(fs) = &decl.fields {
-            new_record_type(declared, fs);
-        }
+        new.vars.borrow_mut().set(key(Ns::Type, &decl.name), Entry::Type(info));
     }
     new
 }
 
 impl Interp {
-    /// Exceptions and `type t += ...` (constructors by name, as those of
-    /// variant types: see Runtime::constructor_name): the record types of
-    /// their inline records.
-    pub fn declare_extension_constructors(&mut self, decls: &[ConstructorDecl]) {
-        for decl in decls {
-            inline_record(&self.declared, decl);
-        }
-    }
-
     /// The initial environment of a program linked with the real standard
     /// library: the compilation units (`units`: modules by key).
     pub fn predefined_env(&self, units: &Vars) -> Rc<Env> {

@@ -496,7 +496,6 @@ impl Interp {
             Code::Fun(id, fc) => Ok(self.closure(*id, fc, f)),
             Code::Construct(c) => self.run_construct(c, f),
             Code::Tuple(t) => self.run_tuple(t, f),
-            Code::Record(r) if r.build.base.is_some() => self.run_record_with_base(r, f),
             Code::Record(r) => self.run_record(r, f),
             Code::Variant(v) => self.run_variant(v, f),
             Code::Field(x) => self.run_field(x, f),
@@ -786,59 +785,33 @@ impl Interp {
 
     // -- Constructors, tuples, records --
 
-    fn field_value(&mut self, fi: &FieldInit, f: usize) -> Res<Value> {
-        self.run(&fi.code, f)
-    }
-
-    /// As in ocamlc, the base is evaluated first (unless given: `base`),
-    /// then the fields in reverse order of the type definition (whatever
-    /// their order in the source).
-    fn build_record(
-        &mut self,
-        b: &RecordBuilder,
-        f: usize,
-        record: &Rc<RecordType>,
-        t: u8,
-        base: Option<Value>,
-    ) -> Res<Value> {
-        let base = match (&b.base, base) {
-            (Some(code), None) => Some(self.run(code, f)?),
-            (_, base) => base,
-        };
-        let existing = b.orders.borrow().iter().find(|o| Rc::ptr_eq(&o.record, record)).cloned();
-        let order = match existing {
-            Some(o) => o,
+    /// A record expression: its base first, if any, then its fields right
+    /// to left (as the components of a tuple), into the positions of their
+    /// labels (see RecordType).
+    fn run_record(&mut self, r: &RecordCode, f: usize) -> Res<Value> {
+        let (record, mut values) = match &r.base {
             None => {
-                // (index, field) by decreasing rank in the declaration
-                let mut pairs: Vec<(usize, usize)> =
-                    b.fields.iter().enumerate().map(|(k, fi)| (record.index(&fi.name), k)).collect();
-                pairs.sort_by_key(|&(i, _)| std::cmp::Reverse(record.rank[i]));
-                let (indices, which) = pairs.into_iter().unzip();
-                let o = Rc::new(RecordOrder { record: record.clone(), indices, which });
-                b.orders.borrow_mut().insert(0, o.clone());
-                o
+                let record = r.record.as_ref().unwrap().0.clone();
+                let n = record.size();
+                (record, vec![Value::UNIT; n])
+            }
+            Some(code) => {
+                let b = self.run(code, f)?;
+                let Some(record) = self.record_type_of(b) else { fatal("{ e with ... }: e is not a record") };
+                let values = (0..self.block_size(b)).map(|i| self.field(b, i)).collect();
+                (record, values)
             }
         };
-        let size = match (&b.base, base) {
-            (Some(_), Some(base)) => self.block_size(base),
-            _ => {
-                if b.fields.len() != record.n {
-                    fatal("some record fields are undefined");
-                }
-                record.size()
-            }
-        };
-        let mut values = vec![Value::UNIT; size];
-        if let (Some(_), Some(base)) = (&b.base, base) {
-            for (i, v) in values.iter_mut().enumerate() {
-                *v = self.get_field(base, i);
-            }
+        for k in (0..r.fields.len()).rev() {
+            let (name, code) = &r.fields[k];
+            let i = match &r.record {
+                Some((_, positions)) => positions[k],
+                None => record.index(name),
+            };
+            values[i] = self.run(code, f)?;
         }
-        for k in 0..b.fields.len() {
-            values[order.indices[k]] = self.field_value(&b.fields[order.which[k]], f)?;
-        }
-        values[record.n] = self.descriptor(record);
-        Ok(self.make_block(t, &values))
+        values[record.n] = self.descriptor(&record);
+        Ok(self.make_block(0, &values))
     }
 
     /// A tuple (its components evaluated right to left, as in ocamlc).
@@ -882,7 +855,7 @@ impl Interp {
     /// The value of the argument of a constructor, as written.
     fn run_whole(&mut self, arg: &ConstructArg, f: usize) -> Res<Value> {
         match arg {
-            ConstructArg::Record(r) => self.run_record_code(r, f),
+            ConstructArg::Record(r) => self.run_record(r, f),
             ConstructArg::Tuple(t) => self.run_tuple(t, f),
             ConstructArg::Other(code) => self.run(code, f),
         }
@@ -893,23 +866,6 @@ impl Interp {
             None => Ok(self.constructor_name(&cc.name).1),
             Some(arg) => self.build_construct(cc, arg, f),
         }
-    }
-
-    fn run_record_code(&mut self, r: &RecordCode, f: usize) -> Res<Value> {
-        if r.build.base.is_some() { self.run_record_with_base(r, f) } else { self.run_record(r, f) }
-    }
-
-    fn run_record(&mut self, r: &RecordCode, f: usize) -> Res<Value> {
-        let record = self.declared.borrow().record_type(&r.names);
-        self.build_record(&r.build, f, &record, 0, None)
-    }
-
-    /// { base with ... }: the base is evaluated first; its record type is
-    /// that of the result
-    fn run_record_with_base(&mut self, r: &RecordCode, f: usize) -> Res<Value> {
-        let b = self.run(r.build.base.as_ref().unwrap(), f)?;
-        let Some(record) = self.record_type_of(b) else { fatal("{ e with ... }: e is not a record") };
-        self.build_record(&r.build, f, &record, 0, Some(b))
     }
 
     fn run_variant(&mut self, c: &VariantCode, f: usize) -> Res<Value> {
@@ -1121,10 +1077,6 @@ impl Interp {
                 let module = self.run_module_expr(m, f)?;
                 let Some(vars) = module.vars().cloned() else { fatal("open of a functor") };
                 new_env(vars, Some(self.get_env(f, c.env)))
-            }
-            LetEnv::Exception(decl) => {
-                self.declare_extension_constructors(std::slice::from_ref(*decl));
-                self.get_env(f, c.env)
             }
         };
         let v = self.env_value(&e);

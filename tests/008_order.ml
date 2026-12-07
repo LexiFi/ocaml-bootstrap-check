@@ -14,6 +14,8 @@ let _ = [p "a"; p "b"; p "c"]; p "\n"
 let _ = p "a" :: p "b" :: []; p "\n"
 let _ = Some (p "a", p "b"); p "\n"
 let _ = match p "a"; 1 with 1 when (p "b"; false) -> p "c" | _ -> p "d"; p "\n"
+(* records: the fields right to left in the source (ocamlc: in the reverse
+   order of the declaration; the order is unspecified) *)
 type r = { a : int; b : int; c : int }
 let _ = { a = (p "a"; 1); b = (p "b"; 2); c = (p "c"; 3) }; p "\n"
 let _ = { c = (p "c"; 3); a = (p "a"; 1); b = (p "b"; 2) }; p "\n"

@@ -150,14 +150,10 @@ impl Interp {
                     self.eval_expr(e, &env)?;
                     continue;
                 }
-                StrItem::SType(decls) => env = declare_types(&self.declared, decls, &env, path),
-                StrItem::SException { decl, alias: None } => {
-                    self.declare_extension_constructors(std::slice::from_ref(decl))
-                }
-                // (an alias is an exception of its own: see
+                StrItem::SType(decls) => env = declare_types(decls, &env, path),
+                // (constructors are by name, exceptions too: see
                 // Runtime::constructor_name)
-                StrItem::SException { alias: Some(_), .. } => {}
-                StrItem::STypeExtension(decls) => self.declare_extension_constructors(decls),
+                StrItem::SException { .. } | StrItem::STypeExtension(_) => {}
                 StrItem::SExternal { name, params, prim } => {
                     let v = self.make_external(prim, params)?;
                     env = env1(key(Ns::Value, name), Entry::Value(v), &env);
@@ -367,19 +363,19 @@ pub fn eval_signature(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
 /// The module of a compilation unit that has an interface (.mli) but no
 /// implementation, such as Parsetree: it only defines types, whose
 /// constructors and fields the units using it need (and module types).
-pub fn interface_module(declared: &RefCell<Declared>, items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
+pub fn interface_module(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
     let mut vars = Table::new();
     let mut env = env.clone();
     for item in items {
         match item {
             SigItem::SigType(decls) => {
-                env = declare_types(declared, decls, &env, None);
+                env = declare_types(decls, &env, None);
                 vars.update(&env.vars.borrow());
             }
             SigItem::SigModule { name, mtype } => {
                 let ModType::MTSig(items) = mtype else { continue }; // (only the types)
                 let k = key(Ns::Module, name);
-                let m = interface_module(declared, items, &env);
+                let m = interface_module(items, &env);
                 vars.set(k.clone(), Entry::Module(m.clone()));
                 env = env1(k, Entry::Module(m), &env);
             }
