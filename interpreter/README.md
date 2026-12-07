@@ -86,6 +86,14 @@ runtime's functions that read or make constructors or records (the parser
 engine, `open_flag`, `Marshal`'s flags...) find them by name, and
 `input_value` takes the shared names and descriptors for those it reads.
 
+Exceptions are identified by their names too: two exceptions of the same
+name are the same (`Typecore.Error` and `Env.Error`...), and an alias
+`exception E = F` is another exception. Telling them apart would need
+types (is `Error x` an exception or `result`'s `Error`?). The compiler does
+not mind but on the paths of errors, which a successful compilation does
+not take: when the interpreted compiler reports an error, the message may
+be wrong. This cannot make a check succeed wrongly.
+
 | File | |
 |---|---|
 | `src/lexer.rs` | the OCaml lexer: tokens, positions, line directives |

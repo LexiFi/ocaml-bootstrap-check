@@ -218,11 +218,10 @@ pub enum PatDesc {
     },
     PTuple(Vec<Pat>),
     /// `where_`: where the constructor is (the pattern's loc is extended
-    /// to its parentheses); `exception`: at the top of an exception case.
+    /// to its parentheses).
     PConstruct {
         name: Name,
         arg: Option<Box<Pat>>,
-        exception: bool,
         where_: Option<Loc>,
     },
     PVariant {

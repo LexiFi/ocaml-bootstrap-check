@@ -41,10 +41,6 @@
 //! Type expressions are parsed (to know where they end) and then dropped.
 //! Attributes ([@...], [@@...], [@@@...]) are skipped.
 //!
-//! Besides building the syntax tree, the parser marks the constructors of
-//! exception cases (mark_exception_cases), for the disambiguation of
-//! constructors (there is no type checker, see disambiguate.rs).
-//!
 //! The entry points are parse_implementation and parse_interface.
 
 use std::fmt;
@@ -342,7 +338,6 @@ fn make_pconstruct(name: Name, arg: Option<Pat>, loc: Option<Loc>) -> Pat {
     let desc = PatDesc::PConstruct {
         name,
         arg: arg.map(Box::new),
-        exception: false,
         where_: loc.clone(),
     };
     pat(desc, loc)
@@ -1247,17 +1242,13 @@ impl Parser {
         if k == Kind::MATCH {
             let scrutinee = Box::new(self.parse_seq_expr()?);
             self.expect(Kind::WITH)?;
-            let (cases, mut exn_cases) = split_exception_cases(self.parse_cases()?);
-            if let Some(exn_cases) = &mut exn_cases {
-                mark_exception_cases(exn_cases);
-            }
+            let (cases, exn_cases) = split_exception_cases(self.parse_cases()?);
             return Ok(Expr::Match { scrutinee, cases, loc: location(&tok), exn_cases });
         }
         if k == Kind::TRY {
             let body = Box::new(self.parse_seq_expr()?);
             self.expect(Kind::WITH)?;
-            let mut cases = self.parse_cases()?;
-            mark_exception_cases(&mut cases);
+            let cases = self.parse_cases()?;
             return Ok(Expr::Try { body, cases });
         }
         if k == Kind::IF {
@@ -2596,44 +2587,6 @@ fn constant(tok: &Token) -> Res<Constant> {
         }
         Kind::CHAR => Ok(Constant::Int(tok.text()[0] as i64)),
         _ => Ok(Constant::String(value(tok))),
-    }
-}
-
-// -- Exception cases --
-
-/// The constructor patterns at the top of a pattern (through `|` and
-/// `as`).
-fn is_named_constructor(name: &[u8]) -> bool {
-    !matches!(name, b"::" | b"[]" | b"()" | b"true" | b"false")
-}
-
-fn top_constructors<'a>(p: &'a mut Pat, result: &mut Vec<&'a mut Pat>) {
-    let named = matches!(&p.desc, PatDesc::PConstruct { name, .. } if is_named_constructor(name));
-    if named {
-        result.push(p);
-        return;
-    }
-    match &mut p.desc {
-        PatDesc::POr(left, right) => {
-            top_constructors(left, result);
-            top_constructors(right, result);
-        }
-        PatDesc::PAlias { pat, .. } => top_constructors(pat, result),
-        _ => {}
-    }
-}
-
-/// The constructors at the top of the cases of an exception handler are
-/// exceptions (PConstruct's `exception`).
-fn mark_exception_cases(cases: &mut [Case]) {
-    for c in cases {
-        let mut top = vec![];
-        top_constructors(&mut c.pat, &mut top);
-        for p in top {
-            if let PatDesc::PConstruct { exception, .. } = &mut p.desc {
-                *exception = true;
-            }
-        }
     }
 }
 

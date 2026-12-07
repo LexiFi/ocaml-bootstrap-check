@@ -104,7 +104,7 @@ fn sugar() {
     let Expr::Fun { params, body } = expr("function A -> 1 | B -> 2") else { panic!() };
     assert_eq!(params.len(), 1);
     let Expr::Match { cases, exn_cases: None, .. } = &*body else { panic!() };
-    let PatDesc::PConstruct { exception: false, .. } = &cases[0].pat.desc else { panic!() };
+    let PatDesc::PConstruct { .. } = &cases[0].pat.desc else { panic!() };
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn exception_cases() {
         panic!()
     };
     assert_eq!((cases.len(), exn_cases.len()), (2, 2));
-    let PatDesc::PConstruct { name, exception: true, .. } = &exn_cases[1].pat.desc else { panic!() };
+    let PatDesc::PConstruct { name, .. } = &exn_cases[1].pat.desc else { panic!() };
     assert_eq!(&**name, b"F");
     assert_eq!(cases[1].body, exn_cases[1].body);
 }

@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::compile::*;
-use crate::disambiguate::*;
 use crate::env::*;
 use crate::interp::*;
 use crate::modules::Module;
@@ -515,7 +514,6 @@ impl Interp {
             Code::Labelled(a) => self.run_labelled(a, f),
             Code::Fun(id, fc) => Ok(self.closure(*id, fc, f)),
             Code::Construct(c) => self.run_construct(c, f),
-            Code::Deferred(d) => self.run_deferred(d, f),
             Code::Tuple(t) => self.run_tuple(t, f),
             Code::Record(r) if r.build.base.is_some() => self.run_record_with_base(r, f),
             Code::Record(r) => self.run_record(r, f),
@@ -524,13 +522,11 @@ impl Interp {
             Code::SetField(x) => self.run_set_field(x, f),
             Code::Array(items) => self.run_array(items, f),
             Code::Object(items) => self.run_object(items, f),
-            Code::ExtensionConstructor(name, env) => {
-                let env = self.get_env(f, *env);
-                let c = self.names.constructor(&env, name, ARITY_UNKNOWN, None);
-                if !c.extension {
-                    fatal(format!("{} is not an extension constructor", show(name)))
+            Code::ExtensionConstructor(c) => {
+                if !self.names.is_extension(&c.name) {
+                    fatal(format!("{} is not an extension constructor", show(&c.name)))
                 }
-                Ok(self.constructor_name(&c).1)
+                Ok(self.constructor_name(c).1)
             }
             Code::AtomicLoc(x) => {
                 let (name, code) = &**x;
@@ -920,19 +916,11 @@ impl Interp {
         Ok(block)
     }
 
-    /// For a constructor with an argument: builds its value, once the
-    /// constructor is resolved (see Runtime::constructor_name).
-    fn build_construct(&mut self, cc: &ConstructCode, x: &Constructor, f: usize) -> Res<Value> {
-        if x.arity == 0 {
-            fatal_at(
-                cc.where_.as_ref(),
-                format!("constructor {} applied to an argument (wrong constructor of that name?)", show(&x.name)),
-            );
-        }
-        let arg = cc.arg.as_ref().unwrap();
-        if let Some(t) = Runtime::predefined_constructor(&x.name)
-            && &*x.name == b"::"
-        {
+    /// A constructor with an argument (see Runtime::constructor_name).
+    fn build_construct(&mut self, cc: &ConstructCode, arg: &ConstructArg, f: usize) -> Res<Value> {
+        let (name, _) = self.constructor_name(&cc.name);
+        let t = Runtime::predefined_constructor(self.rt.heap.bytes(name));
+        if t.is_some() && &*cc.name.name == b"::" {
             // [hd; tl], as the lists of OCaml (evaluated right to left)
             let fields = match arg {
                 ConstructArg::Tuple(t) if t.codes.len() == 2 => {
@@ -944,23 +932,16 @@ impl Interp {
                     [self.field(a, 0), self.field(a, 1)]
                 }
             };
-            return Ok(self.make_block(t as u8, &fields));
+            return Ok(self.make_block(0, &fields));
         }
         // one argument: the argument, the tuple of the arguments, or the
         // inline record
-        let a = match (arg, &x.record) {
-            (ConstructArg::Record(r), Some(record)) => self.build_record(&r.build, f, record, 0, None)?,
-            _ => self.run_whole(arg, f)?,
-        };
-        match Runtime::predefined_constructor(&x.name) {
+        let a = self.run_whole(arg, f)?;
+        Ok(match t {
             // [arg], as Some
-            Some(t) => Ok(self.make_block(t as u8, &[a])),
-            // [name; arg]
-            None => {
-                let name = self.constructor_name(x).0;
-                Ok(self.make_block(tag::BY_NAME, &[name, a]))
-            }
-        }
+            Some(t) => self.make_block(t as u8, &[a]),
+            None => self.make_block(tag::BY_NAME, &[name, a]),
+        })
     }
 
     /// The value of the argument of a constructor, as written.
@@ -972,73 +953,49 @@ impl Interp {
         }
     }
 
-    /// Is `a`, made by `arg` (for the constructor x), a constant?
-    fn static_arg(&mut self, arg: &ConstructArg, x: &Constructor, a: Value) -> bool {
-        match (arg, &x.record) {
-            (ConstructArg::Record(r), Some(record)) => self.static_record(&r.build, record, a),
-            (ConstructArg::Record(r), None) => r.shared.is(a),
-            (ConstructArg::Tuple(t), _) => t.shared.is(a),
-            (ConstructArg::Other(_, s), _) => self.is_static(s, a),
+    /// Is `a`, made by `arg`, a constant?
+    fn static_arg(&mut self, arg: &ConstructArg, a: Value) -> bool {
+        match arg {
+            ConstructArg::Record(r) => r.shared.is(a),
+            ConstructArg::Tuple(t) => t.shared.is(a),
+            ConstructArg::Other(_, s) => self.is_static(s, a),
         }
-    }
-
-    /// A constructor without argument.
-    fn construct_constant(&mut self, x: &Constructor, cc: &ConstructCode) -> Value {
-        if x.arity != 0 {
-            fatal_at(
-                cc.where_.as_ref(),
-                format!("constructor {} used without its argument (wrong constructor of that name?)", show(&x.name)),
-            );
-        }
-        let v = self.constructor_name(x).1;
-        if cc.shared.unknown() {
-            cc.shared.set(true, v);
-        }
-        v
     }
 
     fn run_construct(&mut self, cc: &ConstructCode, f: usize) -> Res<Value> {
-        let env = self.get_env(f, cc.env);
-        let x = self.names.node_constructor(&cc.resolved, &env, cc.where_.as_ref());
-        let Some(arg) = &cc.arg else { return Ok(self.construct_constant(&x, cc)) };
+        let Some(arg) = &cc.arg else {
+            let v = self.constructor_name(&cc.name).1;
+            if cc.shared.unknown() {
+                cc.shared.set(true, v);
+            }
+            return Ok(v);
+        };
         if let SharedState::Value(v) = cc.shared.get() {
             return Ok(v);
         }
-        let v = self.build_construct(cc, &x, f)?;
+        let v = self.build_construct(cc, arg, f)?;
         if cc.shared.unknown() {
             // (exceptions are not constants: ocamlc allocates them)
-            let is_constant = !x.extension
-                && match (Runtime::predefined_constructor(&x.name), arg) {
-                    (Some(_), ConstructArg::Tuple(t)) if &*x.name == b"::" && t.codes.len() == 2 => (0..2).all(|i| {
+            let name = &cc.name.name;
+            let is_constant = !self.names.is_extension(&name)
+                && match (Runtime::predefined_constructor(&name), arg) {
+                    (Some(_), ConstructArg::Tuple(t)) if &**name == b"::" && t.codes.len() == 2 => (0..2).all(|i| {
                         let a = self.field(v, i);
                         self.is_static(&t.statics[i], a)
                     }),
-                    (Some(_), _) if &*x.name == b"::" => false,
+                    (Some(_), _) if &**name == b"::" => false,
                     (Some(_), _) => {
                         let a = self.field(v, 0);
-                        self.static_arg(arg, &x, a)
+                        self.static_arg(arg, a)
                     }
                     (None, _) => {
                         let a = self.field(v, 1);
-                        self.static_arg(arg, &x, a)
+                        self.static_arg(arg, a)
                     }
                 };
             cc.shared.set(is_constant, v);
         }
         Ok(v)
-    }
-
-    fn run_deferred(&mut self, d: &DeferredCode, f: usize) -> Res<Value> {
-        let existing = d.compiled.borrow().clone();
-        let code = match existing {
-            Some(c) => c,
-            None => {
-                let c = Rc::new(self.compile(d.e, &d.sc, d.tail));
-                *d.compiled.borrow_mut() = Some(c.clone());
-                c
-            }
-        };
-        self.run(&code, f)
     }
 
     fn run_record_code(&mut self, r: &RecordCode, f: usize) -> Res<Value> {
@@ -1285,8 +1242,8 @@ impl Interp {
                 new_env(vars, Some(self.get_env(f, c.env)))
             }
             LetEnv::Exception(decl) => {
-                let env = self.get_env(f, c.env);
-                self.declare_extension_constructors(std::slice::from_ref(*decl), &env)
+                self.declare_extension_constructors(std::slice::from_ref(*decl));
+                self.get_env(f, c.env)
             }
         };
         let v = self.env_value(&e);
@@ -1375,7 +1332,7 @@ impl Interp {
     /// a string is matched against the constructor Format, which is how
     /// the functions using formats (Printf.fprintf, (^^),
     /// string_of_format...) take them apart. (Once per string.)
-    fn string_to_format(&mut self, s: Value, format: &Constructor) -> Res<Value> {
+    fn string_to_format(&mut self, s: Value, format: &ConstructorName) -> Res<Value> {
         if let Some(&v) = self.caches.formats.get(&s.0) {
             return Ok(v);
         }
@@ -1503,33 +1460,29 @@ impl Interp {
     }
 
     fn match_construct(&mut self, m: &ConstructMatcher, v: Value, f: usize, env: &Rc<Env>) -> Res<bool> {
-        let c = self.names.node_constructor(&m.resolved, env, m.where_.as_ref());
+        let (name, constant) = self.constructor_name(&m.name);
         let mut v = v;
-        if self.is_string(v) && &*c.name == b"Format" && c.arity == 2 {
-            v = self.string_to_format(v, &c)?;
+        if m.has_arg && self.is_string(v) && &*m.name.name == b"Format" {
+            v = self.string_to_format(v, &m.name)?;
         }
         // (see build_construct)
-        let a = match Runtime::predefined_constructor(&c.name) {
+        let a = match Runtime::predefined_constructor(self.rt.heap.bytes(name)) {
+            _ if !m.has_arg => return Ok(v == constant),
             None => {
-                let (name, constant) = self.constructor_name(&c);
-                if c.arity == 0 {
-                    return Ok(v == constant);
-                }
-                if !self.has_name(v, name) {
+                // (a constructor of the same name may be constant: names are
+                // shared by types)
+                if !self.has_name(v, name) || self.block_size(v) != 2 {
                     return Ok(false);
                 }
                 self.get_field(v, 1)
             }
             Some(t) => {
-                if c.arity == 0 {
-                    return Ok(v == Value::of_int(t));
-                }
                 if !self.is_block(v) || self.tag(v) as i64 != t {
                     return Ok(false);
                 }
-                if &*c.name == b"::" {
+                if &*m.name.name == b"::" {
                     let (hd, tl) = (self.get_field(v, 0), self.get_field(v, 1));
-                    match m.whole.as_ref().filter(|_| m.has_arg) {
+                    match &m.whole {
                         Some(Matcher::Tuple(items)) if items.len() == 2 => {
                             return Ok(self.matches(&items[0], hd, f, env)? && self.matches(&items[1], tl, f, env)?);
                         }
@@ -1540,7 +1493,7 @@ impl Interp {
                 }
             }
         };
-        match m.whole.as_ref().filter(|_| m.has_arg) {
+        match &m.whole {
             None => Ok(true),
             Some(Matcher::Record(r)) => self.match_record_pattern(r, a, f, env),
             Some(w) => self.matches(w, a, f, env),

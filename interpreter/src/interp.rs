@@ -54,7 +54,7 @@ use std::fmt::Display;
 use std::rc::Rc;
 
 use crate::ast::{Bytes, Loc, Name};
-use crate::env::{Constructor, Env, RecordType};
+use crate::env::{Env, RecordType};
 pub use crate::lexer::show;
 use crate::modules::Module;
 use crate::runtime::Runtime;
@@ -62,7 +62,7 @@ use crate::runtime::fail::Fail;
 use crate::runtime::mlvalues::{Value, closinfo, tag};
 
 pub use crate::compile::{Compiled, FunCode, Shared};
-pub use crate::disambiguate::{Disambiguation, Resolved};
+pub use crate::disambiguate::{ConstructorName, Disambiguation};
 pub use crate::translprim::PrimDesc;
 
 // -- Errors ----------------------------------------------------------------------
@@ -212,8 +212,7 @@ pub struct NodeCaches {
     pub shared: HashMap<usize, Rc<Shared>>,
     pub constants: HashMap<usize, Value>,
     pub some_constants: HashMap<usize, Value>,
-    pub resolutions: HashMap<usize, Rc<Resolved>>,
-    pub binds_memo: HashMap<usize, bool>,
+    pub constructor_names: HashMap<usize, Rc<ConstructorName>>,
     pub compiled_exprs: HashMap<usize, Rc<Compiled>>,
     pub compiled_lets: HashMap<usize, Rc<Compiled>>,
     pub location_values: HashMap<Vec<u8>, Value>,
@@ -344,12 +343,12 @@ impl Interp {
 
     /// The string of the name of a constructor, and its value if constant
     /// (Runtime::constructor_name).
-    pub fn constructor_name(&mut self, c: &Constructor) -> (Value, Value) {
-        if let Some(v) = c.by_name_values.get() {
+    pub fn constructor_name(&mut self, c: &ConstructorName) -> (Value, Value) {
+        if let Some(v) = c.values.get() {
             return v;
         }
         let v = self.rt.constructor_name(&c.name);
-        c.by_name_values.set(Some(v));
+        c.values.set(Some(v));
         v
     }
 

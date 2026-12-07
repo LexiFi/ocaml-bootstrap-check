@@ -381,7 +381,6 @@ pub enum Code {
     Labelled(Box<ApplyCode>),
     Fun(usize, Rc<FunCode>),
     Construct(Box<ConstructCode>),
-    Deferred(Box<DeferredCode>),
     Tuple(Box<TupleCode>),
     Record(Box<RecordCode>),
     Variant(Box<VariantCode>),
@@ -389,7 +388,7 @@ pub enum Code {
     SetField(Box<SetFieldCode>),
     Array(Vec<Code>),
     Object(Vec<Code>),
-    ExtensionConstructor(Name, Getter),
+    ExtensionConstructor(Rc<ConstructorName>),
     AtomicLoc(Box<(Name, Code)>),
     If(Box<(Code, Code, Option<Code>)>),
     Sequence(Box<(Code, Code)>),
@@ -484,26 +483,10 @@ pub enum ConstructArg {
 
 /// A constructor (applied or not).
 pub struct ConstructCode {
-    pub resolved: Rc<Resolved>,
+    pub name: Rc<ConstructorName>,
     pub where_: Option<Loc>,
-    pub env: Getter,
     pub shared: Rc<Shared>,
     pub arg: Option<ConstructArg>,
-    /// for an unboxed constructor in tail position: its argument, in tail
-    /// position
-    pub tail_arg: Option<Code>,
-}
-
-/// The code of e, compiled when first used (for code that is seldom
-/// needed: compiling it each time would make compilation exponential in
-/// the nesting of constructors). As compilation allocates slots in the
-/// frame, which must be done before the frame is created, this is only for
-/// code that binds no variable.
-pub struct DeferredCode {
-    pub e: &'static Expr,
-    pub sc: Rc<Scope>,
-    pub tail: bool,
-    pub compiled: RefCell<Option<Rc<Code>>>,
 }
 
 pub struct VariantCode {
@@ -649,9 +632,7 @@ pub struct FieldMatcher {
 }
 
 pub struct ConstructMatcher {
-    pub resolved: Rc<Resolved>,
-    pub loc: Option<Loc>,
-    pub where_: Option<Loc>,
+    pub name: Rc<ConstructorName>,
     pub has_arg: bool,
     /// the argument (a Matcher::Tuple for C (p1, ..., pn), whose items
     /// are then the n arguments; a Matcher::Record for an inline record)
@@ -701,12 +682,8 @@ impl Interp {
         self.caches.shared.entry(addr(node)).or_insert_with(|| Rc::new(Shared(Cell::new(SharedState::Unknown)))).clone()
     }
 
-    fn resolved_of<T>(&mut self, node: &T, name: &Name, arity: i64, exception: bool) -> Rc<Resolved> {
-        self.caches
-            .resolutions
-            .entry(addr(node))
-            .or_insert_with(|| Rc::new(Resolved::new(name, arity, exception)))
-            .clone()
+    fn constructor_name_of<T>(&mut self, node: &T, name: &Name) -> Rc<ConstructorName> {
+        self.caches.constructor_names.entry(addr(node)).or_insert_with(|| Rc::new(ConstructorName::new(name))).clone()
     }
 
     /// How to tell whether the value of e is a constant.
@@ -739,53 +716,6 @@ impl Interp {
         v
     }
 
-    /// Does a piece of syntax bind variables (let, match, fun...), or
-    /// allocate slots of the frame? (A first-class module is assumed to.)
-    fn binds_variables(&mut self, e: &Expr) -> bool {
-        if let Some(&b) = self.caches.binds_memo.get(&addr(e)) {
-            return b;
-        }
-        let b = match e {
-            Expr::Let { .. }
-            | Expr::Match { .. }
-            | Expr::Try { .. }
-            | Expr::For { .. }
-            | Expr::While { .. }
-            | Expr::Fun { .. }
-            | Expr::Lazy(_)
-            | Expr::LetModule { .. }
-            | Expr::LetOpen { .. }
-            | Expr::LetException { .. }
-            | Expr::Pack(_) => true,
-            Expr::Const(_) | Expr::Var { .. } | Expr::ExtensionConstructor(_) => false,
-            Expr::Construct { arg, .. } | Expr::Variant { arg, .. } => match arg {
-                Some(a) => self.binds_variables(a),
-                None => false,
-            },
-            Expr::Tuple(items) | Expr::Array(items) | Expr::Object(items) => {
-                items.iter().any(|x| self.binds_variables(x))
-            }
-            Expr::Record { fields, base } => {
-                fields.iter().any(|(_, x)| self.binds_variables(x))
-                    || base.as_deref().is_some_and(|b| self.binds_variables(b))
-            }
-            Expr::Field { expr, .. } | Expr::AtomicLoc { expr, .. } => self.binds_variables(expr),
-            Expr::SetField { expr, value, .. } => self.binds_variables(expr) || self.binds_variables(value),
-            Expr::Assert { cond, .. } => self.binds_variables(cond),
-            Expr::Apply { func, args, .. } => {
-                self.binds_variables(func) || args.iter().any(|x| self.binds_variables(x))
-            }
-            Expr::If { cond, then_, else_ } => {
-                self.binds_variables(cond)
-                    || self.binds_variables(then_)
-                    || else_.as_deref().is_some_and(|x| self.binds_variables(x))
-            }
-            Expr::Sequence(a, b) => self.binds_variables(a) || self.binds_variables(b),
-        };
-        self.caches.binds_memo.insert(addr(e), b);
-        b
-    }
-
     fn compile_let_env(&mut self, binding: LetEnv, body: &'static Expr, sc: &Rc<Scope>, tail: bool) -> Code {
         let env = env_getter(sc);
         let slot = alloc_slot(&sc.frame);
@@ -799,7 +729,7 @@ impl Interp {
             Expr::Var { name, path, loc } => self.compile_var(name, path, loc, sc),
             Expr::Apply { func, args, labels } => self.compile_apply(func, args, labels.as_deref(), sc, tail),
             Expr::Const(k) => Code::Const(self.constant_value(e, k)),
-            Expr::Construct { .. } => self.compile_construct(e, sc, tail),
+            Expr::Construct { .. } => self.compile_construct(e, sc),
             Expr::Field { expr, name, where_ } => self.compile_field(expr, name, where_, sc),
             Expr::Let { rec_, bindings, body, loc } => {
                 let (bind, inner) = self.compile_bindings(*rec_, bindings, sc, Some(loc.as_ref()));
@@ -868,7 +798,7 @@ impl Interp {
                 Code::SetField(Box::new(SetFieldCode { record, value, name: name.clone() }))
             }
             Expr::Object(vals) => Code::Object(vals.iter().map(|x| self.compile(x, sc, false)).collect()),
-            Expr::ExtensionConstructor(name) => Code::ExtensionConstructor(name.clone(), env_getter(sc)),
+            Expr::ExtensionConstructor(name) => Code::ExtensionConstructor(Rc::new(ConstructorName::new(name))),
             Expr::AtomicLoc { expr, field } => {
                 let code = self.compile(expr, sc, false);
                 Code::AtomicLoc(Box::new((field.clone(), code)))
@@ -1056,18 +986,11 @@ impl Interp {
         }
     }
 
-    fn compile_construct(&mut self, e: &'static Expr, sc: &Rc<Scope>, tail: bool) -> Code {
+    fn compile_construct(&mut self, e: &'static Expr, sc: &Rc<Scope>) -> Code {
         let Expr::Construct { name, arg, where_ } = e else { unreachable!() };
-        let resolved = self.resolved_of(e, name, written_arity(arg.as_deref()), false);
+        let name = self.constructor_name_of(e, name);
         let shared = self.shared_of(e);
-        let mut c = ConstructCode {
-            resolved,
-            where_: where_.clone(),
-            env: env_getter(sc),
-            shared,
-            arg: None,
-            tail_arg: None,
-        };
+        let mut c = ConstructCode { name, where_: where_.clone(), shared, arg: None };
         if let Some(a) = arg {
             c.arg = Some(match &**a {
                 Expr::Record { .. } => {
@@ -1084,20 +1007,8 @@ impl Interp {
                     ConstructArg::Other(code, s)
                 }
             });
-            // for an unboxed constructor (rare): its argument is in tail
-            // position
-            if tail {
-                c.tail_arg = Some(self.deferred(a, sc, tail));
-            }
         }
         Code::Construct(Box::new(c))
-    }
-
-    fn deferred(&mut self, e: &'static Expr, sc: &Rc<Scope>, tail: bool) -> Code {
-        if self.binds_variables(e) {
-            return self.compile(e, sc, tail);
-        }
-        Code::Deferred(Box::new(DeferredCode { e, sc: sc.clone(), tail, compiled: RefCell::new(None) }))
     }
 
     fn compile_field(&mut self, expr: &'static Expr, name: &Name, where_: &Option<Loc>, sc: &Rc<Scope>) -> Code {
@@ -1125,7 +1036,6 @@ impl Interp {
                     desc: PatDesc::PConstruct {
                         name: b"()".as_slice().into(),
                         arg: None,
-                        exception: false,
                         where_: None,
                     },
                     loc: None,
@@ -1250,15 +1160,9 @@ impl Interp {
         match &pat.desc {
             PatDesc::PVar { name, .. } => Matcher::Var(ps.slot(name)),
             PatDesc::PAny => Matcher::Any,
-            PatDesc::PConstruct { name, arg, exception, where_ } => {
-                let resolved = self.resolved_of(pat, name, written_pattern_arity(arg.as_deref()), *exception);
-                let mut m = ConstructMatcher {
-                    resolved,
-                    loc: pat.loc.clone(),
-                    where_: where_.clone(),
-                    has_arg: arg.is_some(),
-                    whole: None,
-                };
+            PatDesc::PConstruct { name, arg, .. } => {
+                let name = self.constructor_name_of(pat, name);
+                let mut m = ConstructMatcher { name, has_arg: arg.is_some(), whole: None };
                 if let Some(a) = arg {
                     // (compiled once: its variables have one slot each)
                     m.whole = Some(self.compile_pattern(a, ps));

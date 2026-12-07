@@ -15,7 +15,7 @@
 //! (disambiguate.rs), as the record type of a record expression.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::{Bytes, ConstructorDecl, FieldDecl, Name, Path, TypeDecl};
@@ -34,11 +34,9 @@ use crate::runtime::mlvalues::Value;
 #[repr(u8)]
 pub enum Ns {
     Value = 0,
-    Constructor = 1,
-    Module = 2,
-    ModType = 3,
-    Type = 4,
-    Exception = 5,
+    Module = 1,
+    ModType = 2,
+    Type = 3,
 }
 
 /// A key: the namespace, then the name.
@@ -52,7 +50,7 @@ pub fn key(ns: Ns, name: &[u8]) -> Key {
 }
 
 pub fn key_ns(k: &[u8]) -> Ns {
-    const ALL: [Ns; 6] = [Ns::Value, Ns::Constructor, Ns::Module, Ns::ModType, Ns::Type, Ns::Exception];
+    const ALL: [Ns; 4] = [Ns::Value, Ns::Module, Ns::ModType, Ns::Type];
     ALL[k[0] as usize]
 }
 
@@ -67,7 +65,6 @@ pub fn key_name(k: &[u8]) -> &[u8] {
 pub enum Entry {
     Null,
     Value(Value),
-    Constructor(Rc<Constructor>),
     Type(Rc<TypeInfo>),
     /// a module, a signature
     Module(Rc<Module>),
@@ -88,12 +85,6 @@ impl Entry {
         }
     }
 
-    pub fn constructor(&self) -> Option<Rc<Constructor>> {
-        match self {
-            Entry::Constructor(c) => Some(c.clone()),
-            _ => None,
-        }
-    }
 }
 
 /// A table that remembers the order in which keys were added. Small tables
@@ -237,11 +228,9 @@ pub fn env_lookup_path<N: AsRef<[u8]>>(env: &Rc<Env>, ns: Ns, path: &[N]) -> Ent
 pub fn ns_name(ns: Ns) -> &'static str {
     match ns {
         Ns::Value => "",
-        Ns::Constructor => "constructor ",
         Ns::Module => "module ",
         Ns::ModType => "modtype ",
         Ns::Type => "type ",
-        Ns::Exception => "exception ",
     }
 }
 
@@ -316,52 +305,6 @@ pub fn join_path<N: AsRef<[u8]>>(names: &[N]) -> String {
 
 // -- Declarations: types, constructors, records ------------------------------------------
 
-/// A constructor of a variant type. A constant constructor (arity 0) is
-/// the int `tag`; the others a block with that tag and one field per
-/// argument. Constant and non-constant constructors of a type are numbered
-/// separately, in the order of the type definition.
-///
-/// A constructor: its name and arity, and its record type if its argument
-/// is an inline record (`C of { ... }`). It is represented by its name,
-/// whatever its type (see Runtime::constructor_name): [name] or [name;
-/// arg], with one argument whatever the arity (the argument, the tuple of
-/// the arguments, or the inline record, a record of its own); or as in
-/// OCaml for the names of the constructors of the predefined types. So a
-/// constructor needs no type to be built or matched: two constructors of
-/// the same name have the same values whatever their types, if both are
-/// constant or neither is. This holds for exceptions and the other
-/// constructors of extensible types (`extension`) too: two exceptions of
-/// the same name are the same, which the compiler does not mind.
-/// [@@unboxed] does not matter.
-pub struct Constructor {
-    pub name: Name,
-    pub arity: i64,
-    pub record: Option<Rc<RecordType>>,
-    /// an exception or other extension constructor
-    pub extension: bool,
-    /// its name, and its value if constant (Runtime::constructor_name)
-    pub by_name_values: Cell<Option<(Value, Value)>>,
-}
-
-impl Constructor {
-    /// A constructor without record.
-    pub fn new(name: &[u8], arity: i64) -> Constructor {
-        Constructor {
-            name: name.into(),
-            arity,
-            record: None,
-            extension: false,
-            by_name_values: Cell::new(None),
-        }
-    }
-}
-
-/// Bind the exception constructor c (as an exception and a constructor).
-pub fn bind_exception(vars: &mut Table, name: &[u8], c: Rc<Constructor>) {
-    vars.set(key(Ns::Constructor, name), Entry::Constructor(c.clone()));
-    vars.set(key(Ns::Exception, name), Entry::Constructor(c));
-}
-
 /// A record type: its fields in order. Records are represented by name
 /// (see Runtime::descriptor): blocks of the fields in the order of their
 /// labels (`names`), then the descriptor of the labels. So the records of
@@ -424,29 +367,23 @@ impl RecordType {
     }
 }
 
-/// What we know of a type t: its constructors, if it is a variant type (to
-/// disambiguate constructor names); for `#t` patterns, the polymorphic
-/// variant tags it has directly, and the types it includes or is an
-/// abbreviation of (paths looked up in `env`).
+/// What we know of a type t, for `#t` patterns: the polymorphic variant
+/// tags it has directly, and the types it includes or is an abbreviation of
+/// (paths looked up in `env`); whether it is a variant or record type
+/// (`defined`).
 pub struct TypeInfo {
     pub name: Bytes,
-    pub constructors: RefCell<Vec<Rc<Constructor>>>,
+    pub defined: bool,
     pub tags: Vec<Name>,
     pub includes: Vec<Path>,
     pub env: Rc<Env>,
-}
-
-impl TypeInfo {
-    pub fn n_constructors(&self) -> usize {
-        self.constructors.borrow().len()
-    }
 }
 
 /// The type itself, or the one it abbreviates.
 pub fn resolve_type(t: &Rc<TypeInfo>) -> Rc<TypeInfo> {
     let mut seen: Vec<*const TypeInfo> = Vec::new();
     let mut t = t.clone();
-    while t.n_constructors() == 0 && t.includes.len() == 1 && t.tags.is_empty() && !seen.contains(&Rc::as_ptr(&t)) {
+    while !t.defined && t.includes.len() == 1 && t.tags.is_empty() && !seen.contains(&Rc::as_ptr(&t)) {
         seen.push(Rc::as_ptr(&t));
         match env_find_path(&t.env, Ns::Type, &t.includes[0]).and_then(|e| e.type_info()) {
             Some(u) => t = u,
@@ -480,24 +417,13 @@ pub fn type_has_tag(t: &Rc<TypeInfo>, tag: Value) -> bool {
     has_tag(t, tag, &mut Vec::new())
 }
 
-/// All the constructors and fields declared so far, by name (see
-/// disambiguate.rs), and the number of constructors added: a resolution
-/// made before is the same as long as it has not changed (see
-/// disambiguate.rs, node_constructor).
+/// What the declarations of types so far say (see disambiguate.rs).
 #[derive(Default)]
 pub struct Declared {
-    pub constructors: HashMap<Name, Vec<Rc<Constructor>>>,
     /// the record types (the last declared) by labels (sorted)
     pub records: HashMap<Vec<Name>, Rc<RecordType>>,
-    pub generation: i64,
-}
-
-impl Declared {
-    /// The constructors named `name`.
-    pub fn constructors_named(&self, name: &[u8]) -> &[Rc<Constructor>] {
-        self.constructors.get(name).map_or(&[], |v| &v[..])
-    }
-
+    /// the names of exceptions and other extension constructors
+    pub extensions: HashSet<Name>,
 }
 
 /// A record type, its fields sorted by label (see RecordType), registered
@@ -542,28 +468,14 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
         };
         let info = Rc::new(TypeInfo {
             name: name.into(),
-            constructors: RefCell::new(Vec::new()),
+            defined: decl.constructors.is_some() || decl.fields.is_some(),
             tags,
             includes,
             env: new.clone(),
         });
         new.vars.borrow_mut().set(key(Ns::Type, &decl.name), Entry::Type(info.clone()));
-        if let Some(cs) = &decl.constructors {
-            for c in cs {
-                let record = inline_record(declared, c);
-                let x = Rc::new(Constructor { record, ..Constructor::new(&c.name, c.arity()) });
-                {
-                    let mut constructors = info.constructors.borrow_mut();
-                    match constructors.iter().position(|y| y.name == x.name) {
-                        Some(i) => constructors[i] = x.clone(),
-                        None => constructors.push(x.clone()),
-                    }
-                }
-                new.vars.borrow_mut().set(key(Ns::Constructor, &x.name), Entry::Constructor(x.clone()));
-                let mut declared = declared.borrow_mut();
-                declared.constructors.entry(x.name.clone()).or_default().push(x.clone());
-                declared.generation += 1;
-            }
+        for c in decl.constructors.iter().flatten() {
+            inline_record(declared, c);
         }
         if let Some(fs) = &decl.fields {
             new_record_type(declared, fs);
@@ -573,33 +485,23 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
 }
 
 impl Interp {
-    /// Exceptions and `type t += ...`: constructors by name, like those of
-    /// variant types (see Constructor).
-    pub fn declare_extension_constructors(&mut self, decls: &[ConstructorDecl], env: &Rc<Env>) -> Rc<Env> {
-        let mut vars = Table::new();
+    /// Exceptions and `type t += ...` (constructors by name, as those of
+    /// variant types: see Runtime::constructor_name).
+    pub fn declare_extension_constructors(&mut self, decls: &[ConstructorDecl]) {
         for decl in decls {
-            let record = inline_record(&self.names.declared, decl);
-            let c = Constructor { record, extension: true, ..Constructor::new(&decl.name, decl.arity()) };
-            bind_exception(&mut vars, &decl.name, Rc::new(c));
+            inline_record(&self.names.declared, decl);
+            self.names.declared.borrow_mut().extensions.insert(decl.name.clone());
         }
-        new_env(new_vars(vars), Some(env.clone()))
     }
 
     /// The initial environment of a program linked with the real standard
-    /// library: the predefined constructors (Predef in the compiler), then
-    /// the compilation units (`units`: modules by key).
+    /// library: the compilation units (`units`: modules by key). (The
+    /// predefined exceptions are exceptions.)
     pub fn predefined_env(&self, units: &Vars) -> Rc<Env> {
-        // (their representation is OCaml's: Runtime::predefined_constructor)
-        let predef: [(&[u8], i64); 7] =
-            [(b"false", 0), (b"true", 0), (b"()", 0), (b"[]", 0), (b"::", 2), (b"None", 0), (b"Some", 1)];
-        let mut vars = Table::new();
-        for (name, arity) in predef {
-            vars.set(key(Ns::Constructor, name), Entry::Constructor(Rc::new(Constructor::new(name, arity))));
+        let mut declared = self.names.declared.borrow_mut();
+        for (name, _) in PREDEFINED.iter() {
+            declared.extensions.insert(name.as_bytes().into());
         }
-        for (name, arity) in PREDEFINED.iter() {
-            let c = Constructor { extension: true, ..Constructor::new(name.as_bytes(), *arity) };
-            vars.set(key(Ns::Constructor, name.as_bytes()), Entry::Constructor(Rc::new(c)));
-        }
-        new_env(new_vars(vars), Some(new_env(units.clone(), None)))
+        new_env(units.clone(), None)
     }
 }

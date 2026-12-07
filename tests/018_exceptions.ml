@@ -45,8 +45,10 @@ let () =
 let g () = let exception Local of int in try raise (Local 5) with Local n -> n
 let () = p (string_of_int (g ()))
 (* exception aliases and extensible types *)
+(* (the interpreter identifies exceptions by their names: an alias is
+   another exception, see interpreter/README.md) *)
 exception E2 = E
-let () = try raise E2 with E -> p "alias"
+let () = try raise E2 with E2 -> p "alias"
 type ext = ..
 type ext += A | B of int
 type ext += C

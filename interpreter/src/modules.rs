@@ -10,8 +10,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::ast::{Bytes, ConstructorDecl, ModExpr, ModType, Name, SigItem, StrItem};
-use crate::disambiguate::ARITY_UNKNOWN;
+use crate::ast::{Bytes, ModExpr, ModType, Name, SigItem, StrItem};
 use crate::env::*;
 use crate::interp::{Interp, fatal};
 use crate::runtime::fail::Res;
@@ -152,16 +151,12 @@ impl Interp {
                     continue;
                 }
                 StrItem::SType(decls) => env = declare_types(&self.names.declared, decls, &env, path),
-                StrItem::SException { decl, alias: None } => {
-                    env = self.declare_extension_constructors(std::slice::from_ref(decl), &env)
+                StrItem::SException { decl, alias: None } => self.declare_extension_constructors(std::slice::from_ref(decl)),
+                // (an alias is an exception of its own: see disambiguate.rs)
+                StrItem::SException { decl, alias: Some(_) } => {
+                    self.names.declared.borrow_mut().extensions.insert(decl.name.clone());
                 }
-                StrItem::SException { decl, alias: Some(alias) } => {
-                    let c = self.names.constructor(&env, alias, ARITY_UNKNOWN, None);
-                    let mut vars = Table::new();
-                    bind_exception(&mut vars, &decl.name, c);
-                    env = new_env(new_vars(vars), Some(env));
-                }
-                StrItem::STypeExtension(decls) => env = self.declare_extension_constructors(decls, &env),
+                StrItem::STypeExtension(decls) => self.declare_extension_constructors(decls),
                 StrItem::SExternal { name, params, prim } => {
                     let v = self.make_external(prim, params)?;
                     env = env1(key(Ns::Value, name), Entry::Value(v), &env);
@@ -332,19 +327,9 @@ pub fn eval_signature(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
             SigItem::SigType(decls) => {
                 for decl in decls {
                     vars.set(key(Ns::Type, &decl.name), Entry::Null);
-                    add_constructors(&mut vars, decl.constructors.as_deref());
                 }
             }
-            SigItem::SigException(decl) => {
-                add_constructors(&mut vars, Some(std::slice::from_ref(decl)));
-                vars.set(key(Ns::Exception, &decl.name), Entry::Null);
-            }
-            SigItem::SigTypeExtension(decls) => {
-                add_constructors(&mut vars, Some(decls));
-                for d in decls {
-                    vars.set(key(Ns::Exception, &d.name), Entry::Null);
-                }
-            }
+            SigItem::SigException(_) | SigItem::SigTypeExtension(_) => {}
             SigItem::SigModule { name, mtype } => {
                 let k = key(Ns::Module, name);
                 let sig = eval_module_type(mtype, &env);
@@ -449,13 +434,6 @@ fn includes_of_paths(items: &[StrItem]) -> bool {
     !items.is_empty() && items.iter().all(|i| matches!(i, StrItem::SInclude(ModExpr::MPath(_))))
 }
 
-/// The constructors of declarations.
-fn add_constructors(vars: &mut Table, decls: Option<&[ConstructorDecl]>) {
-    for decl in decls.into_iter().flatten() {
-        vars.set(key(Ns::Constructor, &decl.name), Entry::Null);
-    }
-}
-
 /// Coerce a module or functor to a module type (None: no restriction):
 /// keep only the components the signature lists (recursively).
 pub fn coerce(m: &Rc<Module>, sig: Option<&Rc<Module>>) -> Rc<Module> {
@@ -488,18 +466,7 @@ pub fn coerce(m: &Rc<Module>, sig: Option<&Rc<Module>>) -> Rc<Module> {
             let c = if sub.is_some() { resolve_module(c) } else { c.clone() };
             vars.set(k.clone(), Entry::Module(coerce(&c, sub.as_ref())));
         } else {
-            // an exception, possibly hidden in the structure by a type
-            // declared after it
-            let mut component = component.clone();
-            if ns == Ns::Constructor {
-                let exception_key = key(Ns::Exception, key_name(k));
-                if sig_vars.has(&exception_key)
-                    && let Some(e) = mvars.get(&exception_key)
-                {
-                    component = e.clone();
-                }
-            }
-            vars.set(k.clone(), component);
+            vars.set(k.clone(), component.clone());
         }
     }
     Module::structure(vars)
