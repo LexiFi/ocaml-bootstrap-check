@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::ast::{Bytes, ModExpr, ModType, Name, SigItem, StrItem};
+use crate::ast::{ModExpr, ModType, Name, SigItem, StrItem};
 use crate::env::*;
 use crate::interp::{Interp, fatal};
 use crate::runtime::fail::Res;
@@ -39,8 +39,7 @@ pub enum Module {
 }
 
 /// A functor: parameter name (None for a generative functor), signature of
-/// the parameter, body, environment. `body_path` names exceptions defined
-/// in the body (e.g. "Foo.F(X)"). Coercing a functor to a functor type
+/// the parameter, body, environment. Coercing a functor to a functor type
 /// adds signatures by which its argument (`arg_sigs`) and result
 /// (`result_sigs`) are coerced.
 #[derive(Clone)]
@@ -49,7 +48,6 @@ pub struct Functor {
     pub param_sig: Option<Rc<Module>>,
     pub body: &'static ModExpr,
     pub env: Rc<Env>,
-    pub body_path: Option<Bytes>,
     pub arg_sigs: Vec<Option<Rc<Module>>>,
     pub result_sigs: Vec<Option<Rc<Module>>>,
 }
@@ -109,10 +107,6 @@ fn vars_of(m: &Rc<Module>) -> Vars {
     }
 }
 
-fn subpath(path: Option<&[u8]>, name: &[u8]) -> Option<Bytes> {
-    path.map(|p| [p, b".", name].concat().into())
-}
-
 // -- Structures ----------------------------------------------------------------------
 
 impl Interp {
@@ -134,12 +128,7 @@ impl Interp {
 
     /// Evaluate the items of a structure in turn; return the final
     /// environment, and the components of the structure.
-    pub fn eval_items(
-        &mut self,
-        items: &'static [StrItem],
-        env: &Rc<Env>,
-        path: Option<&[u8]>,
-    ) -> Res<(Rc<Env>, Table)> {
+    pub fn eval_items(&mut self, items: &'static [StrItem], env: &Rc<Env>) -> Res<(Rc<Env>, Table)> {
         let mut exports = Table::new();
         let mut env = env.clone();
         for item in items {
@@ -150,10 +139,10 @@ impl Interp {
                     self.eval_expr(e, &env)?;
                     continue;
                 }
-                StrItem::SType(decls) => env = declare_types(decls, &env, path),
+                StrItem::SType(decls) => env = declare_types(decls, &env),
                 // (constructors are by name, exceptions too: see
                 // Runtime::constructor_name)
-                StrItem::SException { .. } | StrItem::STypeExtension(_) => {}
+                StrItem::SException { .. } | StrItem::STypeExtension => {}
                 StrItem::SExternal { name, params, prim } => {
                     let v = self.make_external(prim, params)?;
                     env = env1(key(Ns::Value, name), Entry::Value(v), &env);
@@ -162,7 +151,7 @@ impl Interp {
                     let k = key(Ns::Module, name);
                     let m = match mexpr {
                         ModExpr::MPath(names) => module_alias(names.clone(), &env),
-                        _ => self.eval_module_expr(mexpr, &env, subpath(path, name).as_deref())?,
+                        _ => self.eval_module_expr(mexpr, &env)?,
                     };
                     env = env1(k, Entry::Module(m), &env);
                 }
@@ -170,12 +159,12 @@ impl Interp {
                     env = env1(key(Ns::ModType, name), module_type_entry(mtype.as_ref(), &env), &env);
                 }
                 StrItem::SOpen(mexpr) => {
-                    let m = self.eval_module_expr(mexpr, &env, None)?;
+                    let m = self.eval_module_expr(mexpr, &env)?;
                     env = new_env(vars_of(&m), Some(env));
                     exported = false;
                 }
                 StrItem::SInclude(mexpr) => {
-                    let m = self.eval_module_expr(mexpr, &env, None)?;
+                    let m = self.eval_module_expr(mexpr, &env)?;
                     env = new_env(vars_of(&m), Some(env));
                 }
             }
@@ -207,47 +196,40 @@ impl Interp {
                 env = env1(key(Ns::Module, param), Entry::Module(arg), &env);
             }
         }
-        let mut result = self.eval_module_expr(f.body, &env, f.body_path.as_deref())?;
+        let mut result = self.eval_module_expr(f.body, &env)?;
         for sig in &f.result_sigs {
             result = coerce(&result, sig.as_ref());
         }
         Ok(result)
     }
 
-    /// The value of a module expression. `path` is the path of the module,
-    /// if it is bound to a name (used to name exceptions, as in ocamlc:
-    /// e.g. "Foo.M", or "Foo.F(X)" in the body of functor F).
-    pub fn eval_module_expr(&mut self, mexpr: &'static ModExpr, env: &Rc<Env>, path: Option<&[u8]>) -> Res<Rc<Module>> {
+    /// The value of a module expression.
+    pub fn eval_module_expr(&mut self, mexpr: &'static ModExpr, env: &Rc<Env>) -> Res<Rc<Module>> {
         match mexpr {
             ModExpr::MStruct(items) => {
-                let (_, exports) = self.eval_items(items, env, path)?;
+                let (_, exports) = self.eval_items(items, env)?;
                 Ok(Module::structure(exports))
             }
             ModExpr::MPath(names) => Ok(module_path(env, names)),
             ModExpr::MFunctor { param, body } => {
                 let param_sig = param.as_ref().and_then(|(_, t)| eval_module_type(t, env));
-                let body_path = match (path, param) {
-                    (Some(p), Some((x, _))) => Some([p, b"(", x, b")"].concat().into()),
-                    _ => None,
-                };
                 Ok(Rc::new(Module::Functor(Functor {
                     param: param.as_ref().map(|(x, _)| x.clone()),
                     param_sig,
                     body,
                     env: env.clone(),
-                    body_path,
                     arg_sigs: Vec::new(),
                     result_sigs: Vec::new(),
                 })))
             }
             ModExpr::MApply { func, arg } => {
                 // the argument is evaluated first, as in ocamlc
-                let arg = arg.as_ref().map(|a| self.eval_module_expr(a, env, None)).transpose()?;
-                let f = self.eval_module_expr(func, env, None)?;
+                let arg = arg.as_ref().map(|a| self.eval_module_expr(a, env)).transpose()?;
+                let f = self.eval_module_expr(func, env)?;
                 self.apply_functor(&f, arg)
             }
             ModExpr::MConstraint { mexpr, mtype } => {
-                let m = self.eval_module_expr(mexpr, env, path)?;
+                let m = self.eval_module_expr(mexpr, env)?;
                 let sig = eval_module_type(mtype, env);
                 Ok(coerce(&m, sig.as_ref()))
             }
@@ -326,7 +308,7 @@ pub fn eval_signature(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
                     vars.set(key(Ns::Type, &decl.name), Entry::Null);
                 }
             }
-            SigItem::SigException(_) | SigItem::SigTypeExtension(_) => {}
+            SigItem::SigException | SigItem::SigTypeExtension => {}
             SigItem::SigModule { name, mtype } => {
                 let k = key(Ns::Module, name);
                 let sig = eval_module_type(mtype, &env);
@@ -369,7 +351,7 @@ pub fn interface_module(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> 
     for item in items {
         match item {
             SigItem::SigType(decls) => {
-                env = declare_types(decls, &env, None);
+                env = declare_types(decls, &env);
                 vars.update(&env.vars.borrow());
             }
             SigItem::SigModule { name, mtype } => {
@@ -389,7 +371,7 @@ pub fn interface_module(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> 
                 env = new_env(vars_of(&m), Some(env));
             }
             // (only the types)
-            SigItem::SigValue(_) | SigItem::SigException(_) | SigItem::SigTypeExtension(_) | SigItem::SigInclude(_) => {
+            SigItem::SigValue(_) | SigItem::SigException | SigItem::SigTypeExtension | SigItem::SigInclude(_) => {
             }
         }
     }

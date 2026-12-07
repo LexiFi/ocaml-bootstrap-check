@@ -157,8 +157,9 @@ pub enum Expr {
         expr: Box<Expr>,
         field: Name,
     },
+    /// `let exception C in body` (constructors need no declaration: see
+    /// Runtime::constructor_name)
     LetException {
-        decl: ConstructorDecl,
         body: Box<Expr>,
     },
     If {
@@ -249,56 +250,13 @@ pub enum PatDesc {
 
 // -- Type declarations --
 
-/// A constructor and its arguments.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ConstructorDecl {
-    pub name: Name,
-    pub args: ConstructorArgs,
-}
-
-/// The arguments of a constructor: their number (0 for a constant
-/// constructor), or the fields of an inline record.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ConstructorArgs {
-    Tuple(usize),
-    Record(Vec<FieldDecl>),
-}
-
-impl ConstructorDecl {
-    /// The number of arguments (of fields, for an inline record).
-    pub fn arity(&self) -> i64 {
-        match &self.args {
-            ConstructorArgs::Tuple(n) => *n as i64,
-            ConstructorArgs::Record(fields) => fields.len() as i64,
-        }
-    }
-
-    pub fn record(&self) -> Option<&[FieldDecl]> {
-        match &self.args {
-            ConstructorArgs::Record(fields) => Some(fields),
-            ConstructorArgs::Tuple(_) => None,
-        }
-    }
-}
-
-/// A record field.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FieldDecl {
-    pub name: Name,
-    pub mutable: bool,
-}
-
-/// `type name = ...`: its constructors, its fields, and for `#t`
-/// patterns, (tags, paths of the included types).
+/// `type name = ...`: for `#t` patterns, (tags, paths of the included
+/// types). (Constructors and fields need no declaration: they are
+/// represented by name, see Runtime::constructor_name.)
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypeDecl {
     pub name: Name,
-    pub constructors: Option<Vec<ConstructorDecl>>,
-    pub fields: Option<Vec<FieldDecl>>,
     pub variant: Option<(Vec<Name>, Vec<Path>)>,
-    pub unboxed: bool,
-    /// the file declaring it
-    pub file: Bytes,
 }
 
 // -- Module expressions and types --
@@ -349,8 +307,8 @@ pub enum ModType {
 pub enum SigItem {
     SigValue(Name),
     SigType(Vec<TypeDecl>),
-    SigException(ConstructorDecl),
-    SigTypeExtension(Vec<ConstructorDecl>),
+    SigException,
+    SigTypeExtension,
     SigModule { name: Name, mtype: ModType },
     SigModuleType { name: Name, mtype: Option<ModType> },
     SigInclude(ModType),
@@ -360,9 +318,9 @@ pub enum SigItem {
 #[derive(Clone, Debug, PartialEq)]
 pub enum StrItem {
     SType(Vec<TypeDecl>),
-    /// `exception C = Path`: alias is the existing constructor.
+    /// `exception C [= Path]` (alias: the existing constructor; only its
+    /// module matters, see deps.rs)
     SException {
-        decl: ConstructorDecl,
         alias: Option<Name>,
     },
     /// `params`: (label, optional) of the parameters given by the type
@@ -381,7 +339,7 @@ pub enum StrItem {
     },
     SOpen(ModExpr),
     SInclude(ModExpr),
-    STypeExtension(Vec<ConstructorDecl>),
+    STypeExtension,
     SLet {
         rec_: bool,
         bindings: Vec<Binding>,

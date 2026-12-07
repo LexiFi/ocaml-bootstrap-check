@@ -1064,7 +1064,7 @@ impl Interp {
     /// Exceptions in a `let module` are not qualified by a path.
     fn run_module_expr(&mut self, m: &ModuleExprCode, f: usize) -> Res<Rc<Module>> {
         let menv = self.make_module_env(&m.menv, f);
-        self.eval_module_expr(m.mexpr, &menv, None)
+        self.eval_module_expr(m.mexpr, &menv)
     }
 
     fn run_let_env(&mut self, c: &LetEnvCode, f: usize) -> Res<Value> {
@@ -1246,7 +1246,7 @@ impl Interp {
                 self.matches(inner, x, f, env)?
             }
             Matcher::LocalOpen(mexpr, inner) => {
-                let module = self.eval_module_expr(mexpr, env, None)?;
+                let module = self.eval_module_expr(mexpr, env)?;
                 let Some(vars) = module.vars().cloned() else { fatal("open of a functor") };
                 let e = new_env(vars, Some(env.clone()));
                 self.matches(inner, v, f, &e)?

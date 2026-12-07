@@ -354,36 +354,15 @@ impl RecordType {
         }
     }
 
-    /// Does it have a field `name` (unqualified)?
-    pub fn has_field(&self, name: &[u8]) -> bool {
-        self.positions.contains_key(name)
-    }
 }
 
 /// What we know of a type t, for `#t` patterns: the polymorphic variant
 /// tags it has directly, and the types it includes or is an abbreviation of
-/// (paths looked up in `env`); whether it is a variant or record type
-/// (`defined`).
+/// (paths looked up in `env`).
 pub struct TypeInfo {
-    pub name: Bytes,
-    pub defined: bool,
     pub tags: Vec<Name>,
     pub includes: Vec<Path>,
     pub env: Rc<Env>,
-}
-
-/// The type itself, or the one it abbreviates.
-pub fn resolve_type(t: &Rc<TypeInfo>) -> Rc<TypeInfo> {
-    let mut seen: Vec<*const TypeInfo> = Vec::new();
-    let mut t = t.clone();
-    while !t.defined && t.includes.len() == 1 && t.tags.is_empty() && !seen.contains(&Rc::as_ptr(&t)) {
-        seen.push(Rc::as_ptr(&t));
-        match env_find_path(&t.env, Ns::Type, &t.includes[0]).and_then(|e| e.type_info()) {
-            Some(u) => t = u,
-            None => return t,
-        }
-    }
-    t
 }
 
 /// (`seen`: the types being looked at, which include t.)
@@ -411,33 +390,16 @@ pub fn type_has_tag(t: &Rc<TypeInfo>, tag: Value) -> bool {
 }
 
 /// Bring the types of type declarations in scope (for `#t` patterns);
-/// return the new environment. `path`: that of the structure declaring them
-/// (e.g. "Clflags.Compiler_pass"), if known.
-pub fn declare_types(decls: &[TypeDecl], env: &Rc<Env>, path: Option<&[u8]>) -> Rc<Env> {
-    // (the path of the types in their unit, e.g. "Compiler_pass.t")
-    let mut prefix = Vec::new();
-    if let Some(p) = path
-        && let Some(dot) = p.iter().position(|&c| c == b'.')
-    {
-        prefix.extend_from_slice(&p[dot + 1..]);
-        prefix.push(b'.');
-    }
+/// return the new environment.
+pub fn declare_types(decls: &[TypeDecl], env: &Rc<Env>) -> Rc<Env> {
     // (types can be recursive: paths are looked up in the new env)
     let new = new_env(new_vars(Table::new()), Some(env.clone()));
     for decl in decls {
-        let mut name = prefix.clone();
-        name.extend_from_slice(&decl.name);
         let (tags, includes) = match &decl.variant {
             Some((tags, includes)) => (tags.clone(), includes.clone()),
             None => (Vec::new(), Vec::new()),
         };
-        let info = Rc::new(TypeInfo {
-            name: name.into(),
-            defined: decl.constructors.is_some() || decl.fields.is_some(),
-            tags,
-            includes,
-            env: new.clone(),
-        });
+        let info = Rc::new(TypeInfo { tags, includes, env: new.clone() });
         new.vars.borrow_mut().set(key(Ns::Type, &decl.name), Entry::Type(info));
     }
     new

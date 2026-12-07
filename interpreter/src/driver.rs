@@ -349,7 +349,7 @@ impl Interp {
             return Ok(m);
         }
         let p = self.parse(s);
-        let (_, exports) = self.eval_items(p.strs, &env, Some(&name))?;
+        let (_, exports) = self.eval_items(p.strs, &env)?;
         let mut m = Module::structure(exports);
         let interface = interface_path(&s.path);
         if file_exists(&interface) {

@@ -367,10 +367,6 @@ type FunctorParams = Vec<Option<(Name, Box<ModType>)>>;
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
-    /// The file parsed. (The tokens have the file given by line
-    /// directives, if any: that is the file of locations, while type
-    /// declarations need the real one, see TypeDecl.)
-    file: Bytes,
 }
 
 fn error_at<T>(tok: &Token, message: &str) -> Res<T> {
@@ -490,23 +486,6 @@ impl Parser {
         Ok(())
     }
 
-    /// At `[@...` or `[@@...`: the (dotted) name of the attribute.
-    fn attribute_name(&self) -> Vec<u8> {
-        let mut name: Vec<u8> = vec![];
-        let mut i = 1;
-        while self.kind(i) == Kind::LIDENT || self.kind(i) == Kind::UIDENT {
-            if !name.is_empty() {
-                name.push(b'.');
-            }
-            name.extend_from_slice(self.peek(i).text());
-            if self.kind(i + 1) != Kind::DOT {
-                break;
-            }
-            i += 2;
-        }
-        name
-    }
-
     /// Skip attributes `[@@...]` (of an item of a structure or signature).
     fn skip_item_attributes(&mut self) -> Res<()> {
         self.skip_all(Kind::LBRACKETATAT)
@@ -580,8 +559,8 @@ impl Parser {
         }
         if k == Kind::TYPE {
             self.advance();
-            if let Some(decls) = self.try_parse_type_extension()? {
-                return Ok(StrItem::STypeExtension(decls));
+            if self.try_parse_type_extension()? {
+                return Ok(StrItem::STypeExtension);
             }
             return Ok(StrItem::SType(self.parse_type_declarations()?));
         }
@@ -605,10 +584,10 @@ impl Parser {
         if k == Kind::EXCEPTION {
             self.advance();
             self.skip_attributes()?;
-            let decl = self.parse_constructor_declaration()?;
+            self.skip_constructor_declaration()?;
             let alias = if self.accepts(Kind::EQUAL) { Some(self.parse_constructor_path()?) } else { None };
             self.skip_item_attributes()?;
-            return Ok(StrItem::SException { decl, alias });
+            return Ok(StrItem::SException { alias });
         }
         if k == Kind::MODULE && self.kind(1) == Kind::TYPE {
             self.advance();
@@ -1176,10 +1155,10 @@ impl Parser {
                 return Ok(Expr::LetOpen { mexpr, body });
             }
             if self.accepts(Kind::EXCEPTION) {
-                let decl = self.parse_constructor_declaration()?;
+                self.skip_constructor_declaration()?;
                 self.expect(Kind::IN)?;
                 let body = Box::new(self.parse_seq_expr()?);
-                return Ok(Expr::LetException { decl, body });
+                return Ok(Expr::LetException { body });
             }
             let rec_ = self.accepts(Kind::REC);
             let bindings = self.parse_let_bindings()?;
@@ -1826,33 +1805,22 @@ impl Parser {
     fn parse_type_declaration(&mut self) -> Res<TypeDecl> {
         self.parse_type_params()?;
         let tok = self.expect(Kind::LIDENT)?;
-        let mut decl = TypeDecl {
-            name: value(&tok),
-            constructors: None,
-            fields: None,
-            variant: None,
-            unboxed: false,
-            file: self.file.clone(),
-        };
+        let mut decl = TypeDecl { name: value(&tok), variant: None };
         if self.accepts(Kind::EQUAL) || self.accepts(Kind::COLONEQUAL) {
             self.accept(Kind::PRIVATE);
-            if !self.parse_type_representation(&mut decl)? {
+            if !self.skip_type_representation()? {
                 // A type abbreviation, possibly followed by a
                 // representation: type t = M.t = A | B
                 decl.variant = self.parse_manifest()?;
                 if self.accepts(Kind::EQUAL) {
                     self.accept(Kind::PRIVATE);
-                    if !self.parse_type_representation(&mut decl)? {
+                    if !self.skip_type_representation()? {
                         return self.error(Some("expected a type representation"));
                     }
                 }
             }
         }
         while self.kind(0) == Kind::LBRACKETATAT {
-            let name = self.attribute_name();
-            if name == b"unboxed" || name == b"ocaml.unboxed" {
-                decl.unboxed = true;
-            }
             self.skip_balanced()?;
         }
         Ok(decl)
@@ -1908,21 +1876,22 @@ impl Parser {
     }
 
     /// After `type`: `[params] path += [private] C1 | ... | Cn`, if that
-    /// is what follows; otherwise None, without consuming anything.
-    fn try_parse_type_extension(&mut self) -> Res<Option<Vec<ConstructorDecl>>> {
+    /// is what follows (skipped: true); otherwise false, without consuming
+    /// anything.
+    fn try_parse_type_extension(&mut self) -> Res<bool> {
         let start = self.pos;
         self.parse_type_params()?;
         if self.kind(0) == Kind::LIDENT || self.kind(0) == Kind::UIDENT {
             self.parse_type_path()?;
             if self.accepts(Kind::PLUSEQ) {
                 self.accept(Kind::PRIVATE);
-                let decls = self.parse_constructor_declarations()?;
+                self.skip_constructor_declarations()?;
                 self.skip_item_attributes()?;
-                return Ok(Some(decls));
+                return Ok(true);
             }
         }
         self.pos = start;
-        Ok(None)
+        Ok(false)
     }
 
     /// `C` or `M.N.C`: the name, with dots.
@@ -1960,9 +1929,10 @@ impl Parser {
         Ok(())
     }
 
-    /// A variant, record or extensible (`..`) type, if there is one: fills
-    /// `decl` and returns true.
-    fn parse_type_representation(&mut self, decl: &mut TypeDecl) -> Res<bool> {
+    /// A variant, record or extensible (`..`) type, if there is one: skips
+    /// it and returns true. (Constructors and fields need no declaration:
+    /// see Runtime::constructor_name.)
+    fn skip_type_representation(&mut self) -> Res<bool> {
         let (k, k1) = (self.kind(0), self.kind(1));
         if k == Kind::BAR
             || k == Kind::TRUE
@@ -1971,103 +1941,87 @@ impl Parser {
             || (k == Kind::LBRACKET && k1 == Kind::RBRACKET)
             || (k == Kind::LPAREN && (k1 == Kind::COLONCOLON || k1 == Kind::RPAREN))
         {
-            decl.constructors = Some(self.parse_constructor_declarations()?);
+            self.skip_constructor_declarations()?;
             return Ok(true);
         }
         if k == Kind::LBRACE {
-            decl.fields = Some(self.parse_record_declaration()?);
+            self.skip_record_declaration()?;
             return Ok(true);
         }
         if k == Kind::DOTDOT {
             self.advance();
-            decl.constructors = Some(vec![]);
             return Ok(true);
         }
         Ok(false)
     }
 
-    fn parse_constructor_declarations(&mut self) -> Res<Vec<ConstructorDecl>> {
+    fn skip_constructor_declarations(&mut self) -> Res<()> {
         self.accept(Kind::BAR);
-        let mut decls = vec![self.parse_constructor_declaration()?];
+        self.skip_constructor_declaration()?;
         while self.accepts(Kind::BAR) {
-            decls.push(self.parse_constructor_declaration()?);
+            self.skip_constructor_declaration()?;
         }
-        Ok(decls)
+        Ok(())
     }
 
     /// `C`, `C of t1 * ... * tn`, `C of { fields }`, `C : t1 * ... -> t`
-    fn parse_constructor_declaration(&mut self) -> Res<ConstructorDecl> {
+    fn skip_constructor_declaration(&mut self) -> Res<()> {
         let tok = self.advance();
-        let name = match tok.kind {
-            Kind::UIDENT => value(&tok),
-            Kind::TRUE => name(b"true"),
-            Kind::FALSE => name(b"false"),
-            Kind::LBRACKET => {
-                self.expect(Kind::RBRACKET)?;
-                name(b"[]")
-            }
-            Kind::LPAREN if self.accepts(Kind::RPAREN) => name(b"()"),
+        match tok.kind {
+            Kind::UIDENT | Kind::TRUE | Kind::FALSE => {}
+            Kind::LBRACKET => self.expect(Kind::RBRACKET).map(drop)?,
+            Kind::LPAREN if self.accepts(Kind::RPAREN) => {}
             Kind::LPAREN => {
                 self.expect(Kind::COLONCOLON)?;
                 self.expect(Kind::RPAREN)?;
-                name(b"::")
             }
             _ => {
                 self.pos -= 1;
                 return self.error(Some("expected a constructor"));
             }
-        };
+        }
         self.skip_attributes()?;
-        let mut args = ConstructorArgs::Tuple(0);
         if self.accepts(Kind::OF) {
-            args = self.parse_constructor_arguments()?;
+            self.skip_constructor_arguments()?;
         } else if self.accepts(Kind::COLON) {
             // GADT syntax: C : [ 'a. ] args -> result, or C : result
             self.skip_type_binder();
-            let before_arrow = self.parse_constructor_arguments()?;
+            self.skip_constructor_arguments()?;
             if self.accepts(Kind::MINUSGREATER) {
                 self.parse_core_type()?;
-                args = before_arrow;
             }
         }
-        self.skip_attributes()?;
-        Ok(ConstructorDecl { name, args })
+        self.skip_attributes()
     }
 
     /// `t1 * ... * tn` or `{ fields }`.
-    fn parse_constructor_arguments(&mut self) -> Res<ConstructorArgs> {
+    fn skip_constructor_arguments(&mut self) -> Res<()> {
         if self.kind(0) == Kind::LBRACE {
-            return Ok(ConstructorArgs::Record(self.parse_record_declaration()?));
+            return self.skip_record_declaration();
         }
-        let mut n = 0;
-        loop {
+        self.parse_app_type()?;
+        while self.accepts(Kind::STAR) {
             self.parse_app_type()?;
-            n += 1;
-            if !self.accepts(Kind::STAR) {
-                break;
-            }
         }
-        Ok(ConstructorArgs::Tuple(n))
+        Ok(())
     }
 
-    /// `{ [mutable] f1 : t1; ... }`: the fields.
-    fn parse_record_declaration(&mut self) -> Res<Vec<FieldDecl>> {
+    /// `{ [mutable] f1 : t1; ... }`.
+    fn skip_record_declaration(&mut self) -> Res<()> {
         self.expect(Kind::LBRACE)?;
-        let mut fields = vec![];
         while self.kind(0) != Kind::RBRACE {
-            let mutable = self.accepts(Kind::MUTABLE);
-            let name = value(&self.expect(Kind::LIDENT)?);
+            self.accept(Kind::MUTABLE);
+            self.expect(Kind::LIDENT)?;
             self.expect(Kind::COLON)?;
             self.parse_poly_type()?;
             self.skip_attributes()?;
-            fields.push(FieldDecl { name, mutable });
             if !self.accepts(Kind::SEMI) {
                 break;
             }
             self.skip_attributes()?;
         }
         self.expect(Kind::RBRACE)?;
-        Ok(fields)
+        Ok(())
     }
 
     // -- Module expressions --
@@ -2284,17 +2238,17 @@ impl Parser {
             return Ok(());
         }
         if k == Kind::TYPE {
-            if let Some(decls) = self.try_parse_type_extension()? {
-                items.push(SigItem::SigTypeExtension(decls));
+            if self.try_parse_type_extension()? {
+                items.push(SigItem::SigTypeExtension);
                 return Ok(());
             }
             items.push(SigItem::SigType(self.parse_type_declarations()?));
             return Ok(());
         }
         if k == Kind::EXCEPTION {
-            let decl = self.parse_constructor_declaration()?;
+            self.skip_constructor_declaration()?;
             self.skip_item_attributes()?;
-            items.push(SigItem::SigException(decl));
+            items.push(SigItem::SigException);
             return Ok(());
         }
         if k == Kind::MODULE {
@@ -2640,7 +2594,7 @@ fn type_name(tokens: &[Token]) -> Option<Path> {
 // -- Entry points --
 
 fn make_parser(text: &[u8], file: &Bytes) -> Res<Parser> {
-    Ok(Parser { tokens: tokenize(text, file)?, pos: 0, file: file.clone() })
+    Ok(Parser { tokens: tokenize(text, file)?, pos: 0 })
 }
 
 /// The items of a .ml file; `file` is the name used in locations.
