@@ -58,6 +58,8 @@ const BACKTRACE: &[(&str, Prim)] = &[
     ("caml_convert_raw_backtrace", empty_array),
     ("caml_get_current_callstack", empty_array),
     ("caml_get_continuation_callstack", empty_array),
+    // (no debugging information: 0, as caml_debug_info_status)
+    ("caml_ml_debug_info_status", |_, _| Ok(Value::of_int(0))),
 ];
 
 const EVENTS: &[(&str, Prim)] = &[("caml_ml_runtime_events_are_active", falsity)];
