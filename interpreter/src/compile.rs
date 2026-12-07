@@ -40,12 +40,13 @@
 //! runtime's are turned into OCaml's predefined exceptions where they are
 //! caught (Interp::exception_value).
 //!
-//! Evaluation order follows ocamlc: the arguments of an application, and
-//! the components of tuples and constructors, right to left (then the
-//! function, for applications); `let ... and ...` left to right; the
-//! components of a tuple that is matched (without exception cases) left to
-//! right. (The fields of a record: right to left in the source, where
-//! ocamlc follows the declaration.)
+//! Evaluation order: the arguments of an application, the components of
+//! tuples and constructors, and the fields of records, right to left in
+//! the source (then the function, for applications); `let ... and ...`
+//! left to right. As ocamlc, but where OCaml leaves the order unspecified
+//! and ocamlc follows types: the fields of records (in the reverse order of
+//! the declaration), labelled arguments (in the order of the parameters),
+//! the components of a tuple that is matched (left to right).
 //!
 //! The syntax tree lives as long as the program (it is leaked, see
 //! driver.rs): code refers to its nodes, and the caches of nodes (the code
@@ -356,7 +357,6 @@ pub enum Code {
     LetVar(usize, Box<Code>),
     LetPatterns(Box<LetPatternsCode>),
     Match(Box<MatchCode>),
-    MatchTuple(Box<MatchCode>),
     MatchExn(Box<MatchCode>),
     Try(Box<(Code, Cases)>),
     LetEnv(Box<LetEnvCode>),
@@ -384,7 +384,6 @@ pub struct ApplyCode {
     pub func: Code,
     pub args: Vec<Code>,
     pub labels: Option<&'static [Name]>,
-    pub is_var: bool,
     pub tail: bool,
     /// e1 && e2 and the like (see run_special): e2 in tail position, if
     /// this is
@@ -497,9 +496,7 @@ pub struct Cases {
 }
 
 pub struct MatchCode {
-    pub scrutinee: Option<Code>,
-    /// match (e1, ..., en)
-    pub items: Vec<Code>,
+    pub scrutinee: Code,
     pub cases: Cases,
     pub exn_cases: Option<Cases>,
     pub loc: Option<Loc>,
@@ -648,24 +645,18 @@ impl Interp {
                 Code::Sequence(Box::new((bind, body)))
             }
             Expr::Match { scrutinee, cases, loc, exn_cases } => {
-                let compiled = self.compile_cases(cases, sc, tail);
                 let mut m = MatchCode {
-                    scrutinee: None,
-                    items: Vec::new(),
-                    cases: compiled,
+                    scrutinee: self.compile(scrutinee, sc, false),
+                    cases: self.compile_cases(cases, sc, tail),
                     exn_cases: None,
                     loc: loc.clone(),
                 };
-                if let Some(exn_cases) = exn_cases {
-                    m.scrutinee = Some(self.compile(scrutinee, sc, false));
-                    m.exn_cases = Some(self.compile_cases(exn_cases, sc, tail));
-                    Code::MatchExn(Box::new(m))
-                } else if let Expr::Tuple(items) = &**scrutinee {
-                    m.items = items.iter().map(|x| self.compile(x, sc, false)).collect();
-                    Code::MatchTuple(Box::new(m))
-                } else {
-                    m.scrutinee = Some(self.compile(scrutinee, sc, false));
-                    Code::Match(Box::new(m))
+                match exn_cases {
+                    Some(exn_cases) => {
+                        m.exn_cases = Some(self.compile_cases(exn_cases, sc, tail));
+                        Code::MatchExn(Box::new(m))
+                    }
+                    None => Code::Match(Box::new(m)),
                 }
             }
             Expr::If { cond, then_, else_ } => {
@@ -824,8 +815,7 @@ impl Interp {
     ) -> Code {
         let fcode = self.compile(func, sc, false);
         let codes: Vec<Code> = args.iter().map(|x| self.compile(x, sc, false)).collect();
-        let is_var = matches!(func, Expr::Var { .. });
-        let mut c = ApplyCode { func: fcode, args: codes, labels: None, is_var, tail, a1_tail: None };
+        let mut c = ApplyCode { func: fcode, args: codes, labels: None, tail, a1_tail: None };
         if labels.is_some() {
             c.labels = labels;
             return Code::Labelled(Box::new(c));

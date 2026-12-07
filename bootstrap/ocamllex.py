@@ -19,9 +19,8 @@ that the line directives in the outputs are the same.
     python3 bootstrap/ocamllex.py
         Bootstrap ocamllex, from the sources in bootstrap/_build/src (see
         configure.py, which builds yacc/ocamlyacc there).
-    python3 bootstrap/ocamllex.py run [--argv0 NAME] -- ARG...
-        Run the bootstrapped ocamllex (in the current directory); NAME is
-        ignored (see ocamlc.py run).
+    python3 bootstrap/ocamllex.py run [--] ARG...
+        Run the bootstrapped ocamllex (in the current directory).
 """
 
 import os
@@ -113,8 +112,6 @@ def bootstrapped_ocamllex(args, cwd):
 def main(argv):
     if argv[1:2] == ["run"]:
         args = argv[2:]
-        if args[:1] == ["--argv0"]:
-            args = args[2:]
         if args[:1] == ["--"]:
             args = args[1:]
         return bootstrapped_ocamllex(args, os.getcwd())

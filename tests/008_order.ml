@@ -36,6 +36,8 @@ let x = ref 0
 let () = (p "r"; x) := (p "v"; 1); p "\n"
 let _ = [| p "a"; p "b"; p "c" |]; p "\n"
 let nl () = print_newline ()
+(* labelled arguments: right to left in the source, then the function
+   (ocamlc: in the order of the parameters; the order is unspecified) *)
 let f ~x ~y = x + y
 let _ = f ~y:(p "y"; 1) ~x:(p "x"; 2); nl ()
 let _ = f ~x:(p "x"; 2) ~y:(p "y"; 1); nl ()

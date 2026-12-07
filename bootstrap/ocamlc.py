@@ -5,10 +5,9 @@ interpreter.
         Generate the sources that the OCaml build generates (in
         bootstrap/_build/src, as the build does), without OCaml binaries:
         see `prepare`.
-    python3 bootstrap/ocamlc.py run [--argv0 NAME] [-- ARG...]
+    python3 bootstrap/ocamlc.py run [--] ARG...
         Run the interpreted ocamlc with the given arguments (in the
-        current directory), but -bin-annot and -g, with the program name
-        NAME (its Sys.argv.(0)).
+        current directory), but -bin-annot and -g.
 
 The sources are those of bootstrap/_build/src (see configure.py).
 """
@@ -136,11 +135,10 @@ def prepare():
     write("bytecomp/opcodes.ml", out)
 
 
-def ocamlc_command(argv0=None):
+def ocamlc_command():
     """The command running the interpreted ocamlc (followed by its
-    arguments), with the program name argv0, if given."""
-    return ([INTERPRETER] + (["--argv0", argv0] if argv0 else [])
-            + sources() + ["--"])
+    arguments)."""
+    return [INTERPRETER] + sources() + ["--"]
 
 
 def main(argv):
@@ -148,16 +146,14 @@ def main(argv):
         prepare()
         return 0
     if argv[1:2] == ["run"]:
-        args, argv0 = argv[2:], None
-        if args[:1] == ["--argv0"]:
-            argv0, args = args[1], args[2:]
+        args = argv[2:]
         if args[:1] == ["--"]:
             args = args[1:]
         # Only the binaries ocamlc and ocamllex built by the interpreted
         # ocamlc are used (see stage1.py): no .cmt files, no debugging
         # information
         args = [a for a in args if a not in ("-bin-annot", "-g")]
-        return subprocess.run(ocamlc_command(argv0) + args).returncode
+        return subprocess.run(ocamlc_command() + args).returncode
     print(__doc__)
     return 2
 

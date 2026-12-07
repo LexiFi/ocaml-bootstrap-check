@@ -118,7 +118,7 @@ be wrong. This cannot make a check succeed wrongly.
 | `src/bin/interpreter.rs` | the command line |
 
     cargo build --release
-    target/release/interpreter [--stdlib DIR] [--argv0 NAME] FILE.ml... [-- ARG...]
+    target/release/interpreter [--stdlib DIR] FILE.ml... [-- ARG...]
 
 runs the program made of the given units, in this order, with the
 standard library of `../ocaml/stdlib` by default.

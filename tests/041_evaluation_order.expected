@@ -1,12 +1,12 @@
 21 let-tuple 12
 321 let-tuple3 123
-12 match-tuple 12
+21 match-tuple 12
 21 fun-tuple 12
 21 function-tuple 12
 12 let-and 12
 21 assign 12
-12 match-const 2
+21 match-const 2
 321 match3 123
-132 nested 123
-12 12
-12 exit
+321 nested 123
+21 12
+21 exit

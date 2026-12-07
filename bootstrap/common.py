@@ -20,7 +20,7 @@ SRC = os.path.join(BUILD, "src")
 STAGE1 = os.path.join(BUILD, "stage1")
 STAGE2 = os.path.join(BUILD, "stage2")
 
-# interpreter [--argv0 NAME] FILE.ml... [-- ARG...]
+# interpreter [--stdlib DIR] FILE.ml... [-- ARG...]
 INTERPRETER = os.path.join(ROOT, "interpreter", "target", "release",
                            "interpreter")
 

@@ -7,8 +7,7 @@ configure.py), the given targets of the OCaml Makefile (default:
 coldstart, i.e. the standard library, then ocamlc and ocamllex), with
 boot/ocamlc and boot/ocamllex (binaries) replaced by scripts running the
 interpreted ocamlc and the bootstrapped ocamllex (`ocamlc.py run`,
-`ocamllex.py run`). They are run directly, not by boot/ocamlrun, but with
-the same program name. The compiled files are not those the real
+`ocamllex.py run`), run directly, not by boot/ocamlrun. The compiled files are not those the real
 boot/ocamlc would make: the interpreter represents constructors and
 records by name (see interpreter/README.md), and so do the .cmi and .cmo
 files it writes. Only the binaries ocamlc and ocamllex are used afterwards
@@ -39,7 +38,7 @@ def setup():
         raise SystemExit("configure first: python3 bootstrap/configure.py")
     for tool in ("ocamlc", "ocamllex"):
         path = os.path.join(STAGE1, "boot", tool)
-        script = ('#!/bin/sh\nexec %s %s run --argv0 "$0" -- "$@"\n' % (
+        script = ('#!/bin/sh\nexec %s %s run -- "$@"\n' % (
             sys.executable, os.path.join(ROOT, "bootstrap", tool + ".py"))
         ).encode()
         with open(path, "rb") as f:

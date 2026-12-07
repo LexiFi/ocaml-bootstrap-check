@@ -1,6 +1,6 @@
-(* Evaluation order, as ocamlc: tuples, applications and constructors
-   right to left; the components of a tuple matched without exception
-   cases left to right *)
+(* Evaluation order: tuples, applications and constructors right to left,
+   as ocamlc; a tuple that is matched too (ocamlc: left to right without
+   exception cases; the order is unspecified) *)
 let p s = print_string s; s
 let () =
   let (a, b) = (p "1", p "2") in print_endline (" let-tuple " ^ a ^ b);

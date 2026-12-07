@@ -298,15 +298,8 @@ impl Interp {
         Ok(self.tail_call)
     }
 
-    /// Give arguments to the closure `g`. `assignment` is the result of
-    /// `assign` for these arguments if already known.
-    fn saturate(
-        &mut self,
-        g: Value,
-        values: &[Value],
-        labels: Option<&[Name]>,
-        assignment: Option<Vec<i64>>,
-    ) -> Res<Sat> {
+    /// Give arguments to the closure `g`.
+    fn saturate(&mut self, g: Value, values: &[Value], labels: Option<&[Name]>) -> Res<Sat> {
         let fc = self.closure_code(g);
         let np = fc.params.len();
         let n = values.len();
@@ -336,10 +329,7 @@ impl Interp {
                 &unlabelled
             }
         };
-        let assignment = match assignment {
-            Some(a) => a,
-            None => assign(&fc, old.as_deref(), self.missing, labels),
-        };
+        let assignment = assign(&fc, old.as_deref(), self.missing, labels);
         let mut filled = old.unwrap_or_else(|| vec![self.missing; np]);
         let mut used = vec![false; n];
         for i in 0..np {
@@ -390,20 +380,12 @@ impl Interp {
     }
 
     /// Apply the function value `g` to the values of the arguments of an
-    /// application (see saturate for `assignment`). All calls
-    /// but the last are made here; the last one is a tail call if `tail`.
-    fn call(
-        &mut self,
-        g: Value,
-        values: &[Value],
-        labels: Option<&[Name]>,
-        assignment: Option<Vec<i64>>,
-        tail: bool,
-    ) -> Res<Value> {
+    /// application. All calls but the last are made here; the last one is a
+    /// tail call if `tail`.
+    fn call(&mut self, g: Value, values: &[Value], labels: Option<&[Name]>, tail: bool) -> Res<Value> {
         let mut g = g;
         let mut values = values.to_vec();
         let mut labels: Option<Vec<Name>> = labels.map(|l| l.to_vec());
-        let mut assignment = assignment;
         loop {
             let result;
             if self.is_code(g) {
@@ -412,7 +394,7 @@ impl Interp {
                     // Fast path: exactly its arguments, no labels
                     return if tail { self.tail_call(fc, g, &values) } else { self.run_fn(fc, g, &values) };
                 }
-                let sat = self.saturate(g, &values, labels.as_deref(), assignment.take())?;
+                let sat = self.saturate(g, &values, labels.as_deref())?;
                 let Sat::Full { code, closure, args, rest, rest_labels } = sat else {
                     let Sat::Partial(p) = sat else { unreachable!() };
                     return Ok(p);
@@ -458,7 +440,7 @@ impl Interp {
     /// Apply the function value `g` to `values` (with their labels, if
     /// any).
     pub fn apply(&mut self, g: Value, values: &[Value], labels: Option<&[Name]>) -> Res<Value> {
-        self.call(g, values, labels, None, false)
+        self.call(g, values, labels, false)
     }
 
     /// An application, once the function and its arguments are evaluated
@@ -479,7 +461,7 @@ impl Interp {
                 _ => {}
             }
         }
-        self.call(g, values, None, None, tail)
+        self.call(g, values, None, tail)
     }
 
     // -- Code --
@@ -557,10 +539,9 @@ impl Interp {
             }
             Code::LetPatterns(x) => self.run_let_patterns(x, f),
             Code::Match(m) => {
-                let v = self.run(m.scrutinee.as_ref().unwrap(), f)?;
+                let v = self.run(&m.scrutinee, f)?;
                 self.select_or_fail(m, v, f)
             }
-            Code::MatchTuple(m) => self.run_match_tuple(m, f),
             Code::MatchExn(m) => self.run_match_exn(m, f),
             Code::Try(x) => self.run_try(&x.0, &x.1, f),
             Code::LetEnv(c) => self.run_let_env(c, f),
@@ -717,56 +698,18 @@ impl Interp {
         self.apply_values(g, &[v0, v1], c.tail)
     }
 
-    /// An application with labels. As in ocamlc, arguments are evaluated
-    /// right to left in the order of the parameters they are matched with
-    /// (whatever their order in the source), after the arguments that are
-    /// for the result of the function. To know that order, the function is
-    /// evaluated first, if this has no side effect (it is a variable);
-    /// otherwise, the arguments are evaluated right to left in the order of
-    /// the source, then the function.
+    /// An application with labels: the arguments right to left in the
+    /// source, then the function. (ocamlc evaluates them in the order of the
+    /// parameters they are given to; OCaml leaves the order unspecified.)
     #[inline(never)]
     fn run_labelled(&mut self, c: &ApplyCode, f: usize) -> Res<Value> {
         let n = c.args.len();
-        let labels = c.labels.unwrap();
         let mut values = vec![Value::UNIT; n];
-        let g;
-        if c.is_var {
-            g = self.run(&c.func, f)?;
-            if self.is_code(g) {
-                let fc = self.closure_code(g);
-                let filled = self.closure_filled(g);
-                let assignment = assign(&fc, filled.as_deref(), self.missing, labels);
-                let mut used = vec![false; n];
-                for &j in &assignment {
-                    if j >= 0 {
-                        used[j as usize] = true;
-                    }
-                }
-                // the arguments left over, right to left, then those of the
-                // parameters, from the last one
-                for j in (0..n).rev() {
-                    if !used[j] {
-                        values[j] = self.run(&c.args[j], f)?;
-                    }
-                }
-                for i in (0..fc.params.len()).rev() {
-                    let j = assignment[i];
-                    if j >= 0 {
-                        values[j as usize] = self.run(&c.args[j as usize], f)?;
-                    }
-                }
-                return self.call(g, &values, Some(labels), Some(assignment), c.tail);
-            }
-            for j in (0..n).rev() {
-                values[j] = self.run(&c.args[j], f)?;
-            }
-        } else {
-            for j in (0..n).rev() {
-                values[j] = self.run(&c.args[j], f)?;
-            }
-            g = self.run(&c.func, f)?;
+        for j in (0..n).rev() {
+            values[j] = self.run(&c.args[j], f)?;
         }
-        self.call(g, &values, Some(labels), None, c.tail)
+        let g = self.run(&c.func, f)?;
+        self.call(g, &values, c.labels, c.tail)
     }
 
     // -- Constructors, tuples, records --
@@ -996,22 +939,10 @@ impl Interp {
         }
     }
 
-    /// match (e1, ..., en) with ...: ocamlc evaluates the components left
-    /// to right (Matching.for_multiple_match; with exception cases, right
-    /// to left, as tuples)
-    fn run_match_tuple(&mut self, m: &MatchCode, f: usize) -> Res<Value> {
-        let mut values = Vec::with_capacity(m.items.len());
-        for c in &m.items {
-            values.push(self.run(c, f)?);
-        }
-        let v = self.make_block(0, &values);
-        self.select_or_fail(m, v, f)
-    }
-
     /// match ... with exception p -> ...: only exceptions raised by the
     /// scrutinee are caught.
     fn run_match_exn(&mut self, m: &MatchCode, f: usize) -> Res<Value> {
-        let v = match self.run(m.scrutinee.as_ref().unwrap(), f) {
+        let v = match self.run(&m.scrutinee, f) {
             Ok(v) => v,
             Err(e) => {
                 let exn = self.exception_value(e)?;
