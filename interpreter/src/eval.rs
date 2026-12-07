@@ -533,10 +533,9 @@ impl Interp {
                 Ok(self.constructor_name(&c).1)
             }
             Code::AtomicLoc(x) => {
-                let (name, env, code) = &**x;
+                let (name, code) = &**x;
                 let r = self.run(code, f)?;
-                let env = self.get_env(f, *env);
-                let i = self.names.field(&env, name, -1).index;
+                let i = self.field_position(r, name, None);
                 Ok(self.make_block(0, &[r, Value::of_int(i as i64)]))
             }
             Code::If(x) => {
@@ -1050,8 +1049,7 @@ impl Interp {
         if let SharedState::Value(v) = r.shared.get() {
             return Ok(v);
         }
-        let env = self.get_env(f, r.env);
-        let record = self.names.record_type(&env, &r.names, true, -1);
+        let record = self.names.record_type(&r.names);
         let v = self.build_record(&r.build, f, &record, 0, None)?;
         if r.shared.unknown() {
             let s = self.static_record(&r.build, &record, v);
@@ -1064,20 +1062,7 @@ impl Interp {
     /// that of the result
     fn run_record_with_base(&mut self, r: &RecordCode, f: usize) -> Res<Value> {
         let b = self.run(r.build.base.as_ref().unwrap(), f)?;
-        let env = self.get_env(f, r.env);
-        let is_block = self.is_block(b);
-        let mut record = if is_block { self.record_type_of(b) } else { None };
-        if let Some(rt) = &record
-            && !r.names.iter().all(|n| rt.has_field(short_name(n)))
-        {
-            record = None;
-        }
-        let record = match record {
-            Some(rt) => rt,
-            None => {
-                self.names.record_type(&env, &r.names, false, if is_block { self.block_size(b) as i64 } else { -1 })
-            }
-        };
+        let Some(record) = self.record_type_of(b) else { fatal("{ e with ... }: e is not a record") };
         self.build_record(&r.build, f, &record, 0, Some(b))
     }
 
@@ -1094,37 +1079,25 @@ impl Interp {
         Ok(block)
     }
 
+    /// The position of the field `name` in the record r (from its
+    /// descriptor: see Runtime::descriptor).
+    fn field_position(&mut self, r: Value, name: &[u8], where_: Option<&Loc>) -> usize {
+        match self.record_type_of(r).and_then(|rt| rt.position(name)) {
+            Some(p) => p,
+            None => fatal_at(where_, format!("field {}: not a record with this field", show(name))),
+        }
+    }
+
     fn run_field(&mut self, c: &FieldCode, f: usize) -> Res<Value> {
         let r = self.run(&c.record, f)?;
-        let size = if self.is_block(r) { self.block_size(r) as i64 } else { -1 };
-        if size >= 0
-            && let Some(rt) = self.record_type_of(r)
-            && let Some(&p) = rt.positions.get(&c.short)
-        {
-            return Ok(self.get_field(r, p));
-        }
-        let env = self.get_env(f, c.env);
-        let fld = self.names.field(&env, &c.name, size);
-        if fld.index as i64 >= size {
-            fatal_at(
-                c.where_.as_ref(),
-                format!("field {}: no record type with this field has {size} fields", show(&c.name)),
-            );
-        }
-        Ok(self.get_field(r, fld.index))
+        let p = self.field_position(r, &c.short, c.where_.as_ref());
+        Ok(self.get_field(r, p))
     }
 
     fn run_set_field(&mut self, c: &SetFieldCode, f: usize) -> Res<Value> {
         let v = self.run(&c.value, f)?;
         let r = self.run(&c.record, f)?;
-        let position = self.record_type_of(r).and_then(|rt| rt.positions.get(short_name(&c.name)).copied());
-        let i = match position {
-            Some(p) => p,
-            None => {
-                let env = self.get_env(f, c.env);
-                self.names.field(&env, &c.name, self.block_size(r) as i64).index
-            }
-        };
+        let i = self.field_position(r, &c.name, None);
         self.set_field(r, i, v);
         Ok(Value::UNIT)
     }
@@ -1525,14 +1498,7 @@ impl Interp {
     }
 
     fn match_record_pattern(&mut self, r: &RecordPattern, v: Value, f: usize, env: &Rc<Env>) -> Res<bool> {
-        let size = if self.is_block(v) { self.block_size(v) as i64 } else { -1 };
-        if size >= 0
-            && let Some(rt) = self.record_type_of(v)
-            && r.names.iter().all(|n| rt.has_field(short_name(n)))
-        {
-            return self.match_record(&r.fields, v, f, env, &rt);
-        }
-        let rt = self.names.record_type(env, &r.names, false, size);
+        let Some(rt) = self.record_type_of(v) else { fatal("a record pattern matched against a value without record") };
         self.match_record(&r.fields, v, f, env, &rt)
     }
 

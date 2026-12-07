@@ -390,7 +390,7 @@ pub enum Code {
     Array(Vec<Code>),
     Object(Vec<Code>),
     ExtensionConstructor(Name, Getter),
-    AtomicLoc(Box<(Name, Getter, Code)>),
+    AtomicLoc(Box<(Name, Code)>),
     If(Box<(Code, Code, Option<Code>)>),
     Sequence(Box<(Code, Code)>),
     While(Box<(Code, Code)>),
@@ -465,7 +465,6 @@ pub struct RecordBuilder {
 pub struct RecordCode {
     pub build: RecordBuilder,
     pub names: Vec<Name>,
-    pub env: Getter,
     pub shared: Rc<Shared>,
 }
 
@@ -517,17 +516,14 @@ pub struct VariantCode {
 /// `x.f`.
 pub struct FieldCode {
     pub record: Code,
-    pub name: Name,
     pub short: Name,
     pub where_: Option<Loc>,
-    pub env: Getter,
 }
 
 pub struct SetFieldCode {
     pub record: Code,
     pub value: Code,
     pub name: Name,
-    pub env: Getter,
 }
 
 pub struct ForCode {
@@ -852,7 +848,7 @@ impl Interp {
             }
             Expr::Record { .. } => {
                 let b = self.record_builder(e, sc);
-                self.record_code(e, sc, b)
+                self.record_code(e, b)
             }
             Expr::Variant { tag, arg } => {
                 let hash = Value::of_int(hash_variant(tag));
@@ -869,14 +865,13 @@ impl Interp {
             Expr::SetField { expr, name, value } => {
                 let record = self.compile(expr, sc, false);
                 let value = self.compile(value, sc, false);
-                Code::SetField(Box::new(SetFieldCode { record, value, name: name.clone(), env: env_getter(sc) }))
+                Code::SetField(Box::new(SetFieldCode { record, value, name: name.clone() }))
             }
             Expr::Object(vals) => Code::Object(vals.iter().map(|x| self.compile(x, sc, false)).collect()),
             Expr::ExtensionConstructor(name) => Code::ExtensionConstructor(name.clone(), env_getter(sc)),
             Expr::AtomicLoc { expr, field } => {
-                let env = env_getter(sc);
                 let code = self.compile(expr, sc, false);
-                Code::AtomicLoc(Box::new((field.clone(), env, code)))
+                Code::AtomicLoc(Box::new((field.clone(), code)))
             }
             Expr::Array(items) => Code::Array(items.iter().map(|x| self.compile(x, sc, false)).collect()),
             Expr::While { cond, body } => {
@@ -1047,17 +1042,16 @@ impl Interp {
         RecordBuilder { fields: inits, base, orders: RefCell::new(Vec::new()) }
     }
 
-    fn record_code(&mut self, e: &'static Expr, sc: &Rc<Scope>, build: RecordBuilder) -> Code {
-        let r = self.record_code_with(e, sc, build);
+    fn record_code(&mut self, e: &'static Expr, build: RecordBuilder) -> Code {
+        let r = self.record_code_with(e, build);
         Code::Record(Box::new(r))
     }
 
-    fn record_code_with(&mut self, e: &'static Expr, sc: &Rc<Scope>, build: RecordBuilder) -> RecordCode {
+    fn record_code_with(&mut self, e: &'static Expr, build: RecordBuilder) -> RecordCode {
         let Expr::Record { fields, .. } = e else { unreachable!() };
         RecordCode {
             build,
             names: fields.iter().map(|(n, _)| n.clone()).collect(),
-            env: env_getter(sc),
             shared: self.shared_of(e),
         }
     }
@@ -1078,7 +1072,7 @@ impl Interp {
             c.arg = Some(match &**a {
                 Expr::Record { .. } => {
                     let b = self.record_builder(a, sc);
-                    ConstructArg::Record(Box::new(self.record_code_with(a, sc, b)))
+                    ConstructArg::Record(Box::new(self.record_code_with(a, b)))
                 }
                 Expr::Tuple(items) => {
                     let codes = items.iter().map(|x| self.compile(x, sc, false)).collect();
@@ -1108,13 +1102,7 @@ impl Interp {
 
     fn compile_field(&mut self, expr: &'static Expr, name: &Name, where_: &Option<Loc>, sc: &Rc<Scope>) -> Code {
         let record = self.compile(expr, sc, false);
-        Code::Field(Box::new(FieldCode {
-            record,
-            name: name.clone(),
-            short: short_name(name).into(),
-            where_: where_.clone(),
-            env: env_getter(sc),
-        }))
+        Code::Field(Box::new(FieldCode { record, short: short_name(name).into(), where_: where_.clone() }))
     }
 
     /// `lazy e`. As in the compiler (Translcore, Typeopt.classify_lazy_argument),

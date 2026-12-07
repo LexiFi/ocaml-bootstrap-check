@@ -1,4 +1,4 @@
-//! Which constructor or record field a name is, without types.
+//! Which constructor or record type a name is, without types.
 //!
 //! OCaml's type checker knows the type expected where a constructor or a
 //! record field is used, and may use it to pick a constructor or field that
@@ -17,14 +17,10 @@
 //! with a cache (the resolution is the same in the same environment): this
 //! is on the hot path of the interpreter.
 //!
-//! Record fields: a record says where its fields are (its descriptor, see
-//! Interp::record_type_of). For a block without one, or to build a record
-//! (`field`, `record_type`): the field in scope if its record has the size
-//! of the block (when known); otherwise the fields of that name in records
-//! of that size. The record type of a record expression or pattern is that
-//! of its first field if all its fields belong to it, otherwise the most
-//! recently declared type that has them all (and the size of the value
-//! matched, for a pattern).
+//! Records need no lookup: a record says where its fields are (its
+//! descriptor, see Interp::record_type_of). A record expression takes the
+//! record type declared last with its labels (`record_type`), for the
+//! mutability of its fields and their order in the declaration.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -194,95 +190,25 @@ impl Disambiguation {
     }
 }
 
-/// The last of the items, if they are all the same by `same` (then which
-/// one is meant does not matter).
-fn unique<'a, T>(items: impl IntoIterator<Item = &'a T>, same: impl Fn(&T, &T) -> bool) -> Option<&'a T> {
-    let mut last: Option<&T> = None;
-    for x in items {
-        if last.is_some_and(|l| !same(l, x)) {
-            return None;
-        }
-        last = Some(x);
-    }
-    last
-}
-
-// -- Record fields ---------------------------------------------------------------------
-
-fn record_fits(r: &RecordType, names: &[Name], exact: bool, size: i64) -> bool {
-    if size >= 0 && r.size() as i64 != size {
-        return false;
-    }
-    names.iter().all(|n| r.has_field(short_name(n))) && (!exact || r.n == names.len())
-}
+// -- Record types ----------------------------------------------------------------------
 
 impl Disambiguation {
-    /// See `field`; None where it would fail (a field out of scope, without a
-    /// single candidate).
-    fn find_field(&self, env: &Rc<Env>, name: &[u8], size: i64) -> Option<Rc<Field>> {
-        let in_scope = match env_find_in(env, Ns::Field, name) {
-            Some(Entry::Field(f)) => Some(f),
-            _ => None,
-        };
-        if let Some(f) = &in_scope
-            && (size < 0 || f.record.size() as i64 == size)
-        {
-            return in_scope;
-        }
-        let declared = self.declared.borrow();
-        let all = declared.fields_named(short_name(name));
-        let candidates = all.iter().filter(|x| size < 0 || x.record.size() as i64 == size);
-        if let Some(l) = unique(candidates, |a, b| a.index == b.index) {
-            return Some(l.clone());
-        }
-        if in_scope.is_some() {
-            return in_scope;
-        }
-        // out of scope: the last one, if all have the same index
-        unique(all, |a, b| a.index == b.index).cloned()
-    }
-
-    /// The field `name`. If the record it is accessed in is known (`size`: its
-    /// number of fields, else -1), and the field in scope belongs to a record
-    /// type of another size, a field of that name in a record type of that
-    /// size.
-    pub fn field(&self, env: &Rc<Env>, name: &[u8], size: i64) -> Rc<Field> {
-        let mut found = self.find_field(env, name, size);
-        if found.is_none() && self.force_pending() {
-            found = self.find_field(env, name, size);
-        }
-        match found {
-            Some(f) => f,
-            None => {
-                if self.declared.borrow().fields_named(short_name(name)).is_empty() {
-                    fatal(format!("Unbound field {}", show(name)));
-                }
-                fatal(format!("ambiguous field {} (out of scope)", show(name)))
-            }
-        }
-    }
-
-    /// The record type of a record expression (`exact`: it must have exactly
-    /// the fields `names`) or pattern (it must have them all, and `size`
-    /// fields if not -1: that of the value matched).
-    pub fn record_type(&self, env: &Rc<Env>, names: &[Name], exact: bool, size: i64) -> Rc<RecordType> {
-        if let Some(f) = self.find_field(env, &names[0], -1)
-            && record_fits(&f.record, names, exact, size)
-        {
-            return f.record.clone();
-        }
-        let find = || {
-            let declared = self.declared.borrow();
-            let all = declared.fields_named(short_name(&names[0]));
-            all.iter().rev().find(|x| record_fits(&x.record, names, exact, size)).map(|x| x.record.clone())
-        };
+    /// The record type of a record expression with these fields (possibly
+    /// qualified: "M.f"): the last declared with these labels (see
+    /// Declared::records). (Records are represented by their labels: it
+    /// only gives the mutability of the fields and their order in the
+    /// declaration.)
+    pub fn record_type(&self, names: &[Name]) -> Rc<RecordType> {
+        let mut labels: Vec<Name> = names.iter().map(|n| short_name(n).into()).collect();
+        labels.sort();
+        let find = || self.declared.borrow().records.get(&labels).cloned();
         let mut found = find();
         if found.is_none() && self.force_pending() {
             found = find();
         }
         match found {
             Some(r) => r,
-            None => fatal(format!("no record type with fields {}...", show(&names[0]))),
+            None => fatal(format!("no record type with the fields {}", labels.iter().map(|l| show(l)).collect::<Vec<_>>().join(", "))),
         }
     }
 }

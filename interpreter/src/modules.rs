@@ -333,9 +333,6 @@ pub fn eval_signature(items: &'static [SigItem], env: &Rc<Env>) -> Rc<Module> {
                 for decl in decls {
                     vars.set(key(Ns::Type, &decl.name), Entry::Null);
                     add_constructors(&mut vars, decl.constructors.as_deref());
-                    for f in decl.fields.iter().flatten() {
-                        vars.set(key(Ns::Field, &f.name), Entry::Null);
-                    }
                 }
             }
             SigItem::SigException(decl) => {
@@ -452,13 +449,10 @@ fn includes_of_paths(items: &[StrItem]) -> bool {
     !items.is_empty() && items.iter().all(|i| matches!(i, StrItem::SInclude(ModExpr::MPath(_))))
 }
 
-/// The constructors (and their inline records' fields) of declarations.
+/// The constructors of declarations.
 fn add_constructors(vars: &mut Table, decls: Option<&[ConstructorDecl]>) {
     for decl in decls.into_iter().flatten() {
         vars.set(key(Ns::Constructor, &decl.name), Entry::Null);
-        for f in decl.record().into_iter().flatten() {
-            vars.set(key(Ns::Field, &f.name), Entry::Null);
-        }
     }
 }
 

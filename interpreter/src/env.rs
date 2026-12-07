@@ -8,11 +8,11 @@
 //! byte of a key (`Ns`), the name follows.
 //!
 //! What a type declaration brings into scope is described here: its
-//! constructors (Constructor: tag, arity, inline record...), its fields
-//! (Field, of a RecordType) and the type itself (TypeInfo). All of them are
-//! also recorded in registries, by name (Declared): the interpreter has no
-//! type checker, and when the name in scope is not the right one,
-//! disambiguate.rs looks for the right one there.
+//! constructors (Constructor: arity, inline record...) and the type itself
+//! (TypeInfo). Constructors and record types are also recorded in
+//! registries (Declared), by name and by labels: the interpreter has no
+//! type checker, and a constructor not in scope is found there
+//! (disambiguate.rs), as the record type of a record expression.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -35,11 +35,10 @@ use crate::runtime::mlvalues::Value;
 pub enum Ns {
     Value = 0,
     Constructor = 1,
-    Field = 2,
-    Module = 3,
-    ModType = 4,
-    Type = 5,
-    Exception = 6,
+    Module = 2,
+    ModType = 3,
+    Type = 4,
+    Exception = 5,
 }
 
 /// A key: the namespace, then the name.
@@ -53,7 +52,7 @@ pub fn key(ns: Ns, name: &[u8]) -> Key {
 }
 
 pub fn key_ns(k: &[u8]) -> Ns {
-    const ALL: [Ns; 7] = [Ns::Value, Ns::Constructor, Ns::Field, Ns::Module, Ns::ModType, Ns::Type, Ns::Exception];
+    const ALL: [Ns; 6] = [Ns::Value, Ns::Constructor, Ns::Module, Ns::ModType, Ns::Type, Ns::Exception];
     ALL[k[0] as usize]
 }
 
@@ -69,7 +68,6 @@ pub enum Entry {
     Null,
     Value(Value),
     Constructor(Rc<Constructor>),
-    Field(Rc<Field>),
     Type(Rc<TypeInfo>),
     /// a module, a signature
     Module(Rc<Module>),
@@ -240,7 +238,6 @@ pub fn ns_name(ns: Ns) -> &'static str {
     match ns {
         Ns::Value => "",
         Ns::Constructor => "constructor ",
-        Ns::Field => "field ",
         Ns::Module => "module ",
         Ns::ModType => "modtype ",
         Ns::Type => "type ",
@@ -427,12 +424,6 @@ impl RecordType {
     }
 }
 
-/// A record field: its record type and position.
-pub struct Field {
-    pub record: Rc<RecordType>,
-    pub index: usize,
-}
-
 /// What we know of a type t: its constructors, if it is a variant type (to
 /// disambiguate constructor names); for `#t` patterns, the polymorphic
 /// variant tags it has directly, and the types it includes or is an
@@ -496,7 +487,6 @@ pub fn type_has_tag(t: &Rc<TypeInfo>, tag: Value) -> bool {
 #[derive(Default)]
 pub struct Declared {
     pub constructors: HashMap<Name, Vec<Rc<Constructor>>>,
-    pub fields: HashMap<Name, Vec<Rc<Field>>>,
     /// the record types (the last declared) by labels (sorted)
     pub records: HashMap<Vec<Name>, Rc<RecordType>>,
     pub generation: i64,
@@ -508,9 +498,6 @@ impl Declared {
         self.constructors.get(name).map_or(&[], |v| &v[..])
     }
 
-    pub fn fields_named(&self, name: &[u8]) -> &[Rc<Field>] {
-        self.fields.get(name).map_or(&[], |v| &v[..])
-    }
 }
 
 /// A record type, its fields sorted by label (see RecordType), registered
@@ -527,16 +514,9 @@ fn new_record_type(declared: &RefCell<Declared>, decls: &[FieldDecl]) -> Rc<Reco
 }
 
 /// The record type of the inline record argument of the constructor
-/// declaration `decl`, if it has one. Its fields are added to `vars`. (In
-/// OCaml, the fields of an inline record are not in scope; resolving `r.x` then needs type information.)
-fn inline_record(declared: &RefCell<Declared>, decl: &ConstructorDecl, vars: &mut Table) -> Option<Rc<RecordType>> {
-    let fields = decl.record()?;
-    let r = new_record_type(declared, fields);
-    for name in &r.names {
-        let f = Field { record: r.clone(), index: r.index(name) };
-        vars.set(key(Ns::Field, name), Entry::Field(Rc::new(f)));
-    }
-    Some(r)
+/// declaration `decl`, if it has one.
+fn inline_record(declared: &RefCell<Declared>, decl: &ConstructorDecl) -> Option<Rc<RecordType>> {
+    Some(new_record_type(declared, decl.record()?))
 }
 
 /// Bring the constructors and fields of type declarations in scope; return
@@ -570,7 +550,7 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
         new.vars.borrow_mut().set(key(Ns::Type, &decl.name), Entry::Type(info.clone()));
         if let Some(cs) = &decl.constructors {
             for c in cs {
-                let record = inline_record(declared, c, &mut new.vars.borrow_mut());
+                let record = inline_record(declared, c);
                 let x = Rc::new(Constructor { record, ..Constructor::new(&c.name, c.arity()) });
                 {
                     let mut constructors = info.constructors.borrow_mut();
@@ -586,12 +566,7 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
             }
         }
         if let Some(fs) = &decl.fields {
-            let r = new_record_type(declared, fs);
-            for name in &r.names {
-                let f = Rc::new(Field { record: r.clone(), index: r.index(name) });
-                new.vars.borrow_mut().set(key(Ns::Field, name), Entry::Field(f.clone()));
-                declared.borrow_mut().fields.entry(name.clone()).or_default().push(f);
-            }
+            new_record_type(declared, fs);
         }
     }
     new
@@ -603,7 +578,7 @@ impl Interp {
     pub fn declare_extension_constructors(&mut self, decls: &[ConstructorDecl], env: &Rc<Env>) -> Rc<Env> {
         let mut vars = Table::new();
         for decl in decls {
-            let record = inline_record(&self.names.declared.clone(), decl, &mut vars);
+            let record = inline_record(&self.names.declared, decl);
             let c = Constructor { record, extension: true, ..Constructor::new(&decl.name, decl.arity()) };
             bind_exception(&mut vars, &decl.name, Rc::new(c));
         }
