@@ -484,10 +484,12 @@ impl Interp {
             let special = [Predefined::MatchFailure, Predefined::AssertFailure, Predefined::UndefinedRecursiveModule]
                 .iter()
                 .any(|&e| PREDEFINED[e as usize].0.as_bytes() == name);
+            // (the arguments of an exception are in a tuple: see env.rs,
+            // Constructor)
+            let _ = special;
             let (bucket, start) = if heap.wosize(exn) == 2
                 && heap.field(exn, 1).is_block()
                 && heap.tag(heap.field(exn, 1)) == 0
-                && special
             {
                 (heap.field(exn, 1), 0)
             } else {

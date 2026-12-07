@@ -723,7 +723,7 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
                 // ([@@unboxed] does not matter to constructors by name)
                 let by_name = !positional;
                 let unboxed = !by_name && decl.unboxed && cs.len() == 1 && c.arity() == 1;
-                let record = inline_record(declared, c, by_name as usize, &mut new.vars.borrow_mut());
+                let record = inline_record(declared, c, 0, &mut new.vars.borrow_mut());
                 let x = Rc::new(Constructor {
                     record,
                     unboxed,
@@ -767,7 +767,7 @@ impl Interp {
     pub fn declare_extension_constructors(&mut self, decls: &[ConstructorDecl], env: &Rc<Env>) -> Rc<Env> {
         let mut vars = Table::new();
         for decl in decls {
-            let record = inline_record(&self.names.declared.clone(), decl, 1, &mut vars);
+            let record = inline_record(&self.names.declared.clone(), decl, 0, &mut vars);
             let c = Constructor {
                 record,
                 by_name: true,

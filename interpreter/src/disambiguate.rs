@@ -150,21 +150,15 @@ fn unique<'a, T>(items: impl IntoIterator<Item = &'a T>, same: impl Fn(&T, &T) -
     last
 }
 
-/// Do the constructors have the same representation (tag and arity; for
-/// constructors by name, the tag does not matter, but an inline record must
-/// have the same fields)?
+/// Do the constructors have the same representation? Constructors by name
+/// do if both are constant or neither is (their value is [name] or [name;
+/// arg], see env.rs, Constructor); others if they have the same tag and
+/// arity.
 pub fn same_representation(a: &Constructor, b: &Constructor) -> bool {
-    if a.arity != b.arity || a.by_name != b.by_name || a.unboxed != b.unboxed {
-        return false;
+    if a.by_name || b.by_name {
+        return a.by_name && b.by_name && (a.arity == 0) == (b.arity == 0);
     }
-    if !a.by_name {
-        return a.tag == b.tag;
-    }
-    match (&a.record, &b.record) {
-        (None, None) => true,
-        (Some(r), Some(s)) => r.names == s.names && r.float == s.float,
-        _ => false,
-    }
+    a.arity == b.arity && a.unboxed == b.unboxed && a.tag == b.tag
 }
 
 // -- Constructors ----------------------------------------------------------------------
@@ -247,18 +241,7 @@ impl Disambiguation {
                     return false;
                 }
             }
-            Some(h) => {
-                if !x.extension {
-                    if !has_type(x, h) {
-                        return false;
-                    }
-                } else if self.variant_fits(u) {
-                    // Exceptions and other extension constructors have no
-                    // type_info: they fit a hint unless a variant type does
-                    return false;
-                }
-            }
-            None => {}
+            _ => {}
         }
         let arity = u.arity;
         if arity == ARITY_UNKNOWN {
@@ -326,7 +309,7 @@ impl Disambiguation {
             }
             let origin = applied_in.and_then(|m| self.unit_file(m));
             let all = self.declared.borrow().constructors_named(u.short).to_vec();
-            for g in [Group::SameFile, Group::Mentioned, Group::OfUnit, Group::Everywhere] {
+            for g in [Group::Everywhere] {
                 for exact in [true, false] {
                     let candidates = all
                         .iter()

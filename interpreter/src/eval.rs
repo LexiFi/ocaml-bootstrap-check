@@ -949,6 +949,33 @@ impl Interp {
             );
         }
         let arg = cc.arg.as_ref().unwrap();
+        if x.by_name {
+            // [name; arg]: one argument, whatever the arity (see env.rs,
+            // Constructor)
+            let a = match arg {
+                ConstructArg::Record(r) => match &x.record {
+                    Some(record) => self.build_record(&r.build, f, record, 0, None)?,
+                    None => self.run_record_code(r, f)?,
+                },
+                ConstructArg::Tuple(t, typed) => {
+                    // (the arguments take their types if declared)
+                    let n = t.codes.len();
+                    let mut values = vec![Value::UNIT; n];
+                    for i in (0..n).rev() {
+                        values[i] = if typed[i] && x.arity as usize == n {
+                            let at = argument_type(x, i);
+                            self.run_typed(&t.codes[i], f, at.as_ref())?
+                        } else {
+                            self.run(&t.codes[i], f)?
+                        };
+                    }
+                    self.make_block(0, &values)
+                }
+                ConstructArg::Other(..) => self.run_whole(arg, f, Some(x))?,
+            };
+            let name = self.by_name_values(x).0;
+            return Ok(self.make_block(tag::BY_NAME, &[name, a]));
+        }
         if let Some(record) = &x.record {
             let ConstructArg::Record(r) = arg else { fatal(format!("constructor {} expects a record", show(&x.name))) };
             let t = if x.by_name { tag::BY_NAME } else { x.tag as u8 };
@@ -1046,7 +1073,20 @@ impl Interp {
         if cc.shared.unknown() {
             // (exceptions are not constants: ocamlc allocates them)
             let mut is_constant = x.slot.is_none() && !x.unboxed && !x.extension;
-            if is_constant {
+            if is_constant && x.by_name {
+                let a = self.field(v, 1);
+                is_constant = match arg {
+                    ConstructArg::Record(r) => match &x.record {
+                        Some(record) => self.static_record(&r.build, record, a),
+                        None => r.shared.is(a),
+                    },
+                    ConstructArg::Tuple(t, _) => (0..t.codes.len()).all(|i| {
+                        let y = self.field(a, i);
+                        self.is_static(&t.statics[i], y)
+                    }),
+                    ConstructArg::Other(_, _, s) => self.is_static(s, a),
+                };
+            } else if is_constant {
                 is_constant = match (arg, &x.record) {
                     (ConstructArg::Record(r), Some(record)) => self.static_record(&r.build, record, v),
                     _ if x.arity == 1 => {
@@ -1486,7 +1526,8 @@ impl Interp {
         let fmt = self.field(ebb, if self.tag(ebb) == tag::BY_NAME { 1 } else { 0 });
         let result = if format.by_name {
             let name = self.by_name_values(format).0;
-            self.make_block(tag::BY_NAME, &[name, fmt, s])
+            let args = self.make_block(0, &[fmt, s]);
+            self.make_block(tag::BY_NAME, &[name, args])
         } else {
             self.make_block(format.tag as u8, &[fmt, s])
         };
@@ -1670,14 +1711,33 @@ impl Interp {
                 None => Ok(true),
             };
         }
-        let offset = match c.slot {
-            None if c.by_name => {
-                let (name, _) = self.by_name_values(&c);
-                if !self.has_name(v, name) {
-                    return Ok(false);
-                }
-                1
+        if c.by_name {
+            // [name; arg] (see build_construct)
+            let (name, _) = self.by_name_values(&c);
+            if !self.has_name(v, name) {
+                return Ok(false);
             }
+            let Some(whole) = m.whole.as_ref().filter(|_| m.has_arg) else { return Ok(true) };
+            let a = self.get_field(v, 1);
+            return match whole {
+                Matcher::Record(r) => self.match_record_pattern(r, a, f, env, None),
+                Matcher::Tuple(items) if c.arity as usize == items.len() => {
+                    for (i, item) in items.iter().enumerate() {
+                        let at = if m.items_typed[i] { argument_type(&c, i) } else { None };
+                        let y = self.get_field(a, i);
+                        if !self.matches(item, y, f, env, at.as_ref())? {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
+                }
+                w => {
+                    let at = if m.whole_typed && c.arity == 1 { argument_type(&c, 0) } else { None };
+                    self.matches(w, a, f, env, at.as_ref())
+                }
+            };
+        }
+        let offset = match c.slot {
             None => {
                 if c.arity == 0 {
                     return Ok(v.is_int() && v.int() == c.tag);
