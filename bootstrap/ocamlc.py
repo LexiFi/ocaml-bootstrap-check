@@ -7,8 +7,8 @@ interpreter.
         see `prepare`.
     python3 bootstrap/ocamlc.py run [--argv0 NAME] [-- ARG...]
         Run the interpreted ocamlc with the given arguments (in the
-        current directory), with the program name NAME (its Sys.argv.(0),
-        which it writes in .cmt files).
+        current directory), but -bin-annot and -g, with the program name
+        NAME (its Sys.argv.(0)).
 
 The sources are those of bootstrap/_build/src (see configure.py).
 """
@@ -153,6 +153,10 @@ def main(argv):
             argv0, args = args[1], args[2:]
         if args[:1] == ["--"]:
             args = args[1:]
+        # Only the binaries ocamlc and ocamllex built by the interpreted
+        # ocamlc are used (see stage1.py): no .cmt files, no debugging
+        # information
+        args = [a for a in args if a not in ("-bin-annot", "-g")]
         return subprocess.run(ocamlc_command(argv0) + args).returncode
     print(__doc__)
     return 2
