@@ -1,13 +1,12 @@
 //! The command line:
 //!
-//!     interpreter [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]
+//!     interpreter [--stdlib DIR] [--argv0 NAME] FILE.ml... [-- ARG...]
 //!
 //! Runs the program made of the given .ml files, in link order (see
 //! driver.rs), with the standard library from the OCaml sources in DIR
 //! (default: ocaml/stdlib in the repository). The ARGs are the program's
 //! command-line arguments (Sys.argv; --argv0: the program name, by default
-//! the last file without .ml). --hints: see disambiguate.rs, load_hints.
-//! OCAML_ORACLE and OCAML_ORACLE_LOG (development): see disambiguate.rs.
+//! the last file without .ml).
 
 #![forbid(unsafe_code)]
 
@@ -25,7 +24,7 @@ use interpreter::runtime::Runtime;
 const STACK_SIZE: usize = 1 << 30;
 
 fn usage() -> ! {
-    eprintln!("usage: interpreter [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]");
+    eprintln!("usage: interpreter [--stdlib DIR] [--argv0 NAME] FILE.ml... [-- ARG...]");
     std::process::exit(2)
 }
 
@@ -33,7 +32,6 @@ fn main() {
     let args: Vec<Vec<u8>> = std::env::args_os().skip(1).map(|a| a.as_bytes().to_vec()).collect();
     let mut stdlib: Vec<u8> = concat!(env!("CARGO_MANIFEST_DIR"), "/../ocaml/stdlib").as_bytes().to_vec();
     let mut argv0: Option<Vec<u8>> = None;
-    let mut hints: Option<String> = None;
     let mut i = 0;
     while i < args.len() && args[i].starts_with(b"--") && args[i].len() > 2 {
         if i + 1 >= args.len() {
@@ -41,7 +39,6 @@ fn main() {
         }
         match &args[i][..] {
             b"--stdlib" => stdlib = args[i + 1].clone(),
-            b"--hints" => hints = Some(String::from_utf8_lossy(&args[i + 1]).into_owned()),
             b"--argv0" => argv0 = Some(args[i + 1].clone()),
             _ => usage(),
         }
@@ -65,14 +62,6 @@ fn main() {
         .spawn(move || {
             let rt = Runtime::new(&argv, &name, &stdlib);
             let mut it = Interp::new(rt);
-            if let Some(h) = &hints {
-                it.names.load_hints(h);
-            }
-            // (development: see disambiguate.rs, the oracle)
-            if let Some(o) = std::env::var_os("OCAML_ORACLE") {
-                let log = std::env::var("OCAML_ORACLE_LOG").unwrap_or_else(|_| "oracle.log".to_string());
-                it.names.set_oracle(&o.to_string_lossy(), &log);
-            }
             it.set_stack_limit(STACK_SIZE);
             let files: Vec<Bytes> = files.iter().map(|f| Bytes::from(&f[..])).collect();
             let program = Program::new(&files, &stdlib);

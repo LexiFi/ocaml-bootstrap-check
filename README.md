@@ -33,16 +33,12 @@ read: the build happens in `bootstrap/_build/`.
   [`interpreter/README.md`](interpreter/README.md).
 - `bootstrap/`: the scripts of the check. `verify.py` runs its steps
   (configure, interpreter, ocamllex, prepare, stage1, stage2), each
-  documented in its script; `hints/` has the disambiguation hints of each
-  version.
+  documented in its script.
 - `site/`, `tools/bootstrap_status.py` and `.github/workflows/`: the status
   page and the hourly check. On a fork, run the "Bootstrap status" workflow
   once, then serve GitHub Pages from the `gh-pages` branch.
 - `tests/` and `run_tests.py`: the tests.
-- `tools/`: development tools, among them the oracle for disambiguation
-  (`oracle_constructors.ml`), which reads the `.cmt` files of a reference
-  build made by the real `boot/ocamlc` (`python3 bootstrap/configure.py &&
-  python3 bootstrap/stage1.py reference`).
+- `tools/`: development tools.
 
 ## Tests
 

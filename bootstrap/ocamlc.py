@@ -21,7 +21,6 @@ import sys
 from common import INTERPRETER, ROOT, SRC
 from ocamllex import bootstrapped_ocamllex
 
-HINTS = os.path.join(ROOT, "bootstrap", "hints")
 
 
 def path(*names):
@@ -140,20 +139,8 @@ def prepare():
 def ocamlc_command(argv0=None):
     """The command running the interpreted ocamlc (followed by its
     arguments), with the program name argv0, if given."""
-    return ([INTERPRETER] + (["--argv0", argv0] if argv0 else []) + hints()
+    return ([INTERPRETER] + (["--argv0", argv0] if argv0 else [])
             + sources() + ["--"])
-
-
-def hints():
-    """The option giving the hints of this version of OCaml (bootstrap/
-    hints/MAJOR.MINOR.txt, from VERSION), if there are any."""
-    if "OCAML_HINTS" in os.environ:  # a file, or empty for none
-        f = os.environ["OCAML_HINTS"]
-        return ["--hints", f] if f else []
-    version = read("VERSION").split("\n")[0]
-    major_minor = ".".join(version.split("+")[0].split(".")[:2])
-    f = os.path.join(HINTS, major_minor + ".txt")
-    return ["--hints", f] if os.path.exists(f) else []
 
 
 def main(argv):

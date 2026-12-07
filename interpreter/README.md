@@ -6,7 +6,8 @@ gives exactly the results of the compiled compiler.
 
 It does not link OCaml's C runtime: the runtime is its own, a port
 of the C (`runtime/` in the OCaml sources). Values
-have OCaml's representation, in a heap of its own: blocks with a header,
+have OCaml's representation (but for most constructors, see below), in a
+heap of its own: blocks with a header,
 in a byte vector that only grows, and a value is either a tagged integer
 or the address of a block (`src/runtime/mlvalues.rs`, `src/runtime/alloc.rs`). So the
 runtime's algorithms, which walk blocks, can follow the C line by line,
@@ -73,8 +74,16 @@ toplevel, Dynlink, `Condition.wait`, and marshalling bigarrays.
 ## The interpreter
 
 It runs the source, without types: what a name refers to is found
-without them (`src/disambiguate.rs`, with hints for the few places of
-the compiler's sources where that is not enough: `../bootstrap/hints/`).
+without them (`src/disambiguate.rs`). The constructors of variant types
+are represented by their names, not by tags (`src/env.rs`, `Constructor`):
+a block `[name; arg1; ...; argn]` with a tag of its own, `[name]` for a
+constant one. Building or matching a constructor then needs no type, and
+two constructors of the same name in different types have the same
+values: the disambiguation only has to tell apart constructors with
+different representations. The predefined types, the types of the
+standard library that the runtime reads or makes (`open_flag`, the
+parser engine's...), and exceptions and other extension constructors keep
+OCaml's representation.
 
 | File | |
 |---|---|
@@ -93,7 +102,7 @@ the compiler's sources where that is not enough: `../bootstrap/hints/`).
 | `src/bin/interpreter.rs` | the command line |
 
     cargo build --release
-    target/release/interpreter [--stdlib DIR] [--hints FILE] [--argv0 NAME] FILE.ml... [-- ARG...]
+    target/release/interpreter [--stdlib DIR] [--argv0 NAME] FILE.ml... [-- ARG...]
 
 runs the program made of the given units, in this order, with the
 standard library of `../ocaml/stdlib` by default.
@@ -157,12 +166,10 @@ parses the standard library.
     python3 ../bootstrap/stage1.py
 
 builds the standard library, ocamlc and ocamllex with the interpreted
-ocamlc, run by the interpreter, and compares the compiled files with those of the
-reference build: all 1,035 are identical (OCaml 5.5.2, in about 150 s
-with 8 jobs). Each run of ocamlc initialises the compiler afresh, in
-about half a second.
-
-`OCAML_ORACLE=FILE` (the output of `../tools/oracle_constructors.ml`)
-checks each resolution of a constructor against the type checker's, and
-writes the hints that would fix the differences to `OCAML_ORACLE_LOG`
-(see `src/disambiguate.rs`).
+ocamlc, run by the interpreter (OCaml 5.5.2: about 140 s with 16 jobs).
+Each run of ocamlc initialises the compiler afresh, in about half a
+second. The compiled files are not those of a build by the real
+`boot/ocamlc`: the `.cmi` and `.cmo` files hold values with the
+interpreter's representation of constructors. Only the stage 1 ocamlc and
+ocamllex are used afterwards: stage 2 rebuilds the library with them
+first (`../bootstrap/stage2.py`).

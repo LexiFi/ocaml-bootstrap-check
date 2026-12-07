@@ -1,6 +1,0 @@
-# Hints for type-directed disambiguation in the sources of ocamlc 5.3 (see
-# bootstrap/hints/5.5.txt for the format and interpreter/src/disambiguate.rs, load_hints).
-# Line numbers are those of the boot commit of the branch.
-
-lambda/matching.ml:1438:4 Any Patterns.desc
-typing/includecore.ml:979:32 Exported Env.constructor_usage
