@@ -15,7 +15,7 @@ use common::{data, data_text, hex, unhex};
 
 /// The values of oracle.bin, and the cyclic ones.
 fn oracle_values(heap: &mut Heap) -> (Vec<Value>, Vec<Value>) {
-    let v = input_val_from_bytes(heap, &data("oracle.bin"), 0).unwrap();
+    let v = input_val_from_bytes(heap, &data("oracle.bin"), 0, None).unwrap();
     let array = |heap: &Heap, a: Value| (0..heap.wosize(a)).map(|i| heap.field(a, i)).collect::<Vec<_>>();
     let (values, cyclic) = (heap.field(v, 0), heap.field(v, 1));
     (array(heap, values), array(heap, cyclic))
@@ -139,14 +139,14 @@ fn functional_and_abstract_values() {
 fn bad_input() {
     let mut heap = Heap::new();
     let good = output_value_to_bytes(&heap, Value::of_int(5), Flags::default()).unwrap();
-    assert_eq!(input_val_from_bytes(&mut heap, &good, 0), Ok(Value::of_int(5)));
+    assert_eq!(input_val_from_bytes(&mut heap, &good, 0, None), Ok(Value::of_int(5)));
     let fail = |msg: &str| Err(Fail::Failure(msg.into()));
-    assert_eq!(input_val_from_bytes(&mut heap, b"not marshalled data", 0), fail("input_val_from_string: bad object"));
-    assert_eq!(input_val_from_bytes(&mut heap, &good[..good.len() - 1], 0), fail("input_val_from_string: bad length"));
-    assert_eq!(input_val_from_bytes(&mut heap, &good[..3], 0), fail("input_value: invalid read"));
+    assert_eq!(input_val_from_bytes(&mut heap, b"not marshalled data", 0, None), fail("input_val_from_string: bad object"));
+    assert_eq!(input_val_from_bytes(&mut heap, &good[..good.len() - 1], 0, None), fail("input_val_from_string: bad length"));
+    assert_eq!(input_val_from_bytes(&mut heap, &good[..3], 0, None), fail("input_value: invalid read"));
     // A header announcing more data than there is in a block's fields
     let mut lying = good.clone();
     let n = lying.len() - 1;
     lying[n] = 0x80 + (7 << 4); // a block of 7 fields, with nothing after
-    assert_eq!(input_val_from_bytes(&mut heap, &lying, 0), fail("input_value: invalid read"));
+    assert_eq!(input_val_from_bytes(&mut heap, &lying, 0, None), fail("input_value: invalid read"));
 }

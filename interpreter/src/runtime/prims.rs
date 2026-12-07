@@ -38,14 +38,14 @@ const COMPARE: &[(&str, Prim)] = &[
 // -- Marshalling to and from strings ----------------------------------------------
 
 fn output_value_to_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let flags = r#extern::Flags::of_list(&rt.heap, a[1]);
+    let flags = r#extern::Flags::of_list(rt, a[1]);
     let s = r#extern::output_value_to_bytes(&rt.heap, a[0], flags)?;
     string(rt, &s)
 }
 
 fn input_value_from_bytes(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let s = rt.bytes_of(a[0]);
-    intern::input_val_from_bytes(&mut rt.heap, &s, a[1].int() as usize)
+    intern::input_val_from_bytes(&mut rt.heap, &s, a[1].int() as usize, Some(&mut rt.interned))
 }
 
 /// caml_marshal_data_size(buff, ofs): the size of the data after the 16

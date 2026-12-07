@@ -662,15 +662,6 @@ pub struct ConstructMatcher {
     pub whole: Option<Matcher>,
 }
 
-impl ConstructMatcher {
-    pub(crate) fn record(&self) -> Option<&[FieldMatcher]> {
-        match &self.whole {
-            Some(Matcher::Record(r)) => Some(&r.fields),
-            _ => None,
-        }
-    }
-}
-
 pub struct RecordPattern {
     pub fields: Vec<FieldMatcher>,
     pub names: Vec<Name>,

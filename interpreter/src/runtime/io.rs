@@ -502,13 +502,13 @@ fn input_value(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     if rt.io.really_getblock(ch, &mut data)? < data.len() {
         return failwith("input_value: truncated object");
     }
-    intern::intern(&mut rt.heap, &data, &h, "input_value")
+    intern::intern(&mut rt.heap, &data, &h, "input_value", Some(&mut rt.interned))
 }
 
 /// caml_output_value(chan, v, flags)
 fn output_value(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let ch = chan(rt, a[0]);
-    let flags = Flags::of_list(&rt.heap, a[2]);
+    let flags = Flags::of_list(rt, a[2]);
     let (header, data) = r#extern::extern_value(&rt.heap, a[1], flags)?;
     rt.io.really_putblock(ch, &header)?;
     rt.io.really_putblock(ch, &data)?;

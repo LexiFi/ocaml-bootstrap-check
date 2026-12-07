@@ -10,6 +10,7 @@ use crate::env::*;
 use crate::interp::*;
 use crate::modules::Module;
 use crate::runtime::fail::{Fail, Res};
+use crate::runtime::Runtime;
 use crate::runtime::mlvalues::{Value, tag};
 use crate::translprim::Special;
 
@@ -529,7 +530,7 @@ impl Interp {
                 if !c.extension {
                     fatal(format!("{} is not an extension constructor", show(name)))
                 }
-                Ok(self.by_name_values(&c).1)
+                Ok(self.constructor_name(&c).1)
             }
             Code::AtomicLoc(x) => {
                 let (name, env, code) = &**x;
@@ -921,7 +922,7 @@ impl Interp {
     }
 
     /// For a constructor with an argument: builds its value, once the
-    /// constructor is resolved. (x is not unboxed: see run_construct)
+    /// constructor is resolved (see Runtime::constructor_name).
     fn build_construct(&mut self, cc: &ConstructCode, x: &Constructor, f: usize) -> Res<Value> {
         if x.arity == 0 {
             fatal_at(
@@ -930,36 +931,37 @@ impl Interp {
             );
         }
         let arg = cc.arg.as_ref().unwrap();
-        if x.by_name {
-            // [name; arg]: one argument, whatever the arity (see env.rs,
-            // Constructor)
-            let a = match (arg, &x.record) {
-                (ConstructArg::Record(r), Some(record)) => self.build_record(&r.build, f, record, 0, None)?,
-                _ => self.run_whole(arg, f)?,
+        if let Some(t) = Runtime::predefined_constructor(&x.name)
+            && &*x.name == b"::"
+        {
+            // [hd; tl], as the lists of OCaml (evaluated right to left)
+            let fields = match arg {
+                ConstructArg::Tuple(t) if t.codes.len() == 2 => {
+                    let tl = self.run(&t.codes[1], f)?;
+                    [self.run(&t.codes[0], f)?, tl]
+                }
+                _ => {
+                    let a = self.run_whole(arg, f)?;
+                    [self.field(a, 0), self.field(a, 1)]
+                }
             };
-            let name = self.by_name_values(x).0;
-            return Ok(self.make_block(tag::BY_NAME, &[name, a]));
+            return Ok(self.make_block(t as u8, &fields));
         }
-        // positional: [arg1; ...; argn] with its tag
-        if let Some(record) = &x.record {
-            let ConstructArg::Record(r) = arg else { fatal(format!("constructor {} expects a record", show(&x.name))) };
-            return self.build_record(&r.build, f, record, x.tag as u8, None);
-        }
-        let mut args = vec![Value::UNIT; x.arity as usize];
-        if x.arity == 1 {
-            args[0] = self.run_whole(arg, f)?;
-        } else {
-            let ConstructArg::Tuple(t) = arg else {
-                fatal(format!("constructor {} expects {} arguments", show(&x.name), x.arity))
-            };
-            if t.codes.len() != x.arity as usize {
-                fatal(format!("constructor {} expects {} arguments", show(&x.name), x.arity));
-            }
-            for i in (0..x.arity as usize).rev() {
-                args[i] = self.run(&t.codes[i], f)?;
+        // one argument: the argument, the tuple of the arguments, or the
+        // inline record
+        let a = match (arg, &x.record) {
+            (ConstructArg::Record(r), Some(record)) => self.build_record(&r.build, f, record, 0, None)?,
+            _ => self.run_whole(arg, f)?,
+        };
+        match Runtime::predefined_constructor(&x.name) {
+            // [arg], as Some
+            Some(t) => Ok(self.make_block(t as u8, &[a])),
+            // [name; arg]
+            None => {
+                let name = self.constructor_name(x).0;
+                Ok(self.make_block(tag::BY_NAME, &[name, a]))
             }
         }
-        Ok(self.make_block(x.tag as u8, &args))
     }
 
     /// The value of the argument of a constructor, as written.
@@ -989,7 +991,7 @@ impl Interp {
                 format!("constructor {} used without its argument (wrong constructor of that name?)", show(&x.name)),
             );
         }
-        let v = if x.by_name { self.by_name_values(x).1 } else { Value::of_int(x.tag) };
+        let v = self.constructor_name(x).1;
         if cc.shared.unknown() {
             cc.shared.set(true, v);
         }
@@ -1000,13 +1002,6 @@ impl Interp {
         let env = self.get_env(f, cc.env);
         let x = self.names.node_constructor(&cc.resolved, &env, cc.where_.as_ref());
         let Some(arg) = &cc.arg else { return Ok(self.construct_constant(&x, cc)) };
-        if x.unboxed && x.record.is_none() {
-            // the value is the argument
-            return match &cc.tail_arg {
-                Some(code) => self.run(code, f),
-                None => self.run_whole(arg, f),
-            };
-        }
         if let SharedState::Value(v) = cc.shared.get() {
             return Ok(v);
         }
@@ -1014,21 +1009,20 @@ impl Interp {
         if cc.shared.unknown() {
             // (exceptions are not constants: ocamlc allocates them)
             let is_constant = !x.extension
-                && if x.by_name {
-                    let a = self.field(v, 1);
-                    self.static_arg(arg, &x, a)
-                } else if let (ConstructArg::Record(r), Some(record)) = (arg, &x.record) {
-                    self.static_record(&r.build, record, v)
-                } else if x.arity == 1 {
-                    let a = self.field(v, 0);
-                    self.static_arg(arg, &x, a)
-                } else if let ConstructArg::Tuple(t) = arg {
-                    (0..x.arity as usize).all(|i| {
+                && match (Runtime::predefined_constructor(&x.name), arg) {
+                    (Some(_), ConstructArg::Tuple(t)) if &*x.name == b"::" && t.codes.len() == 2 => (0..2).all(|i| {
                         let a = self.field(v, i);
                         self.is_static(&t.statics[i], a)
-                    })
-                } else {
-                    false
+                    }),
+                    (Some(_), _) if &*x.name == b"::" => false,
+                    (Some(_), _) => {
+                        let a = self.field(v, 0);
+                        self.static_arg(arg, &x, a)
+                    }
+                    (None, _) => {
+                        let a = self.field(v, 1);
+                        self.static_arg(arg, &x, a)
+                    }
                 };
             cc.shared.set(is_constant, v);
         }
@@ -1418,15 +1412,11 @@ impl Interp {
         let no = self.make_block(0, &[Value::FALSE]);
         let labels: [Name; 2] = [b"?legacy_behavior".as_slice().into(), b"".as_slice().into()];
         let ebb = self.apply(fmt_ebb_of_string, &[no, s], Some(&labels))?;
-        // (Fmt_EBB and Format are constructors by name)
-        let fmt = self.field(ebb, if self.tag(ebb) == tag::BY_NAME { 1 } else { 0 });
-        let result = if format.by_name {
-            let name = self.by_name_values(format).0;
-            let args = self.make_block(0, &[fmt, s]);
-            self.make_block(tag::BY_NAME, &[name, args])
-        } else {
-            self.make_block(format.tag as u8, &[fmt, s])
-        };
+        // (Fmt_EBB fmt and Format (fmt, s) are [name; arg])
+        let fmt = self.field(ebb, 1);
+        let name = self.constructor_name(format).0;
+        let args = self.make_block(0, &[fmt, s]);
+        let result = self.make_block(tag::BY_NAME, &[name, args]);
         self.caches.formats.insert(s.0, result);
         Ok(result)
     }
@@ -1552,59 +1542,43 @@ impl Interp {
         if self.is_string(v) && &*c.name == b"Format" && c.arity == 2 {
             v = self.string_to_format(v, &c)?;
         }
-        if c.by_name {
-            // [name; arg] (see build_construct)
-            let (name, _) = self.by_name_values(&c);
-            if !self.has_name(v, name) {
-                return Ok(false);
+        // (see build_construct)
+        let a = match Runtime::predefined_constructor(&c.name) {
+            None => {
+                let (name, constant) = self.constructor_name(&c);
+                if c.arity == 0 {
+                    return Ok(v == constant);
+                }
+                if !self.has_name(v, name) {
+                    return Ok(false);
+                }
+                self.get_field(v, 1)
             }
-            let Some(whole) = m.whole.as_ref().filter(|_| m.has_arg) else { return Ok(true) };
-            let a = self.get_field(v, 1);
-            return match whole {
-                Matcher::Record(r) => self.match_record_pattern(r, a, f, env),
-                w => self.matches(w, a, f, env),
-            };
-        }
-        // positional: [arg1; ...; argn] with its tag
-        if c.unboxed {
-            if let (Some(record), Some(fields)) = (&c.record, m.record()) {
-                return self.match_record(fields, v, f, env, record);
+            Some(t) => {
+                if c.arity == 0 {
+                    return Ok(v == Value::of_int(t));
+                }
+                if !self.is_block(v) || self.tag(v) as i64 != t {
+                    return Ok(false);
+                }
+                if &*c.name == b"::" {
+                    let (hd, tl) = (self.get_field(v, 0), self.get_field(v, 1));
+                    match m.whole.as_ref().filter(|_| m.has_arg) {
+                        Some(Matcher::Tuple(items)) if items.len() == 2 => {
+                            return Ok(self.matches(&items[0], hd, f, env)? && self.matches(&items[1], tl, f, env)?);
+                        }
+                        _ => self.make_block(0, &[hd, tl]),
+                    }
+                } else {
+                    self.get_field(v, 0)
+                }
             }
-            return match &m.whole {
-                Some(w) => self.matches(w, v, f, env),
-                None => Ok(true),
-            };
-        }
-        if c.arity == 0 {
-            return Ok(v.is_int() && v.int() == c.tag);
-        }
-        if !self.is_block(v) || self.tag(v) as i64 != c.tag {
-            return Ok(false);
-        }
-        let Some(whole) = m.whole.as_ref().filter(|_| m.has_arg) else { return Ok(true) };
-        if let Some(record) = &c.record {
-            return match m.record() {
-                Some(fields) => self.match_record(fields, v, f, env, record),
-                // C r: r is the block itself
-                None => self.matches(whole, v, f, env),
-            };
-        }
-        if c.arity == 1 {
-            let x = self.get_field(v, 0);
-            return self.matches(whole, x, f, env);
-        }
-        let items = match whole {
-            Matcher::Any => return Ok(true), // C _ for any number of args
-            Matcher::Tuple(items) if items.len() == c.arity as usize => items,
-            _ => fatal(format!("constructor {} expects {} arguments", show(&c.name), c.arity)),
         };
-        for (i, item) in items.iter().enumerate() {
-            let x = self.get_field(v, i);
-            if !self.matches(item, x, f, env)? {
-                return Ok(false);
-            }
+        match m.whole.as_ref().filter(|_| m.has_arg) {
+            None => Ok(true),
+            Some(Matcher::Record(r)) => self.match_record_pattern(r, a, f, env),
+            Some(w) => self.matches(w, a, f, env),
         }
-        Ok(true)
     }
 }
 

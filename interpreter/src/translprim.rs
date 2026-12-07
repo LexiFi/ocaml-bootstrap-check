@@ -220,8 +220,8 @@ fn translated(name: &[u8]) -> Option<(usize, Impl)> {
         b"%greaterthan" => (2, Runtime("caml_greaterthan")),
         b"%greaterequal" => (2, Runtime("caml_greaterequal")),
         b"%compare" => (2, Runtime("caml_compare")),
-        b"%eq" => (2, Here(|i, a| Ok(Value::of_bool(i.physically_equal(a[0], a[1]))))),
-        b"%noteq" => (2, Here(|i, a| Ok(Value::of_bool(!i.physically_equal(a[0], a[1]))))),
+        b"%eq" => (2, Here(|_, a| Ok(Value::of_bool(a[0] == a[1])))),
+        b"%noteq" => (2, Here(|_, a| Ok(Value::of_bool(a[0] != a[1])))),
         // Booleans
         b"%boolnot" => (1, Here(|_, a| Ok(Value::of_bool(a[0] == Value::FALSE)))),
         b"%sequand" => (2, Here(|_, a| Ok(Value::of_bool(a[0] != Value::FALSE && a[1] != Value::FALSE)))),
@@ -347,7 +347,9 @@ fn translated(name: &[u8]) -> Option<(usize, Impl)> {
         b"%int_size" => (1, Here(|_, _| of_int(63))),
         b"%max_wosize" => (1, Here(|_, _| of_int((1 << 54) - 1))),
         b"%big_endian" | b"%ostype_win32" | b"%ostype_cygwin" => (1, Here(|_, _| of_int(0))),
-        b"%ostype_unix" | b"%backend_type" => (1, Here(|_, _| of_int(1))),
+        b"%ostype_unix" => (1, Here(|_, _| of_int(1))),
+        // (Sys.backend_type: Bytecode, a constructor by name)
+        b"%backend_type" => (1, Here(|it, _| Ok(it.rt.constant("Bytecode")))),
         // Misc
         b"%identity" | b"%opaque" => (1, Here(|_, a| Ok(a[0]))),
         b"%ignore" => (1, Here(|_, _| Ok(Value::UNIT))),

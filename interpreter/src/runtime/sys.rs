@@ -27,14 +27,25 @@ fn os(p: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(p))
 }
 
-/// caml_sys_open(path, flags, perm). The flags, in the order of
-/// Stdlib.open_flag: rdonly, wronly, append, creat, trunc, excl, binary,
-/// text, nonblock.
+/// The constructors of Stdlib.open_flag, in the order of the declaration.
+const OPEN_FLAGS: &[&str] = &[
+    "Open_rdonly",
+    "Open_wronly",
+    "Open_append",
+    "Open_creat",
+    "Open_trunc",
+    "Open_excl",
+    "Open_binary",
+    "Open_text",
+    "Open_nonblock",
+];
+
+/// caml_sys_open(path, flags, perm).
 fn sys_open(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let p = path(rt, a[0])?;
     let mut flags = [false; 9];
     for f in rt.list_elements(a[1]) {
-        flags[f.int() as usize] = true;
+        flags[rt.constant_index(f, OPEN_FLAGS)] = true;
     }
     let [_rdonly, wronly, append, creat, trunc, excl, _binary, _text, nonblock] = flags;
     let mode = a[2].int() as u32;

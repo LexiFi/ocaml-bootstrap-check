@@ -34,9 +34,9 @@ impl Value {
 
 /// The tags of blocks with a meaning for the runtime.
 pub mod tag {
-    /// The constructors of variant types (but a few, see
-    /// env.rs, Constructor), represented by their names: [name; arg1; ...;
-    /// argn], or [name] without arguments. Not a tag of OCaml's runtime.
+    /// Constructors, represented by their names (see
+    /// Runtime::constructor_name): [name; arg], or [name] without argument.
+    /// Not a tag of OCaml's runtime.
     pub const BY_NAME: u8 = 243;
     /// The labels of records (the interpreter's representation, see
     /// Runtime::descriptor): a block of strings, in order. Not a tag of

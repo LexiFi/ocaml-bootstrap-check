@@ -73,17 +73,18 @@ toplevel, Dynlink, `Condition.wait`, and marshalling bigarrays.
 
 ## The interpreter
 
-It runs the source, without types: what a name refers to is found
-without them (`src/disambiguate.rs`). The constructors of variant types
-are represented by their names, not by tags (`src/env.rs`, `Constructor`):
-a block `[name; arg1; ...; argn]` with a tag of its own, `[name]` for a
-constant one. Building or matching a constructor then needs no type, and
-two constructors of the same name in different types have the same
-values: the disambiguation only has to tell apart constructors with
-different representations. The predefined types, the types of the
-standard library that the runtime reads or makes (`open_flag`, the
-parser engine's...), and exceptions and other extension constructors keep
-OCaml's representation.
+It runs the source, without types: constructors and records are
+represented by name, so that what a name refers to needs no type
+(`src/disambiguate.rs`). A constructor is a block `[name; arg]` with a tag
+of its own (one argument: the tuple of the arguments, if several), and
+`[name]` if constant, whatever its type, exceptions included
+(`Runtime::constructor_name` in `src/runtime/mod.rs`); those named as the
+constructors of the predefined types (`true`, `[]`, `::`, `None`...) are
+as in OCaml. A record is a block of its fields in the order of their
+labels, then a descriptor of the labels (`Runtime::descriptor`). The
+runtime's functions that read or make constructors or records (the parser
+engine, `open_flag`, `Marshal`'s flags...) find them by name, and
+`input_value` takes the shared names and descriptors for those it reads.
 
 | File | |
 |---|---|

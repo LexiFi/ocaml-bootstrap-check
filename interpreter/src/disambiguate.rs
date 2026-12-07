@@ -4,23 +4,14 @@
 //! record field is used, and may use it to pick a constructor or field that
 //! is not the one in scope (type-directed disambiguation, warning 40: the
 //! compiler's own sources rely on it). The interpreter has no types, and
-//! needs none: constructors and records are represented by name (see
-//! env.rs, Constructor and RecordType), so that which of the constructors
-//! of a name is meant does not matter, as long as it has the same
-//! representation (same_representation: by name, and constant or not). A
-//! wrong choice would give a wrong value: the bootstrap, which compares
-//! the result with OCaml's own, would show it.
-//!
-//! Constructors (`constructor`, `resolve_constructor`), in order:
-//!
-//!   1. The constructor in scope, if it fits: it has arguments or not as
-//!      written (written_arity), and it is an exception in exception cases
-//!      (the parser marks them).
-//!   2. An exception hidden by a type declared after it (the Exception
-//!      namespace).
-//!   3. Among all the constructors of that name that fit, any, if they have
-//!      the same representation.
-//!   4. The constructor in scope anyway.
+//! needs none: a constructor is represented by its name (and whether it is
+//! constant), whatever its type (see Runtime::constructor_name), and a
+//! record by its labels (Runtime::descriptor). So which of the constructors
+//! of a name is meant does not matter: the one in scope, else any declared
+//! (`constructor`, `resolve_constructor`), with arguments or not as written
+//! (written_arity); an exception in the exception cases of a match (the
+//! parser marks them). It only gives the inline record type of a
+//! constructor, and whether it is an exception (which ocamlc allocates).
 //!
 //! node_constructor resolves the constructor of a node of the syntax tree,
 //! with a cache (the resolution is the same in the same environment): this
@@ -69,30 +60,6 @@ impl Disambiguation {
     }
 }
 
-/// The last of the items, if they are all the same by `same` (then which
-/// one is meant does not matter).
-fn unique<'a, T>(items: impl IntoIterator<Item = &'a T>, same: impl Fn(&T, &T) -> bool) -> Option<&'a T> {
-    let mut last: Option<&T> = None;
-    for x in items {
-        if last.is_some_and(|l| !same(l, x)) {
-            return None;
-        }
-        last = Some(x);
-    }
-    last
-}
-
-/// Do the constructors have the same representation? Constructors by name
-/// do if both are constant or neither is (their value is [name] or [name;
-/// arg], see env.rs, Constructor); others if they have the same tag and
-/// arity.
-pub fn same_representation(a: &Constructor, b: &Constructor) -> bool {
-    if a.by_name || b.by_name {
-        return a.by_name && b.by_name && (a.arity == 0) == (b.arity == 0);
-    }
-    a.arity == b.arity && a.unboxed == b.unboxed && a.tag == b.tag
-}
-
 // -- Constructors ----------------------------------------------------------------------
 
 /// The number of arguments a constructor is written with: 0, n for a
@@ -118,19 +85,14 @@ pub fn written_pattern_arity(arg: Option<&Pat>) -> i64 {
 }
 
 /// Can the constructor x be used with `arity` arguments (as written; see
-/// written_arity), in an exception case if `exception`?
+/// written_arity), in an exception case if `exception`: is it constant if
+/// written without arguments, and not otherwise?
 fn fits(x: &Constructor, arity: i64, exception: bool) -> bool {
     if exception && !x.extension {
         return false;
     }
-    if arity == ARITY_UNKNOWN {
-        return true;
-    }
-    if arity == 0 || x.arity == 0 {
-        return arity == x.arity;
-    }
-    // (a constructor with one argument may be given a tuple)
-    x.arity == arity || arity == -1 || x.arity == 1
+    // (the representation depends on that only: see Runtime::constructor_name)
+    arity == ARITY_UNKNOWN || (arity == 0) == (x.arity == 0)
 }
 
 impl Disambiguation {
@@ -157,16 +119,10 @@ impl Disambiguation {
         }
         let declared = self.declared.borrow();
         let all = declared.constructors_named(short_name(name));
-        if let Some(x) = unique(all.iter().filter(|x| fits(x, arity, exception)), |a, b| same_representation(a, b)) {
+        if let Some(x) = all.iter().rev().find(|x| fits(x, arity, exception)) {
             return Ok(x.clone());
         }
-        if let Some(c) = c {
-            return Ok(c);
-        }
-        match all.last() {
-            None => Err(format!("Unbound constructor {}", show(name))),
-            Some(_) => Err(format!("ambiguous constructor {} (out of scope, {} candidates)", show(name), all.len())),
-        }
+        c.ok_or_else(|| format!("Unbound constructor {}", show(name)))
     }
 
     /// The constructor `name` used with `arity` arguments (as written, or
@@ -236,6 +192,19 @@ impl Disambiguation {
         *r.last.borrow_mut() = Some((env.clone(), generation, result.clone()));
         result
     }
+}
+
+/// The last of the items, if they are all the same by `same` (then which
+/// one is meant does not matter).
+fn unique<'a, T>(items: impl IntoIterator<Item = &'a T>, same: impl Fn(&T, &T) -> bool) -> Option<&'a T> {
+    let mut last: Option<&T> = None;
+    for x in items {
+        if last.is_some_and(|l| !same(l, x)) {
+            return None;
+        }
+        last = Some(x);
+    }
+    last
 }
 
 // -- Record fields ---------------------------------------------------------------------

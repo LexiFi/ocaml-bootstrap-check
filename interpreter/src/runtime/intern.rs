@@ -6,6 +6,7 @@
 //! read (refresh an object's identifier, shift an infix pointer, check a
 //! closure).
 
+use crate::runtime::Interned;
 use crate::runtime::alloc::Heap;
 use crate::runtime::custom::CustomOps;
 use crate::runtime::r#extern::*;
@@ -150,6 +151,9 @@ enum Op {
     Shift { dest: Dest, ofs: u64 },
     /// Check that the closure is well formed
     CheckClosure(Value),
+    /// Take the shared constructor or descriptor (see Interned) for the
+    /// block v at `dest`, the object `index` of the table
+    Intern { dest: Dest, v: Value, index: Option<usize> },
 }
 
 struct State<'a, 'h> {
@@ -161,6 +165,8 @@ struct State<'a, 'h> {
     obj_table: Option<Vec<Value>>,
     num_objects: u64,
     root: Value,
+    /// the shared values, to take for those read (see Op::Intern)
+    interned: Option<&'h mut Interned>,
 }
 
 impl State<'_, '_> {
@@ -222,6 +228,18 @@ impl State<'_, '_> {
                     self.set(dest, Value(v.0 + ofs));
                     continue;
                 }
+                Op::Intern { dest, v, index } => {
+                    let (dest, v, index) = (*dest, *v, *index);
+                    stack.pop();
+                    let w = self.interned_value(v);
+                    if w != v {
+                        self.set(dest, w);
+                        if let (Some(i), Some(table)) = (index, &mut self.obj_table) {
+                            table[i] = w;
+                        }
+                    }
+                    continue;
+                }
                 Op::CheckClosure(v) => {
                     let v = *v;
                     stack.pop();
@@ -251,7 +269,7 @@ impl State<'_, '_> {
                 if code >= PREFIX_SMALL_BLOCK {
                     let tag = code & 0xF;
                     let size = ((code >> 4) & 0x7) as u64;
-                    v = self.read_block(&mut stack, tag, size)?;
+                    v = self.read_block(&mut stack, tag, size, dest)?;
                 } else {
                     v = Value::of_int((code & 0x3F) as i64);
                 }
@@ -285,7 +303,7 @@ impl State<'_, '_> {
                         if tag >= tag::NO_SCAN || tag == tag::INFIX || tag == tag::CONT {
                             return self.fail(if code == CODE_BLOCK32 { "invalid block32" } else { "invalid block64" });
                         }
-                        v = self.read_block(&mut stack, tag, header::wosize(hd))?;
+                        v = self.read_block(&mut stack, tag, header::wosize(hd), dest)?;
                     }
                     CODE_STRING8 => {
                         let len = self.r.read8u()? as u64;
@@ -364,9 +382,38 @@ impl State<'_, '_> {
         Ok(())
     }
 
+    /// The shared value (see Interned) for v, a constructor by name or a
+    /// descriptor (once read): the constant constructor of its name, the
+    /// constructor with the name shared, or the descriptor of its labels; v
+    /// itself (then shared) if it is the first.
+    fn interned_value(&mut self, v: Value) -> Value {
+        let Some(interned) = self.interned.as_deref_mut() else { return v };
+        let heap = &mut *self.heap;
+        if heap.tag(v) == tag::LABELS {
+            let labels: Vec<Vec<u8>> = (0..heap.wosize(v)).map(|i| heap.bytes(heap.field(v, i)).to_vec()).collect();
+            return *interned.descriptors.entry(labels).or_insert(v);
+        }
+        let s = heap.field(v, 0);
+        let constant = heap.wosize(v) == 1;
+        let (s, c) = match interned.names.get(heap.bytes(s)) {
+            Some(&x) => x,
+            None => {
+                let c = if constant { v } else { heap.alloc(1, tag::BY_NAME) };
+                heap.set_field(c, 0, s);
+                interned.names.insert(heap.bytes(s).to_vec(), (s, c));
+                (s, c)
+            }
+        };
+        if constant {
+            return c;
+        }
+        heap.set_field(v, 0, s);
+        v
+    }
+
     /// A block of `size` fields: allocated, recorded, and its fields to be
-    /// read (pushed on the stack).
-    fn read_block(&mut self, stack: &mut Vec<Op>, tag: u8, size: u64) -> Res<Value> {
+    /// read (pushed on the stack), into `dest`.
+    fn read_block(&mut self, stack: &mut Vec<Op>, tag: u8, size: u64, dest: Dest) -> Res<Value> {
         if size == 0 {
             if tag >= tag::FORCING {
                 return self.fail("bad atom tag");
@@ -380,6 +427,11 @@ impl State<'_, '_> {
         let size = size as usize;
         let v = self.heap.alloc(size, tag);
         self.record_obj(v)?;
+        if self.interned.is_some() && (tag == tag::BY_NAME || tag == tag::LABELS) {
+            // (after its fields)
+            let index = self.obj_table.as_ref().map(|t| t.len() - 1);
+            stack.push(Op::Intern { dest, v, index });
+        }
         match tag {
             tag::CLOSURE => {
                 // Check the closure once read; code pointers are allowed
@@ -495,7 +547,13 @@ fn well_formed_closure(heap: &Heap, v: Value) -> bool {
 
 /// Reads the marshalled data `data`, whose header was `h` (the end of
 /// caml_input_val and of caml_input_val_from_bytes).
-pub fn intern(heap: &mut Heap, data: &[u8], h: &MarshalHeader, fun_name: &str) -> Res<Value> {
+pub fn intern(
+    heap: &mut Heap,
+    data: &[u8],
+    h: &MarshalHeader,
+    fun_name: &str,
+    interned: Option<&mut Interned>,
+) -> Res<Value> {
     if h.compressed {
         return failwith2(fun_name, "compressed object, cannot decompress");
     }
@@ -506,14 +564,14 @@ pub fn intern(heap: &mut Heap, data: &[u8], h: &MarshalHeader, fun_name: &str) -
         None
     };
     let mut s =
-        State { heap, r: Reader::new(data), fun_name, obj_table, num_objects: h.num_objects, root: Value::UNIT };
+        State { heap, r: Reader::new(data), fun_name, obj_table, num_objects: h.num_objects, root: Value::UNIT, interned };
     s.intern_rec()?;
     Ok(s.root)
 }
 
 /// Marshal.from_bytes (caml_input_val_from_bytes): the value marshalled in
-/// `s` from `ofs`.
-pub fn input_val_from_bytes(heap: &mut Heap, s: &[u8], ofs: usize) -> Res<Value> {
+/// `s` from `ofs` (taking the shared values of `interned`, if given).
+pub fn input_val_from_bytes(heap: &mut Heap, s: &[u8], ofs: usize, interned: Option<&mut Interned>) -> Res<Value> {
     let fun_name = "input_val_from_string";
     if ofs > s.len() {
         return failwith(format!("{fun_name}: bad length"));
@@ -525,7 +583,7 @@ pub fn input_val_from_bytes(heap: &mut Heap, s: &[u8], ofs: usize) -> Res<Value>
         return failwith(format!("{fun_name}: bad length"));
     };
     let data = &s[ofs + h.header_len..ofs + total_len as usize];
-    intern(heap, data, &h, fun_name)
+    intern(heap, data, &h, fun_name, interned)
 }
 
 /// The size of the marshalled data at `ofs` in `s`: header and data.

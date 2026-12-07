@@ -193,9 +193,6 @@ pub struct Interp {
     /// The record types of descriptors (see record_type_of), by the
     /// address of the descriptor
     pub record_types: HashMap<u64, Rc<RecordType>>,
-    /// The constructors by name (see env.rs, Constructor): by name, the
-    /// string of the name and the value of the constant constructor
-    pub by_name: HashMap<Name, (Value, Value)>,
     /// CamlinternalLazy.force_lazy_block and
     /// CamlinternalFormat.fmt_ebb_of_string, once loaded
     pub force_lazy_block: Option<Value>,
@@ -237,12 +234,8 @@ impl Interp {
         // constructors (see env.rs, Constructor): the string of each name,
         // and its value if constant
         let mut predefined = [(Value::UNIT, Value::UNIT); N_PREDEFINED];
-        let mut by_name = HashMap::new();
         for (i, (name, _)) in PREDEFINED.iter().enumerate() {
-            let s = rt.string(name.as_bytes());
-            let constant = rt.block(tag::BY_NAME, &[s]);
-            predefined[i] = (s, constant);
-            by_name.insert(Name::from(name.as_bytes()), (s, constant));
+            predefined[i] = rt.constructor_name(name.as_bytes());
         }
         let missing = sentinel(&mut rt);
         let tail_call = sentinel(&mut rt);
@@ -261,7 +254,6 @@ impl Interp {
             tail: Tail { code: None, closure: Value::UNIT, args: Vec::new() },
             stack_limit: 0,
             record_types: HashMap::new(),
-            by_name,
             force_lazy_block: None,
             fmt_ebb_of_string: None,
             caches: NodeCaches::default(),
@@ -350,44 +342,21 @@ impl Interp {
         self.rt.string(s)
     }
 
-    /// A constructor by name: the string of its name, and its value if it
-    /// is constant (one per name).
-    pub fn by_name_values(&mut self, c: &Constructor) -> (Value, Value) {
+    /// The string of the name of a constructor, and its value if constant
+    /// (Runtime::constructor_name).
+    pub fn constructor_name(&mut self, c: &Constructor) -> (Value, Value) {
         if let Some(v) = c.by_name_values.get() {
             return v;
         }
-        let v = match self.by_name.get(&c.name) {
-            Some(&v) => v,
-            None => {
-                let s = self.rt.string(&c.name);
-                let constant = self.rt.block(tag::BY_NAME, &[s]);
-                self.by_name.insert(c.name.clone(), (s, constant));
-                (s, constant)
-            }
-        };
+        let v = self.rt.constructor_name(&c.name);
         c.by_name_values.set(Some(v));
         v
     }
 
-    /// Is v a constructor by name, of the name `name` (a string)? Values
-    /// read by input_value have their own copies of the names.
+    /// Is v a constructor by name, of the name `name` (the shared string:
+    /// input_value takes it too)?
     pub fn has_name(&self, v: Value, name: Value) -> bool {
-        if !v.is_block() || self.rt.heap.tag(v) != tag::BY_NAME {
-            return false;
-        }
-        let n = self.rt.heap.field(v, 0);
-        n == name || self.rt.heap.bytes(n) == self.rt.heap.bytes(name)
-    }
-
-    /// Physical equality (==), with the constant constructors by name read
-    /// by input_value equal to those made here (as integers would be).
-    pub fn physically_equal(&self, a: Value, b: Value) -> bool {
-        if a == b {
-            return true;
-        }
-        let heap = &self.rt.heap;
-        let constant = |v: Value| v.is_block() && heap.tag(v) == tag::BY_NAME && heap.wosize(v) == 1;
-        constant(a) && constant(b) && heap.bytes(heap.field(a, 0)) == heap.bytes(heap.field(b, 0))
+        v.is_block() && self.rt.heap.tag(v) == tag::BY_NAME && self.rt.heap.field(v, 0) == name
     }
 
     /// The record type of a record, from its descriptor (see Runtime::descriptor): the

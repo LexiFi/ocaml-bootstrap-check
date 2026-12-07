@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use crate::runtime::alloc::Heap;
 use crate::runtime::fail::{Fail, Res, failwith, invalid_argument};
+use crate::runtime::Runtime;
 use crate::runtime::mlvalues::{Value, closinfo, header, tag};
 
 // The codes of the format (runtime/caml/intext.h)
@@ -56,11 +57,13 @@ pub struct Flags {
 
 impl Flags {
     /// The flags of an OCaml list of constant constructors
-    /// (caml_convert_flag_list).
-    pub fn of_list(heap: &Heap, mut l: Value) -> Flags {
+    /// (caml_convert_flag_list), of Marshal.extern_flags (or of
+    /// Compression.extern_flags, the same with Compression).
+    pub fn of_list(rt: &Runtime, mut l: Value) -> Flags {
+        const NAMES: &[&str] = &["No_sharing", "Closures", "Compat_32", "Compression"];
         let mut flags = Flags::default();
         while l.is_block() {
-            match heap.field(l, 0).int() {
+            match rt.constant_index(rt.heap.field(l, 0), NAMES) {
                 0 => flags.no_sharing = true,
                 1 => flags.closures = true,
                 2 => flags.compat_32 = true,
@@ -68,7 +71,7 @@ impl Flags {
                 // bootstrap's)
                 _ => {}
             }
-            l = heap.field(l, 1);
+            l = rt.heap.field(l, 1);
         }
         flags
     }

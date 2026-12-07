@@ -85,7 +85,10 @@ mod env {
 
 const ERRCODE: i64 = 256;
 
-/// The commands (parser_input)
+/// The commands (parser_input), in the order of the declaration (their
+/// indices below)
+const INPUTS: &[&str] =
+    &["Start", "Token_read", "Stacks_grown_1", "Stacks_grown_2", "Semantic_action_computed", "Error_detected"];
 const START: i64 = 0;
 const TOKEN_READ: i64 = 1;
 const STACKS_GROWN_1: i64 = 2;
@@ -93,7 +96,15 @@ const STACKS_GROWN_2: i64 = 3;
 const SEMANTIC_ACTION_COMPUTED: i64 = 4;
 const ERROR_DETECTED: i64 = 5;
 
-/// The results (parser_output)
+/// The results (parser_output, as INPUTS)
+const OUTPUTS: &[&str] = &[
+    "Read_token",
+    "Raise_parse_error",
+    "Grow_stacks_1",
+    "Grow_stacks_2",
+    "Compute_semantic_action",
+    "Call_error_function",
+];
 const READ_TOKEN: i64 = 0;
 const RAISE_PARSE_ERROR: i64 = 1;
 const GROW_STACKS_1: i64 = 2;
@@ -167,7 +178,7 @@ impl Parser<'_> {
         self.set(env::SP, Value::of_int(self.sp));
         self.set(env::STATE, Value::of_int(self.state));
         self.set(env::ERRFLAG, Value::of_int(self.errflag));
-        Value::of_int(result)
+        self.rt.constant(OUTPUTS[result as usize])
     }
 
     /// RESTORE
@@ -293,14 +304,14 @@ impl Parser<'_> {
                             }
                             if self.sp <= self.get_int(env::STACKBASE) {
                                 // The OCaml code raises Parse_error
-                                return Ok(Value::of_int(RAISE_PARSE_ERROR));
+                                return Ok(self.rt.constant(OUTPUTS[RAISE_PARSE_ERROR as usize]));
                             }
                             self.sp -= 1;
                         }
                         Label::ShiftRecover
                     } else {
                         if self.get_int(env::CURR_CHAR) == 0 {
-                            return Ok(Value::of_int(RAISE_PARSE_ERROR));
+                            return Ok(self.rt.constant(OUTPUTS[RAISE_PARSE_ERROR as usize]));
                         }
                         self.set(env::CURR_CHAR, Value::of_int(-1));
                         Label::Loop
@@ -367,7 +378,8 @@ fn parse_engine(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let tp = rt.label_positions(a[0], TABLES);
     let ep = rt.label_positions(a[1], ENV);
     let mut p = Parser { rt, tables: a[0], env: a[1], tp, ep, state: 0, sp: 0, errflag: 0 };
-    p.run(a[2].int(), a[3])
+    let cmd = p.rt.constant_index(a[2], INPUTS) as i64;
+    p.run(cmd, a[3])
 }
 
 pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[("caml_parse_engine", parse_engine)]];

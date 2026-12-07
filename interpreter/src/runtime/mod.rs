@@ -87,11 +87,23 @@ pub struct Runtime {
     pub hashtbl_randomized: bool,
     /// Domain.DLS: the domain-local state
     pub dls_root: Value,
-    /// The descriptors of records, by their labels (see descriptor)
-    pub descriptors: HashMap<Vec<Vec<u8>>, Value>,
+    /// The names of constructors and the descriptors of records
+    pub interned: Interned,
     /// The positions of given labels (by the address of the array of
     /// labels) in records of a descriptor (by its address)
     label_positions: HashMap<(u64, usize), std::rc::Rc<[usize]>>,
+}
+
+/// The values shared by all the constructors of a name and all the records
+/// of a set of labels (one each): those made here, and those read by
+/// input_value (intern.rs), which takes them instead of its copies.
+#[derive(Default)]
+pub struct Interned {
+    /// By name, the string of the name and the value of the constant
+    /// constructor (see Runtime::constructor_name)
+    pub names: HashMap<Vec<u8>, (Value, Value)>,
+    /// By labels, the descriptor (see Runtime::descriptor)
+    pub descriptors: HashMap<Vec<Vec<u8>>, Value>,
 }
 
 impl Runtime {
@@ -105,11 +117,62 @@ impl Runtime {
             named_values: HashMap::new(),
             hashtbl_randomized: false,
             dls_root: Value::UNIT,
-            descriptors: HashMap::new(),
+            interned: Interned::default(),
             label_positions: HashMap::new(),
         };
         rt.main_argv = rt.string_array(argv);
         rt
+    }
+
+    // -- Constructors ----------------------------------------------------------
+
+    /// The interpreter represents constructors by name, whatever their type:
+    /// a constant one is [name] (one block per name), the others [name;
+    /// arg], with one argument (the tuple of the arguments, if several),
+    /// with tag::BY_NAME. But those named as the constructors of the
+    /// predefined types have their representation in OCaml (`false`,
+    /// `()`, `[]`, `None`: 0; `true`: 1; `x :: l`: [x; l]; `Some x`: [x]),
+    /// whatever their type too: their value, if constant, or the tag of
+    /// their block.
+    pub fn predefined_constructor(name: &[u8]) -> Option<i64> {
+        match name {
+            b"false" | b"()" | b"[]" | b"None" | b"::" | b"Some" => Some(0),
+            b"true" => Some(1),
+            _ => None,
+        }
+    }
+
+    /// The string of the name of a constructor, and its value if constant
+    /// (see predefined_constructor).
+    pub fn constructor_name(&mut self, name: &[u8]) -> (Value, Value) {
+        if let Some(&v) = self.interned.names.get(name) {
+            return v;
+        }
+        let s = self.string(name);
+        let constant = match Runtime::predefined_constructor(name) {
+            Some(k) => Value::of_int(k),
+            None => self.block(tag::BY_NAME, &[s]),
+        };
+        self.interned.names.insert(name.to_vec(), (s, constant));
+        (s, constant)
+    }
+
+    /// The constant constructor `name`.
+    pub fn constant(&mut self, name: &str) -> Value {
+        self.constructor_name(name.as_bytes()).1
+    }
+
+    /// The index in `names` (the constructors of a type, in the order of its
+    /// declaration) of the constant constructor v: for the runtime's
+    /// functions that read them.
+    pub fn constant_index(&self, v: Value, names: &[&str]) -> usize {
+        if v.is_block() && self.heap.tag(v) == tag::BY_NAME {
+            let name = self.heap.bytes(self.heap.field(v, 0));
+            if let Some(i) = names.iter().position(|n| n.as_bytes() == name) {
+                return i;
+            }
+        }
+        crate::interp::fatal(format!("not a constant constructor of {}...", names[0]))
     }
 
     // -- Records -------------------------------------------------------------
@@ -122,12 +185,12 @@ impl Runtime {
     /// v1; ...; vn; desc].) The descriptor of `labels` (sorted).
     pub fn descriptor(&mut self, labels: &[&[u8]]) -> Value {
         let key: Vec<Vec<u8>> = labels.iter().map(|l| l.to_vec()).collect();
-        if let Some(&d) = self.descriptors.get(&key) {
+        if let Some(&d) = self.interned.descriptors.get(&key) {
             return d;
         }
         let strings: Vec<Value> = labels.iter().map(|l| self.string(l)).collect();
         let d = self.block(tag::LABELS, &strings);
-        self.descriptors.insert(key, d);
+        self.interned.descriptors.insert(key, d);
         d
     }
 

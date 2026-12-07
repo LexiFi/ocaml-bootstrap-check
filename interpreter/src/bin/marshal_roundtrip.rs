@@ -20,7 +20,7 @@ fn be32(b: &[u8], at: usize) -> usize {
 /// the marshalled data.
 fn roundtrip(heap: &mut Heap, data: &[u8], ofs: usize) -> Result<usize, String> {
     let size = total_size(data, ofs).map_err(|e| format!("at {ofs}: {e:?}"))?;
-    let v = input_val_from_bytes(heap, data, ofs).map_err(|e| format!("at {ofs}: input: {e:?}"))?;
+    let v = input_val_from_bytes(heap, data, ofs, None).map_err(|e| format!("at {ofs}: input: {e:?}"))?;
     let out = output_value_to_bytes(heap, v, Flags::default()).map_err(|e| format!("at {ofs}: output: {e:?}"))?;
     let orig = &data[ofs..ofs + size];
     if out != orig {
@@ -58,7 +58,7 @@ fn check(path: &str) -> Result<usize, String> {
         let n = sequence(&mut heap, &data, pos_compunit, data.len())?;
         // The code size is field 2 of the compilation unit (cu_codesize),
         // the debugging information follows the code
-        let cu = input_val_from_bytes(&mut heap, &data, pos_compunit).map_err(|e| format!("{e:?}"))?;
+        let cu = input_val_from_bytes(&mut heap, &data, pos_compunit, None).map_err(|e| format!("{e:?}"))?;
         let codesize = heap.field(cu, 2).int() as usize;
         return Ok(n + sequence(&mut heap, &data, 16 + codesize, pos_compunit)?);
     }

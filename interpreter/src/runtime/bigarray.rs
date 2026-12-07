@@ -307,9 +307,30 @@ fn dims_of(rt: &Runtime, v: Value, name: &str) -> Res<Vec<usize>> {
         .collect()
 }
 
+/// The constructors of Bigarray.kind and Bigarray.layout, in the order of
+/// their declarations (that of enum caml_ba_kind, and C, Fortran).
+const KINDS: &[&str] = &[
+    "Float32",
+    "Float64",
+    "Int8_signed",
+    "Int8_unsigned",
+    "Int16_signed",
+    "Int16_unsigned",
+    "Int32",
+    "Int64",
+    "Int",
+    "Nativeint",
+    "Complex32",
+    "Complex64",
+    "Char",
+    "Float16",
+];
+const LAYOUTS: &[&str] = &["C_layout", "Fortran_layout"];
+
 fn ba_create(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
     let dims = dims_of(rt, a[2], "create")?;
-    let flags = a[0].int() as u64 | ((a[1].int() as u64) << 8);
+    let kind = rt.constant_index(a[0], KINDS) as u64;
+    let flags = kind | ((rt.constant_index(a[1], LAYOUTS) as u64) << 8);
     alloc(&mut rt.heap, flags, &dims)
 }
 
