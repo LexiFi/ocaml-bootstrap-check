@@ -237,18 +237,18 @@ impl Disambiguation {
         {
             return false;
         }
-        self.declared.borrow().constructors_named(u.short).iter().any(|y| y.slot.is_none() && has_type(y, hint))
+        self.declared.borrow().constructors_named(u.short).iter().any(|y| !y.extension && has_type(y, hint))
     }
 
     fn fits(&self, u: &Use, x: &Constructor, exact: bool) -> bool {
         match u.hint {
             Some(h) if matches!(**h, Hint::Exception) => {
-                if x.slot.is_none() {
+                if !x.extension {
                     return false;
                 }
             }
             Some(h) => {
-                if x.slot.is_none() {
+                if !x.extension {
                     if !has_type(x, h) {
                         return false;
                     }

@@ -153,7 +153,7 @@ impl Interp {
                 }
                 StrItem::SType(decls) => env = declare_types(&self.names.declared, decls, &env, path),
                 StrItem::SException { decl, alias: None } => {
-                    env = self.declare_extension_constructors(std::slice::from_ref(decl), &env, path)
+                    env = self.declare_extension_constructors(std::slice::from_ref(decl), &env)
                 }
                 StrItem::SException { decl, alias: Some(alias) } => {
                     let c = self.names.constructor(&env, alias, None, ARITY_UNKNOWN, None);
@@ -161,7 +161,7 @@ impl Interp {
                     bind_exception(&mut vars, &decl.name, c);
                     env = new_env(new_vars(vars), Some(env));
                 }
-                StrItem::STypeExtension(decls) => env = self.declare_extension_constructors(decls, &env, path),
+                StrItem::STypeExtension(decls) => env = self.declare_extension_constructors(decls, &env),
                 StrItem::SExternal { name, params, prim } => {
                     let v = self.make_external(prim, params)?;
                     env = env1(key(Ns::Value, name), Entry::Value(v), &env);

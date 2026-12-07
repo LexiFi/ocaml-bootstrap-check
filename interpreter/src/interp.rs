@@ -181,7 +181,7 @@ pub struct Interp {
     pub pendings: Vec<Pending>,
     /// The kinds of %loc_ externals
     pub loc_kinds: Vec<Bytes>,
-    pub predefined: [Value; N_PREDEFINED],
+    pub predefined: [(Value, Value); N_PREDEFINED],
     /// A parameter of a partially applied closure without an argument yet
     pub missing: Value,
     /// What the code of a tail call returns (see compile.rs)
@@ -231,12 +231,17 @@ fn sentinel(rt: &mut Runtime) -> Value {
 impl Interp {
     pub fn new(rt: Runtime) -> Interp {
         let mut rt = rt;
-        // The predefined exceptions: what the runtime has as the first
-        // fields of caml_global_data (runtime/startup_aux.c), and Todo
-        let mut predefined = [Value::UNIT; N_PREDEFINED];
+        // The predefined exceptions (those of caml_global_data,
+        // runtime/startup_aux.c, and Todo), by name like the other
+        // constructors (see env.rs, Constructor): the string of each name,
+        // and its value if constant
+        let mut predefined = [(Value::UNIT, Value::UNIT); N_PREDEFINED];
+        let mut by_name = HashMap::new();
         for (i, (name, _)) in PREDEFINED.iter().enumerate() {
             let s = rt.string(name.as_bytes());
-            predefined[i] = rt.block(tag::OBJECT, &[s, Value::of_int(-1 - i as i64)]);
+            let constant = rt.block(tag::BY_NAME, &[s]);
+            predefined[i] = (s, constant);
+            by_name.insert(Name::from(name.as_bytes()), (s, constant));
         }
         let missing = sentinel(&mut rt);
         let tail_call = sentinel(&mut rt);
@@ -255,7 +260,7 @@ impl Interp {
             tail: Tail { code: None, closure: Value::UNIT, args: Vec::new() },
             stack_limit: 0,
             record_types: HashMap::new(),
-            by_name: HashMap::new(),
+            by_name,
             force_lazy_block: None,
             fmt_ebb_of_string: None,
             caches: NodeCaches::default(),
@@ -394,21 +399,20 @@ impl Interp {
 
     // -- Exceptions --------------------------------------------------------------
 
-    /// A new exception slot.
-    pub fn exception_slot(&mut self, name: &[u8]) -> Value {
-        let s = self.rt.string(name);
-        let id = self.rt.heap.fresh_oo_id();
-        self.rt.block(tag::OBJECT, &[s, Value::of_int(id)])
+    /// The predefined exception e, without argument.
+    pub fn predefined_constant(&self, e: Predefined) -> Value {
+        self.predefined[e as usize].1
     }
 
-    pub fn predefined_slot(&self, e: Predefined) -> Value {
-        self.predefined[e as usize]
+    /// The predefined exception e with the argument arg.
+    pub fn predefined_value(&mut self, e: Predefined, arg: Value) -> Value {
+        let name = self.predefined[e as usize].0;
+        self.make_block(tag::BY_NAME, &[name, arg])
     }
 
     /// The exception e with one argument, to raise.
     pub fn predefined_exn(&mut self, e: Predefined, arg: Value) -> Fail {
-        let slot = self.predefined_slot(e);
-        Fail::Raise(self.make_block(0, &[slot, arg]))
+        Fail::Raise(self.predefined_value(e, arg))
     }
 
     /// Match_failure or Assert_failure at `loc` (file, line, column).
@@ -429,20 +433,19 @@ impl Interp {
         use Predefined::*;
         let with_string = |it: &mut Interp, e: Predefined, s: &str| {
             let v = it.string(s.as_bytes());
-            let slot = it.predefined_slot(e);
-            it.make_block(0, &[slot, v])
+            it.predefined_value(e, v)
         };
         Ok(match fail {
             Fail::Raise(v) => v,
             Fail::Failure(s) => with_string(self, Failure, &s),
             Fail::InvalidArgument(s) => with_string(self, InvalidArgument, &s),
             Fail::SysError(s) => with_string(self, SysError, &s),
-            Fail::OutOfMemory => self.predefined_slot(OutOfMemory),
-            Fail::StackOverflow => self.predefined_slot(StackOverflow),
-            Fail::NotFound => self.predefined_slot(NotFound),
-            Fail::EndOfFile => self.predefined_slot(EndOfFile),
-            Fail::DivisionByZero => self.predefined_slot(DivisionByZero),
-            Fail::SysBlockedIo => self.predefined_slot(SysBlockedIo),
+            Fail::OutOfMemory => self.predefined_constant(OutOfMemory),
+            Fail::StackOverflow => self.predefined_constant(StackOverflow),
+            Fail::NotFound => self.predefined_constant(NotFound),
+            Fail::EndOfFile => self.predefined_constant(EndOfFile),
+            Fail::DivisionByZero => self.predefined_constant(DivisionByZero),
+            Fail::SysBlockedIo => self.predefined_constant(SysBlockedIo),
             exit @ Fail::Exit(_) => return Err(exit),
         })
     }
@@ -452,13 +455,14 @@ impl Interp {
     pub fn format_exception(&self, exn: Value) -> Vec<u8> {
         let heap = &self.rt.heap;
         let mut buf = Vec::new();
-        if heap.tag(exn) == 0 {
-            let slot = heap.field(exn, 0);
-            buf.extend_from_slice(heap.bytes(heap.field(slot, 0)));
+        // (exceptions are by name: [name; arg1; ...; argn], or [name])
+        let name = heap.bytes(heap.field(exn, 0));
+        if heap.wosize(exn) > 1 {
+            buf.extend_from_slice(name);
             // Exceptions in the style of Match_failure and Assert_failure
             let special = [Predefined::MatchFailure, Predefined::AssertFailure, Predefined::UndefinedRecursiveModule]
                 .iter()
-                .any(|&e| self.predefined_slot(e) == slot);
+                .any(|&e| PREDEFINED[e as usize].0.as_bytes() == name);
             let (bucket, start) = if heap.wosize(exn) == 2
                 && heap.field(exn, 1).is_block()
                 && heap.tag(heap.field(exn, 1)) == 0
@@ -486,7 +490,7 @@ impl Interp {
             }
             buf.push(b')');
         } else {
-            buf.extend_from_slice(heap.bytes(heap.field(exn, 0)));
+            buf.extend_from_slice(name);
         }
         buf
     }

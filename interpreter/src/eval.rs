@@ -525,10 +525,11 @@ impl Interp {
             Code::Object(items) => self.run_object(items, f),
             Code::ExtensionConstructor(name, env) => {
                 let env = self.get_env(f, *env);
-                match self.names.constructor(&env, name, None, ARITY_UNKNOWN, None).slot {
-                    Some(s) => Ok(s),
-                    None => fatal(format!("{} is not an extension constructor", show(name))),
+                let c = self.names.constructor(&env, name, None, ARITY_UNKNOWN, None);
+                if !c.extension {
+                    fatal(format!("{} is not an extension constructor", show(name)))
                 }
+                Ok(self.by_name_values(&c).1)
             }
             Code::AtomicLoc(x) => {
                 let (name, env, code) = &**x;
@@ -1045,7 +1046,8 @@ impl Interp {
         }
         let v = self.build_construct(cc, &x, f)?;
         if cc.shared.unknown() {
-            let mut is_constant = x.slot.is_none() && !x.unboxed;
+            // (exceptions are not constants: ocamlc allocates them)
+            let mut is_constant = x.slot.is_none() && !x.unboxed && !x.extension;
             if is_constant {
                 is_constant = match (arg, &x.record) {
                     (ConstructArg::Record(r), Some(record)) => self.static_record(&r.build, record, v),
@@ -1383,7 +1385,7 @@ impl Interp {
             }
             LetEnv::Exception(decl) => {
                 let env = self.get_env(f, c.env);
-                self.declare_extension_constructors(std::slice::from_ref(*decl), &env, None)
+                self.declare_extension_constructors(std::slice::from_ref(*decl), &env)
             }
         };
         let v = self.env_value(&e);

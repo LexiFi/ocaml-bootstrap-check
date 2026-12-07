@@ -368,6 +368,10 @@ pub struct Constructor {
     /// the file declaring it (no extension)
     pub origin: Option<Bytes>,
     pub by_name: bool,
+    /// an exception or other extension constructor (by name too: two
+    /// exceptions of the same name are the same, which the compiler does
+    /// not mind)
+    pub extension: bool,
     /// (by_name) its name, and its value if constant (see Interp::by_name)
     pub by_name_values: Cell<Option<(Value, Value)>>,
 }
@@ -388,6 +392,7 @@ impl Constructor {
             env: None,
             origin: None,
             by_name: false,
+            extension: false,
             by_name_values: Cell::new(None),
         }
     }
@@ -739,25 +744,18 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
 }
 
 impl Interp {
-    /// Exceptions and `type t += ...`: each constructor gets a fresh slot,
-    /// named after its full path (e.g. "Foo.Not_here") if `path` is given
-    /// (as for items of a structure), else after its name (as for `let
-    /// exception`).
-    pub fn declare_extension_constructors(
-        &mut self,
-        decls: &[ConstructorDecl],
-        env: &Rc<Env>,
-        path: Option<&[u8]>,
-    ) -> Rc<Env> {
+    /// Exceptions and `type t += ...`: constructors by name, like those of
+    /// variant types (see Constructor).
+    pub fn declare_extension_constructors(&mut self, decls: &[ConstructorDecl], env: &Rc<Env>) -> Rc<Env> {
         let mut vars = Table::new();
         for decl in decls {
             let record = inline_record(decl, 1, &mut vars, false);
-            let full = match path {
-                Some(p) => [p, b".", &decl.name].concat(),
-                None => decl.name.to_vec(),
+            let c = Constructor {
+                record,
+                by_name: true,
+                extension: true,
+                ..Constructor::new(&decl.name, 0, decl.arity(), None)
             };
-            let slot = self.exception_slot(&full);
-            let c = Constructor { record, ..Constructor::new(&decl.name, 0, decl.arity(), Some(slot)) };
             bind_exception(&mut vars, &decl.name, Rc::new(c));
         }
         new_env(new_vars(vars), Some(env.clone()))
@@ -781,7 +779,8 @@ impl Interp {
             vars.set(key(Ns::Constructor, name), Entry::Constructor(Rc::new(Constructor::new(name, tag, arity, None))));
         }
         for (e, (name, arity)) in PREDEFINED.iter().enumerate() {
-            let c = Constructor::new(name.as_bytes(), 0, *arity, Some(self.predefined[e]));
+            let _ = e;
+            let c = Constructor { by_name: true, extension: true, ..Constructor::new(name.as_bytes(), 0, *arity, None) };
             vars.set(key(Ns::Constructor, name.as_bytes()), Entry::Constructor(Rc::new(c)));
         }
         new_env(new_vars(vars), Some(new_env(units.clone(), None)))
