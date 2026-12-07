@@ -229,7 +229,10 @@ fn translated(name: &[u8]) -> Option<(usize, Impl)> {
         // Blocks
         b"%field0" => (1, Here(|it, a| Ok(it.get_field(a[0], 0)))),
         b"%field1" => (1, Here(|it, a| Ok(it.get_field(a[0], 1)))),
-        b"%makemutable" => (1, Here(|it, a| Ok(it.make_block(0, &a[..1])))),
+        // (ref, a record by name: [v; descriptor of contents], see
+        // Runtime::descriptor; and Atomic.make, in versions where it is
+        // not a record, where the descriptor does not matter)
+        b"%makemutable" => (1, Here(|it, a| Ok(it.rt.record(&[(b"contents", a[0])])))),
         b"%setfield0" => (
             2,
             Here(|it, a| {

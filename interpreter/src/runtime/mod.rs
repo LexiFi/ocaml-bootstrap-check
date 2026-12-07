@@ -87,6 +87,11 @@ pub struct Runtime {
     pub hashtbl_randomized: bool,
     /// Domain.DLS: the domain-local state
     pub dls_root: Value,
+    /// The descriptors of records, by their labels (see descriptor)
+    pub descriptors: HashMap<Vec<Vec<u8>>, Value>,
+    /// The positions of given labels (by the address of the array of
+    /// labels) in records of a descriptor (by its address)
+    label_positions: HashMap<(u64, usize), std::rc::Rc<[usize]>>,
 }
 
 impl Runtime {
@@ -100,9 +105,76 @@ impl Runtime {
             named_values: HashMap::new(),
             hashtbl_randomized: false,
             dls_root: Value::UNIT,
+            descriptors: HashMap::new(),
+            label_positions: HashMap::new(),
         };
         rt.main_argv = rt.string_array(argv);
         rt
+    }
+
+    // -- Records -------------------------------------------------------------
+
+    /// The interpreter represents records by name: a record is a block of
+    /// its fields in the order of their labels (sorted), then its
+    /// descriptor, a block (tag::LABELS) of the labels, one per set of
+    /// labels: [v1; ...; vn; desc]. A record needs no type to be built or
+    /// read. (An inline record is in the block of its constructor: [name;
+    /// v1; ...; vn; desc].) The descriptor of `labels` (sorted).
+    pub fn descriptor(&mut self, labels: &[&[u8]]) -> Value {
+        let key: Vec<Vec<u8>> = labels.iter().map(|l| l.to_vec()).collect();
+        if let Some(&d) = self.descriptors.get(&key) {
+            return d;
+        }
+        let strings: Vec<Value> = labels.iter().map(|l| self.string(l)).collect();
+        let d = self.block(tag::LABELS, &strings);
+        self.descriptors.insert(key, d);
+        d
+    }
+
+    /// The descriptor of a record (its last field), if it has one.
+    pub fn record_descriptor(&self, v: Value) -> Option<Value> {
+        if !v.is_block() || self.heap.tag(v) >= tag::NO_SCAN {
+            return None;
+        }
+        let n = self.heap.wosize(v);
+        if n == 0 {
+            return None;
+        }
+        let d = self.heap.field(v, n - 1);
+        (d.is_block() && self.heap.tag(d) == tag::LABELS).then_some(d)
+    }
+
+    /// The positions of `labels` (in the order of their declaration) in the
+    /// record v: for the runtime's functions that read records. A record
+    /// without a descriptor is taken to have them in that order.
+    pub fn label_positions(&mut self, v: Value, labels: &'static [&'static str]) -> std::rc::Rc<[usize]> {
+        let Some(d) = self.record_descriptor(v) else { return (0..labels.len()).collect() };
+        let k = (d.0, labels.as_ptr() as usize);
+        if let Some(p) = self.label_positions.get(&k) {
+            return p.clone();
+        }
+        let n = self.heap.wosize(d);
+        let p: std::rc::Rc<[usize]> = labels
+            .iter()
+            .map(|l| {
+                (0..n).find(|&i| self.heap.bytes(self.heap.field(d, i)) == l.as_bytes()).unwrap_or_else(|| {
+                    crate::interp::fatal(format!("record without the field {l}"))
+                })
+            })
+            .collect();
+        self.label_positions.insert(k, p.clone());
+        p
+    }
+
+    /// A record of the given fields (by label, in any order).
+    pub fn record(&mut self, fields: &[(&[u8], Value)]) -> Value {
+        let mut fields = fields.to_vec();
+        fields.sort_by(|a, b| a.0.cmp(b.0));
+        let labels: Vec<&[u8]> = fields.iter().map(|f| f.0).collect();
+        let d = self.descriptor(&labels);
+        let mut values: Vec<Value> = fields.iter().map(|f| f.1).collect();
+        values.push(d);
+        self.block(0, &values)
     }
 
     // -- Values --------------------------------------------------------------

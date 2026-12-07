@@ -190,8 +190,9 @@ pub struct Interp {
     /// Where the stack of the thread ends, with a margin: beyond, OCaml's
     /// Stack_overflow is raised (see set_stack_limit)
     pub stack_limit: usize,
-    /// The record type a block was made with by a record expression
-    pub record_types: HashMap<u64, Rc<RecordType>>,
+    /// The record types of descriptors (see record_type_of), by the
+    /// address of the descriptor and the offset of the fields
+    pub record_types: HashMap<(u64, usize), Rc<RecordType>>,
     /// The constructors by name (see env.rs, Constructor): by name, the
     /// string of the name and the value of the constant constructor
     pub by_name: HashMap<Name, (Value, Value)>,
@@ -389,12 +390,32 @@ impl Interp {
         constant(a) && constant(b) && heap.bytes(heap.field(a, 0)) == heap.bytes(heap.field(b, 0))
     }
 
-    pub fn record_type_of(&self, b: Value) -> Option<Rc<RecordType>> {
-        self.record_types.get(&b.0).cloned()
+    /// The record type of a record (or of the inline record of a
+    /// constructor), from its descriptor (see Runtime::descriptor): the
+    /// type declared last with these labels, or one made of the labels.
+    pub fn record_type_of(&mut self, b: Value) -> Option<Rc<RecordType>> {
+        let d = self.rt.record_descriptor(b)?;
+        let offset = if self.rt.heap.tag(b) == tag::BY_NAME { 1 } else { 0 };
+        if let Some(r) = self.record_types.get(&(d.0, offset)) {
+            return Some(r.clone());
+        }
+        let heap = &self.rt.heap;
+        let labels: Vec<Name> = (0..heap.wosize(d)).map(|i| Name::from(heap.bytes(heap.field(d, i)))).collect();
+        let declared = self.names.declared.borrow().records.get(&(labels.clone(), offset)).cloned();
+        let r = declared.unwrap_or_else(|| Rc::new(RecordType::of_labels(labels, offset)));
+        self.record_types.insert((d.0, offset), r.clone());
+        Some(r)
     }
 
-    pub fn set_record_type(&mut self, b: Value, r: &Rc<RecordType>) {
-        self.record_types.insert(b.0, r.clone());
+    /// The descriptor of the records of a record type.
+    pub fn descriptor(&mut self, r: &RecordType) -> Value {
+        if let Some(d) = r.descriptor.get() {
+            return d;
+        }
+        let labels: Vec<&[u8]> = r.names.iter().map(|n| &n[..]).collect();
+        let d = self.rt.descriptor(&labels);
+        r.descriptor.set(Some(d));
+        d
     }
 
     // -- Exceptions --------------------------------------------------------------

@@ -454,12 +454,15 @@ pub fn bind_exception(vars: &mut Table, name: &[u8], c: Rc<Constructor>) {
     vars.set(key(Ns::Exception, name), Entry::Constructor(c));
 }
 
-/// A record type: its fields in order. Records are blocks with tag 0 and
-/// one field per record field, in the order of the definition. (Inline
-/// records of extension constructors are stored after the slot, hence
-/// `offset`.) As in OCaml, a record whose fields are all floats is a
-/// float array, and a record with a single field declared [@@unboxed] is
-/// the value of its field.
+/// A record type: its fields in order. Records are represented by name
+/// (see Runtime::descriptor): blocks with tag 0 of the fields in the order
+/// of their labels, then the descriptor of the labels. (Inline records are
+/// stored after the name of their constructor, hence `offset`.) So the
+/// records of all the types with the same labels have the same
+/// representation, and a record says where its fields are
+/// (Interp::record_type_of). Unlike OCaml, a record whose fields are all
+/// floats is not a float array (`float` is always false), and a record with a
+/// single field declared [@@unboxed] is a block too (`unboxed`: false).
 pub struct RecordType {
     pub n: usize,
     pub names: Vec<Name>,
@@ -471,12 +474,32 @@ pub struct RecordType {
     pub offset: usize,
     pub float: bool,
     pub unboxed: bool,
+    /// its descriptor, once made (Interp::descriptor)
+    pub descriptor: Cell<Option<Value>>,
 }
 
 impl RecordType {
-    /// The number of fields of the blocks.
+    /// The number of fields of the blocks (with the descriptor).
     pub fn size(&self) -> usize {
-        self.offset + self.n
+        self.offset + self.n + 1
+    }
+
+    /// The record type of the labels `names` (sorted), as found in a
+    /// descriptor, when no declared type has them (no field types).
+    pub fn of_labels(names: Vec<Name>, offset: usize) -> RecordType {
+        let positions = names.iter().enumerate().map(|(i, n)| (n.clone(), i + offset)).collect();
+        RecordType {
+            n: names.len(),
+            mutable: vec![true; names.len()],
+            type_paths: vec![None; names.len()],
+            names,
+            env: OnceCell::new(),
+            positions,
+            offset,
+            float: false,
+            unboxed: false,
+            descriptor: Cell::new(None),
+        }
     }
 
     /// The index of the field `name` (possibly qualified: "M.f") in the
@@ -601,6 +624,8 @@ pub fn type_has_tag(t: &Rc<TypeInfo>, tag: Value) -> bool {
 pub struct Declared {
     pub constructors: HashMap<Name, Vec<Rc<Constructor>>>,
     pub fields: HashMap<Name, Vec<Rc<Field>>>,
+    /// the record types (the last declared) by labels (sorted) and offset
+    pub records: HashMap<(Vec<Name>, usize), Rc<RecordType>>,
     pub generation: i64,
 }
 
@@ -615,36 +640,30 @@ impl Declared {
     }
 }
 
-fn new_record_type(decls: &[FieldDecl], offset: usize, unboxed: bool) -> RecordType {
-    let mut r = RecordType {
-        n: decls.len(),
-        names: Vec::new(),
-        mutable: Vec::new(),
-        type_paths: Vec::new(),
-        env: OnceCell::new(),
-        positions: HashMap::new(),
-        offset,
-        float: offset == 0,
-        unboxed,
-    };
-    for (i, f) in decls.iter().enumerate() {
-        r.names.push(f.name.clone());
-        r.mutable.push(f.mutable);
-        r.type_paths.push(f.type_path.clone());
-        r.positions.insert(f.name.clone(), i + offset);
-        if !f.is_float {
-            r.float = false;
-        }
-    }
+/// A record type, its fields sorted by label (see RecordType), registered
+/// in `declared` (by labels and offset).
+fn new_record_type(declared: &RefCell<Declared>, decls: &[FieldDecl], offset: usize) -> Rc<RecordType> {
+    let mut decls: Vec<&FieldDecl> = decls.iter().collect();
+    decls.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut r = RecordType::of_labels(decls.iter().map(|f| f.name.clone()).collect(), offset);
+    r.mutable = decls.iter().map(|f| f.mutable).collect();
+    r.type_paths = decls.iter().map(|f| f.type_path.clone()).collect();
+    let r = Rc::new(r);
+    declared.borrow_mut().records.insert((r.names.clone(), offset), r.clone());
     r
 }
 
 /// The record type of the inline record argument of the constructor
 /// declaration `decl`, if it has one. Its fields are added to `vars`. (In
 /// OCaml, the fields of an inline record are not in scope; resolving `r.x` then needs type information.)
-fn inline_record(decl: &ConstructorDecl, offset: usize, vars: &mut Table, unboxed: bool) -> Option<Rc<RecordType>> {
+fn inline_record(
+    declared: &RefCell<Declared>,
+    decl: &ConstructorDecl,
+    offset: usize,
+    vars: &mut Table,
+) -> Option<Rc<RecordType>> {
     let fields = decl.record()?;
-    let r = Rc::new(new_record_type(fields, offset, unboxed));
+    let r = new_record_type(declared, fields, offset);
     for name in &r.names {
         let f = Field { record: r.clone(), index: r.index(name) };
         vars.set(key(Ns::Field, name), Entry::Field(Rc::new(f)));
@@ -704,7 +723,7 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
                 // ([@@unboxed] does not matter to constructors by name)
                 let by_name = !positional;
                 let unboxed = !by_name && decl.unboxed && cs.len() == 1 && c.arity() == 1;
-                let record = inline_record(c, by_name as usize, &mut new.vars.borrow_mut(), unboxed);
+                let record = inline_record(declared, c, by_name as usize, &mut new.vars.borrow_mut());
                 let x = Rc::new(Constructor {
                     record,
                     unboxed,
@@ -729,9 +748,8 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
             }
         }
         if let Some(fs) = &decl.fields {
-            let r = new_record_type(fs, 0, decl.unboxed && fs.len() == 1);
+            let r = new_record_type(declared, fs, 0);
             let _ = r.env.set(new.clone());
-            let r = Rc::new(r);
             let _ = info.record.set(r.clone());
             for name in &r.names {
                 let f = Rc::new(Field { record: r.clone(), index: r.index(name) });
@@ -749,7 +767,7 @@ impl Interp {
     pub fn declare_extension_constructors(&mut self, decls: &[ConstructorDecl], env: &Rc<Env>) -> Rc<Env> {
         let mut vars = Table::new();
         for decl in decls {
-            let record = inline_record(decl, 1, &mut vars, false);
+            let record = inline_record(&self.names.declared.clone(), decl, 1, &mut vars);
             let c = Constructor {
                 record,
                 by_name: true,

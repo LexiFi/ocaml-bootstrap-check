@@ -916,10 +916,8 @@ impl Interp {
         for k in 0..b.fields.len() {
             values[order.indices[k]] = self.field_value(&b.fields[order.which[k]], f, record)?;
         }
-        let t = if record.float && t == 0 { tag::DOUBLE_ARRAY } else { t };
-        let block = self.make_block(t, &values);
-        self.set_record_type(block, record);
-        Ok(block)
+        values[record.offset + record.n] = self.descriptor(record);
+        Ok(self.make_block(t, &values))
     }
 
     /// The tuple of a TupleCode.

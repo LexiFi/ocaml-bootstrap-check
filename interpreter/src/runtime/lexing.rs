@@ -6,7 +6,23 @@ use crate::runtime::fail::{Res, failwith};
 use crate::runtime::mlvalues::Value;
 use crate::runtime::{Prim, Runtime};
 
-/// The fields of Lexing.lexbuf.
+/// The fields of Lexing.lexbuf: their labels, in the order of the
+/// declaration, and the indices of those used here (the positions in the
+/// record are those of the labels: see Runtime::descriptor).
+const LEXBUF: &[&str] = &[
+    "refill_buff",
+    "lex_buffer",
+    "lex_buffer_len",
+    "lex_abs_pos",
+    "lex_start_pos",
+    "lex_curr_pos",
+    "lex_last_pos",
+    "lex_last_action",
+    "lex_eof_reached",
+    "lex_mem",
+    "lex_start_p",
+    "lex_curr_p",
+];
 mod lexbuf {
     pub const BUFFER: usize = 1;
     pub const BUFFER_LEN: usize = 2;
@@ -18,7 +34,20 @@ mod lexbuf {
     pub const MEM: usize = 9;
 }
 
-/// The fields of Lexing.lex_tables.
+/// The fields of Lexing.lex_tables (as LEXBUF).
+const TABLES: &[&str] = &[
+    "lex_base",
+    "lex_backtrk",
+    "lex_default",
+    "lex_trans",
+    "lex_check",
+    "lex_base_code",
+    "lex_backtrk_code",
+    "lex_default_code",
+    "lex_trans_code",
+    "lex_check_code",
+    "lex_code",
+];
 mod table {
     pub const BASE: usize = 0;
     pub const BACKTRK: usize = 1;
@@ -37,31 +66,34 @@ struct Engine<'a> {
     rt: &'a mut Runtime,
     tbl: Value,
     lexbuf: Value,
+    /// the positions of the fields of TABLES and LEXBUF
+    tp: std::rc::Rc<[usize]>,
+    lp: std::rc::Rc<[usize]>,
 }
 
 impl Engine<'_> {
     /// Short(tbl->field, n)
     fn short(&self, field: usize, n: i64) -> i64 {
-        self.rt.heap.short(self.rt.heap.field(self.tbl, field), n) as i64
+        self.rt.heap.short(self.rt.heap.field(self.tbl, self.tp[field]), n) as i64
     }
 
     /// UShort(tbl->field, n)
     fn ushort(&self, field: usize, n: i64) -> usize {
-        self.rt.heap.short(self.rt.heap.field(self.tbl, field), n) as u16 as usize
+        self.rt.heap.short(self.rt.heap.field(self.tbl, self.tp[field]), n) as u16 as usize
     }
 
     fn get(&self, field: usize) -> Value {
-        self.rt.heap.field(self.lexbuf, field)
+        self.rt.heap.field(self.lexbuf, self.lp[field])
     }
 
     fn set(&mut self, field: usize, v: Value) {
-        self.rt.heap.set_field(self.lexbuf, field, v);
+        self.rt.heap.set_field(self.lexbuf, self.lp[field], v);
     }
 
     /// run_mem (`tag`: false) and run_tag (true): the moves of positions
     /// in lex_mem that the code at pc says.
     fn run(&mut self, mut pc: usize, tag: bool) {
-        let code = self.rt.heap.field(self.tbl, table::CODE);
+        let code = self.rt.heap.field(self.tbl, self.tp[table::CODE]);
         let mem = self.get(lexbuf::MEM);
         let curr_pos = self.get(lexbuf::CURR_POS);
         loop {
@@ -168,7 +200,9 @@ impl Engine<'_> {
 }
 
 fn lex_engine(rt: &mut Runtime, a: &[Value], new: bool) -> Res<Value> {
-    Engine { rt, tbl: a[0], lexbuf: a[2] }.run_engine(a[1].int(), new)
+    let tp = rt.label_positions(a[0], TABLES);
+    let lp = rt.label_positions(a[2], LEXBUF);
+    Engine { rt, tbl: a[0], lexbuf: a[2], tp, lp }.run_engine(a[1].int(), new)
 }
 
 pub const PRIMITIVES: &[&[(&str, Prim)]] = &[&[

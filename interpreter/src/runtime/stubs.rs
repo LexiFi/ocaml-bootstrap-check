@@ -16,12 +16,6 @@ fn empty_array(rt: &mut Runtime, _: &[Value]) -> Res<Value> {
 }
 
 /// A tuple of boxed floats then integers (Gc.stat and the like).
-fn floats_then_ints(rt: &mut Runtime, floats: &[f64], ints: usize) -> Value {
-    let mut fields: Vec<Value> = floats.iter().map(|&d| rt.box_double(d)).collect();
-    fields.extend(std::iter::repeat_n(Value::of_int(0), ints));
-    rt.tuple(&fields)
-}
-
 /// The words allocated so far: the size of the heap.
 fn minor_words(rt: &Runtime) -> f64 {
     (rt.heap.size() / 8) as f64
@@ -29,8 +23,35 @@ fn minor_words(rt: &Runtime) -> f64 {
 
 const GC: &[(&str, Prim)] = &[
     ("caml_gc_quick_stat", |rt, _| {
+        // (a record by name, see Runtime::descriptor, with the labels of
+        // Gc.stat in all the supported versions: fields are read by label)
         let w = minor_words(rt);
-        Ok(floats_then_ints(rt, &[w, 0.0, 0.0], 15))
+        let floats = [("minor_words", w), ("promoted_words", 0.0), ("major_words", 0.0)];
+        let ints = [
+            "minor_collections",
+            "major_collections",
+            "heap_words",
+            "heap_chunks",
+            "live_words",
+            "live_blocks",
+            "free_words",
+            "free_blocks",
+            "largest_free",
+            "fragments",
+            "compactions",
+            "top_heap_words",
+            "stack_size",
+            "forced_major_collections",
+            "live_stacks_words",
+        ];
+        let mut fields: Vec<(&[u8], Value)> = Vec::new();
+        for (l, d) in floats {
+            fields.push((l.as_bytes(), rt.box_double(d)));
+        }
+        for l in ints {
+            fields.push((l.as_bytes(), Value::of_int(0)));
+        }
+        Ok(rt.record(&fields))
     }),
     ("caml_memprof_is_sampling", falsity),
     ("caml_runtime_hashtbl_is_randomized", |rt, _| Ok(Value::of_bool(rt.hashtbl_randomized))),

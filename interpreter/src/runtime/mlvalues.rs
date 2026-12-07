@@ -38,6 +38,10 @@ pub mod tag {
     /// env.rs, Constructor), represented by their names: [name; arg1; ...;
     /// argn], or [name] without arguments. Not a tag of OCaml's runtime.
     pub const BY_NAME: u8 = 243;
+    /// The labels of records (the interpreter's representation, see
+    /// Runtime::descriptor): a block of strings, in order. Not a tag of
+    /// OCaml's runtime.
+    pub const LABELS: u8 = 242;
     pub const FORCING: u8 = 244;
     pub const CONT: u8 = 245;
     pub const LAZY: u8 = 246;

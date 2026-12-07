@@ -7,7 +7,27 @@ use crate::runtime::fail::Res;
 use crate::runtime::mlvalues::{Value, tag};
 use crate::runtime::{Prim, Runtime};
 
-/// The fields of Parsing.parse_tables.
+/// The fields of Parsing.parse_tables: their labels, in the order of the
+/// declaration, and the indices of those used here (the positions in the
+/// record are those of the labels: see Runtime::descriptor).
+const TABLES: &[&str] = &[
+    "actions",
+    "transl_const",
+    "transl_block",
+    "lhs",
+    "len",
+    "defred",
+    "dgoto",
+    "sindex",
+    "rindex",
+    "gindex",
+    "tablesize",
+    "table",
+    "check",
+    "error_function",
+    "names_const",
+    "names_block",
+];
 mod tables {
     pub const TRANSL_CONST: usize = 1;
     pub const TRANSL_BLOCK: usize = 2;
@@ -25,7 +45,25 @@ mod tables {
     pub const NAMES_BLOCK: usize = 15;
 }
 
-/// The fields of Parsing.parser_env.
+/// The fields of Parsing.parser_env (as TABLES).
+const ENV: &[&str] = &[
+    "s_stack",
+    "v_stack",
+    "symb_start_stack",
+    "symb_end_stack",
+    "stacksize",
+    "stackbase",
+    "curr_char",
+    "lval",
+    "symb_start",
+    "symb_end",
+    "asp",
+    "rule_len",
+    "rule_number",
+    "sp",
+    "state",
+    "errflag",
+];
 mod env {
     pub const S_STACK: usize = 0;
     pub const V_STACK: usize = 1;
@@ -78,6 +116,9 @@ enum Label {
 struct Parser<'a> {
     rt: &'a mut Runtime,
     tables: Value,
+    /// the positions of the fields of TABLES and ENV
+    tp: std::rc::Rc<[usize]>,
+    ep: std::rc::Rc<[usize]>,
     env: Value,
     state: i64,
     sp: i64,
@@ -85,17 +126,22 @@ struct Parser<'a> {
 }
 
 impl Parser<'_> {
+    /// A field of tables.
+    fn table(&self, field: usize) -> Value {
+        self.rt.heap.field(self.tables, self.tp[field])
+    }
+
     /// Short(tables->field, n)
     fn short(&self, field: usize, n: i64) -> i64 {
-        self.rt.heap.short(self.rt.heap.field(self.tables, field), n) as i64
+        self.rt.heap.short(self.table(field), n) as i64
     }
 
     fn table_int(&self, field: usize) -> i64 {
-        self.rt.heap.field(self.tables, field).int()
+        self.table(field).int()
     }
 
     fn get(&self, field: usize) -> Value {
-        self.rt.heap.field(self.env, field)
+        self.rt.heap.field(self.env, self.ep[field])
     }
 
     fn get_int(&self, field: usize) -> i64 {
@@ -103,7 +149,7 @@ impl Parser<'_> {
     }
 
     fn set(&mut self, field: usize, v: Value) {
-        self.rt.heap.set_field(self.env, field, v);
+        self.rt.heap.set_field(self.env, self.ep[field], v);
     }
 
     /// Field i of the stack in this field of env.
@@ -157,24 +203,24 @@ impl Parser<'_> {
                     // name in names_const or names_block
                     let constant = self.rt.heap.wosize(arg) == 1;
                     let name = self.rt.heap.bytes(self.rt.heap.field(arg, 0)).to_vec();
-                    let names = self.rt.heap.field(self.tables, if constant { tables::NAMES_CONST } else { tables::NAMES_BLOCK });
+                    let names = self.table(if constant { tables::NAMES_CONST } else { tables::NAMES_BLOCK });
                     let Some(t) = self.rt.heap.bytes(names).split(|&c| c == 0).position(|n| n == &name[..]) else {
                         crate::interp::fatal(format!("parser: unknown token {}", String::from_utf8_lossy(&name)))
                     };
                     let translate = if constant { tables::TRANSL_CONST } else { tables::TRANSL_BLOCK };
-                    let c = self.rt.heap.field(self.rt.heap.field(self.tables, translate), t);
+                    let c = self.rt.heap.field(self.table(translate), t);
                     self.set(env::CURR_CHAR, c);
                     let lval = if constant { Value::of_int(0) } else { self.rt.heap.field(arg, 1) };
                     self.set(env::LVAL, lval);
                 } else if arg.is_block() {
                     let t = self.rt.heap.tag(arg) as usize;
-                    let c = self.rt.heap.field(self.rt.heap.field(self.tables, tables::TRANSL_BLOCK), t);
+                    let c = self.rt.heap.field(self.table(tables::TRANSL_BLOCK), t);
                     self.set(env::CURR_CHAR, c);
                     let lval = self.rt.heap.field(arg, 0);
                     self.set(env::LVAL, lval);
                 } else {
                     let c =
-                        self.rt.heap.field(self.rt.heap.field(self.tables, tables::TRANSL_CONST), arg.int() as usize);
+                        self.rt.heap.field(self.table(tables::TRANSL_CONST), arg.int() as usize);
                     self.set(env::CURR_CHAR, c);
                     self.set(env::LVAL, Value::of_int(0));
                 }
@@ -318,7 +364,9 @@ impl Parser<'_> {
 
 /// caml_parse_engine(tables, env, cmd, arg)
 fn parse_engine(rt: &mut Runtime, a: &[Value]) -> Res<Value> {
-    let mut p = Parser { rt, tables: a[0], env: a[1], state: 0, sp: 0, errflag: 0 };
+    let tp = rt.label_positions(a[0], TABLES);
+    let ep = rt.label_positions(a[1], ENV);
+    let mut p = Parser { rt, tables: a[0], env: a[1], tp, ep, state: 0, sp: 0, errflag: 0 };
     p.run(a[2].int(), a[3])
 }
 
