@@ -41,14 +41,9 @@
 //! Type expressions are parsed (to know where they end) and then dropped.
 //! Attributes ([@...], [@@...], [@@@...]) are skipped.
 //!
-//! Besides building the syntax tree, the parser records what it can see of
-//! types, for the disambiguation of constructors and record fields (there is
-//! no type checker, see disambiguate.rs): the other constructors of the
-//! cases of a match (record_siblings), exception cases
-//! (mark_exception_cases), type annotations (annotate), the module M of
-//! `M.f C` (application_hints), and the type constructors of the arguments
-//! of constructors and of the fields of records (type_name). See "Hints for
-//! disambiguation" at the end.
+//! Besides building the syntax tree, the parser marks the constructors of
+//! exception cases (mark_exception_cases), for the disambiguation of
+//! constructors (there is no type checker, see disambiguate.rs).
 //!
 //! The entry points are parse_implementation and parse_interface.
 
@@ -316,7 +311,7 @@ fn var(s: &[u8]) -> Expr {
 }
 
 fn make_construct(name: Name, arg: Option<Expr>, where_: Option<Loc>) -> Expr {
-    Expr::Construct { name, arg: arg.map(Box::new), where_, annot: None, applied_in: None }
+    Expr::Construct { name, arg: arg.map(Box::new), where_ }
 }
 
 fn make_apply(func: Expr, args: Vec<Expr>) -> Expr {
@@ -338,7 +333,7 @@ fn pat(desc: PatDesc, loc: Option<Loc>) -> Pat {
 }
 
 fn make_pvar(name: Name, loc: Option<Loc>) -> Pat {
-    pat(PatDesc::PVar { name, annot: None }, loc)
+    pat(PatDesc::PVar { name }, loc)
 }
 
 /// (PConstruct.where_ is its location when it is made: relocate_pattern
@@ -347,8 +342,7 @@ fn make_pconstruct(name: Name, arg: Option<Pat>, loc: Option<Loc>) -> Pat {
     let desc = PatDesc::PConstruct {
         name,
         arg: arg.map(Box::new),
-        siblings: Siblings::None,
-        annot: None,
+        exception: false,
         where_: loc.clone(),
     };
     pat(desc, loc)
@@ -386,8 +380,6 @@ struct Parser {
     /// directives, if any: that is the file of locations, while type
     /// declarations need the real one, see TypeDecl.)
     file: Bytes,
-    /// see parse_annotation
-    type_head: Option<Path>,
 }
 
 fn error_at<T>(tok: &Token, message: &str) -> Res<T> {
@@ -812,7 +804,7 @@ impl Parser {
             }
         }
         if !args.is_empty() {
-            let final_labels = application_hints(&head, &mut args, labels);
+            let final_labels = application_labels(&head, labels);
             let all_unlabelled = final_labels.iter().all(|l| l.is_empty());
             return Ok(Expr::Apply {
                 func: Box::new(head),
@@ -1119,12 +1111,11 @@ impl Parser {
                     self.expect(Kind::RPAREN)?;
                     return Ok(Expr::Pack(Box::new(mexpr)));
                 }
-                let mut e = self.parse_seq_expr()?;
+                let e = self.parse_seq_expr()?;
                 // Type constraints and coercions: (e : t), (e :> t),
                 // (e : t :> u)
                 if self.accepts(Kind::COLON) {
-                    let path = self.parse_annotation()?;
-                    annotate(&mut e, &path);
+                    self.parse_core_type()?;
                 }
                 if self.accepts(Kind::COLONGREATER) {
                     self.parse_core_type()?;
@@ -1305,7 +1296,6 @@ impl Parser {
         while self.accepts(Kind::BAR) {
             cases.push(self.parse_case()?);
         }
-        record_siblings(&mut cases);
         Ok(cases)
     }
 
@@ -1344,18 +1334,15 @@ impl Parser {
         let pat = self.parse_pattern()?;
         let function = matches!(pat.desc, PatDesc::PVar { .. }) && !matches!(self.kind(0), Kind::EQUAL | Kind::COLON);
         let params = if function { self.parse_params()? } else { vec![] };
-        let typ = self.parse_optional_type_annotation()?;
+        self.parse_optional_type_annotation()?;
         self.expect(Kind::EQUAL)?;
-        let mut expr = self.parse_seq_expr()?;
-        annotate(&mut expr, &typ);
+        let expr = self.parse_seq_expr()?;
         self.skip_item_attributes()?;
         Ok(Binding { pat, expr: if function { make_fun(params, expr) } else { expr } })
     }
 
-    /// `: t`, `: 'a. t`, `: type a. t`, `:> t` or `: t :> u`, if present;
-    /// returns the head of t (see parse_annotation).
-    fn parse_optional_type_annotation(&mut self) -> Res<Option<Path>> {
-        let mut head = None;
+    /// `: t`, `: 'a. t`, `: type a. t`, `:> t` or `: t :> u`, if present.
+    fn parse_optional_type_annotation(&mut self) -> Res<()> {
         if self.accepts(Kind::COLON) {
             if self.accepts(Kind::TYPE) {
                 while self.accepts(Kind::LIDENT) {}
@@ -1364,12 +1351,11 @@ impl Parser {
             } else {
                 self.parse_poly_type()?;
             }
-            head = self.type_head.clone();
         }
         if self.accepts(Kind::COLONGREATER) {
             self.parse_core_type()?;
         }
-        Ok(head)
+        Ok(())
     }
 
     /// Function parameters, as many as there are. Locally abstract types
@@ -1626,10 +1612,9 @@ impl Parser {
                     self.expect(Kind::RPAREN)?;
                     return Ok(pat(PatDesc::PUnpack(name), loc));
                 }
-                let mut p = self.parse_pattern()?;
+                let p = self.parse_pattern()?;
                 if self.accepts(Kind::COLON) {
-                    let path = self.parse_annotation()?;
-                    annotate_pattern(&mut p, &path);
+                    self.parse_core_type()?;
                 }
                 self.expect(Kind::RPAREN)?;
                 return Ok(self.relocate_pattern(p, &tok));
@@ -1675,8 +1660,6 @@ impl Parser {
     //
     // The functions parsing types return the parameters of the type, as
     // given by its arrows (for `external`): a list of (label, optional).
-    // They also leave in type_head the path of the type constructor of the
-    // type parsed, if any (for annotations: see parse_annotation).
 
     /// A type, possibly with explicit polymorphism: `'a 'b. t`.
     fn parse_poly_type(&mut self) -> Res<TypeParams> {
@@ -1705,14 +1688,6 @@ impl Parser {
         Ok(params)
     }
 
-    /// A type in an annotation (`e : t`): the path of its head type
-    /// constructor if it is a type constructor (applied), e.g. ("M", "t")
-    /// for `int M.t`, else None (see annotate).
-    fn parse_annotation(&mut self) -> Res<Option<Path>> {
-        self.parse_core_type()?;
-        Ok(self.type_head.clone())
-    }
-
     /// `[label:] t1 -> t2` (right associative) and below.
     fn parse_arrow_type(&mut self) -> Res<TypeParams> {
         let mut label = name(b"");
@@ -1733,7 +1708,6 @@ impl Parser {
         if self.accepts(Kind::MINUSGREATER) {
             let mut params = vec![(label, optional)];
             params.extend(self.parse_arrow_type()?);
-            self.type_head = None;
             return Ok(params);
         }
         if optional {
@@ -1754,7 +1728,6 @@ impl Parser {
             }
             self.parse_app_type()?;
             params = vec![];
-            self.type_head = None;
         }
         Ok(params)
     }
@@ -1765,7 +1738,7 @@ impl Parser {
         loop {
             self.skip_attributes()?;
             if self.kind(0) == Kind::LIDENT || self.kind(0) == Kind::UIDENT {
-                self.type_head = self.parse_type_path()?;
+                self.parse_type_path()?;
             } else {
                 return Ok(params);
             }
@@ -1795,7 +1768,6 @@ impl Parser {
     /// variant or object type...
     fn parse_atom_type(&mut self) -> Res<TypeParams> {
         let k = self.kind(0);
-        self.type_head = None;
         match k {
             Kind::QUOTE => {
                 self.advance();
@@ -1817,12 +1789,13 @@ impl Parser {
                 while self.accepts(Kind::COMMA) {
                     self.parse_core_type()?;
                     params = vec![];
-                    self.type_head = None;
                 }
                 self.expect(Kind::RPAREN)?;
                 return Ok(params);
             }
-            Kind::LIDENT | Kind::UIDENT => self.type_head = self.parse_type_path()?,
+            Kind::LIDENT | Kind::UIDENT => {
+                self.parse_type_path()?;
+            }
             // polymorphic variant types
             Kind::LBRACKET | Kind::LBRACKETGREATER | Kind::LBRACKETLESS | Kind::LBRACKETPERCENT => {
                 self.skip_balanced()?
@@ -2058,7 +2031,7 @@ impl Parser {
             }
         };
         self.skip_attributes()?;
-        let mut args = ConstructorArgs::Tuple(vec![]);
+        let mut args = ConstructorArgs::Tuple(0);
         if self.accepts(Kind::OF) {
             args = self.parse_constructor_arguments()?;
         } else if self.accepts(Kind::COLON) {
@@ -2079,16 +2052,15 @@ impl Parser {
         if self.kind(0) == Kind::LBRACE {
             return Ok(ConstructorArgs::Record(self.parse_record_declaration()?));
         }
-        let mut arg_types = vec![];
+        let mut n = 0;
         loop {
-            let start = self.pos;
             self.parse_app_type()?;
-            arg_types.push(type_name(&self.tokens[start..self.pos]));
+            n += 1;
             if !self.accepts(Kind::STAR) {
                 break;
             }
         }
-        Ok(ConstructorArgs::Tuple(arg_types))
+        Ok(ConstructorArgs::Tuple(n))
     }
 
     /// `{ [mutable] f1 : t1; ... }`: the fields.
@@ -2099,21 +2071,9 @@ impl Parser {
             let mutable = self.accepts(Kind::MUTABLE);
             let name = value(&self.expect(Kind::LIDENT)?);
             self.expect(Kind::COLON)?;
-            let start = self.pos;
             self.parse_poly_type()?;
-            // (a record whose fields are all floats is a float array)
-            let mut written = vec![];
-            for t in &self.tokens[start..self.pos] {
-                match t.kind {
-                    Kind::LIDENT | Kind::UIDENT => written.extend_from_slice(t.text()),
-                    Kind::DOT => written.push(b'.'),
-                    _ => written.push(b' '),
-                }
-            }
-            let is_float = written == b"float" || written == b"Float.t" || written == b"Stdlib.Float.t";
             self.skip_attributes()?;
-            let type_path = type_name(&self.tokens[start..self.pos]);
-            fields.push(FieldDecl { name, mutable, is_float, type_path });
+            fields.push(FieldDecl { name, mutable });
             if !self.accepts(Kind::SEMI) {
                 break;
             }
@@ -2639,7 +2599,7 @@ fn constant(tok: &Token) -> Res<Constant> {
     }
 }
 
-// -- Hints for disambiguation --
+// -- Exception cases --
 
 /// The constructor patterns at the top of a pattern (through `|` and
 /// `as`).
@@ -2663,70 +2623,15 @@ fn top_constructors<'a>(p: &'a mut Pat, result: &mut Vec<&'a mut Pat>) {
     }
 }
 
-/// The constructor patterns at the top of a pattern, or of the components
-/// of a tuple pattern (through `|` and `as`), with their position: "" at
-/// the top, "i." for the i-th component, "i.j." inside it...
-fn positioned_constructors<'a>(p: &'a mut Pat, position: &str, result: &mut Vec<(String, &'a mut Pat)>) {
-    if !matches!(p.desc, PatDesc::PTuple(_) | PatDesc::POr(..) | PatDesc::PAlias { .. }) {
-        let mut top = vec![];
-        top_constructors(p, &mut top);
-        result.extend(top.into_iter().map(|c| (position.to_string(), c)));
-        return;
-    }
-    match &mut p.desc {
-        PatDesc::PTuple(items) => {
-            for (i, item) in items.iter_mut().enumerate() {
-                positioned_constructors(item, &format!("{position}{i}."), result);
-            }
-        }
-        PatDesc::POr(left, right) => {
-            positioned_constructors(left, position, result);
-            positioned_constructors(right, position, result);
-        }
-        PatDesc::PAlias { pat, .. } => positioned_constructors(pat, position, result),
-        _ => unreachable!(),
-    }
-}
-
-/// The constructors at the top of the cases of a match all have the type
-/// of the matched value (and those at the same position in tuples, the
-/// type of that component): record their names in each of them
-/// (PConstruct.siblings).
-fn record_siblings(cases: &mut [Case]) {
-    let mut patterns = vec![];
-    for c in cases.iter_mut() {
-        positioned_constructors(&mut c.pat, "", &mut patterns);
-    }
-    let names: Vec<(String, Name)> = patterns
-        .iter()
-        .map(|(position, p)| match &p.desc {
-            PatDesc::PConstruct { name, .. } => (position.clone(), last_component(name)),
-            _ => unreachable!(),
-        })
-        .collect();
-    for (position, p) in patterns {
-        // the names of the constructors at the same position (once each)
-        let mut siblings: Vec<Name> = vec![];
-        for (other, name) in &names {
-            if *other == position && !siblings.contains(name) {
-                siblings.push(name.clone());
-            }
-        }
-        if let PatDesc::PConstruct { siblings: s, .. } = &mut p.desc {
-            *s = Siblings::Names(siblings);
-        }
-    }
-}
-
 /// The constructors at the top of the cases of an exception handler are
-/// exceptions (Siblings::Exception).
+/// exceptions (PConstruct's `exception`).
 fn mark_exception_cases(cases: &mut [Case]) {
     for c in cases {
         let mut top = vec![];
         top_constructors(&mut c.pat, &mut top);
         for p in top {
-            if let PatDesc::PConstruct { siblings, .. } = &mut p.desc {
-                *siblings = Siblings::Exception;
+            if let PatDesc::PConstruct { exception, .. } = &mut p.desc {
+                *exception = true;
             }
         }
     }
@@ -2743,22 +2648,15 @@ fn is_labels_module(name: &[u8]) -> bool {
     matches!(name, b"ArrayLabels" | b"BytesLabels" | b"ListLabels" | b"StringLabels" | b"FloatArrayLabels")
 }
 
-/// For an application `head args` (with these labels): record, in the
-/// constructors among the arguments of `M.f`, that they may be of a type
-/// of M (Construct.applied_in). Returns the labels to use (see
-/// is_labels_module).
-fn application_hints(head: &Expr, args: &mut [Expr], labels: Vec<Name>) -> Vec<Name> {
+/// For an application `head args` (with these labels): the labels to use
+/// (see is_labels_module).
+fn application_labels(head: &Expr, labels: Vec<Name>) -> Vec<Name> {
     let Expr::Var { path: Some(path), .. } = head else {
         return labels;
     };
     let Some(module) = path.first() else {
         return labels;
     };
-    for a in args.iter_mut() {
-        if let Expr::Construct { applied_in, .. } = a {
-            *applied_in = Some(module.clone());
-        }
-    }
     if is_labels_module(module) {
         if labels.iter().any(|l| !l.is_empty() && l[0] != b'~') {
             return labels;
@@ -2768,66 +2666,9 @@ fn application_hints(head: &Expr, args: &mut [Expr], labels: Vec<Name>) -> Vec<N
     labels
 }
 
-/// Record the type of the expression e given by an annotation (the path
-/// of its head type constructor, if any): on the constructors it may
-/// evaluate to (they are then disambiguated by that type).
-fn annotate(e: &mut Expr, path: &Option<Path>) {
-    let Some(p) = path else { return };
-    match e {
-        Expr::Construct { annot, .. } => {
-            if annot.is_none() {
-                *annot = Some(p.clone());
-            }
-        }
-        Expr::If { then_, else_, .. } => {
-            annotate(then_, path);
-            if let Some(else_) = else_ {
-                annotate(else_, path);
-            }
-        }
-        Expr::Match { cases, exn_cases, .. } => {
-            for c in cases {
-                annotate(&mut c.body, path);
-            }
-            for c in exn_cases.iter_mut().flatten() {
-                annotate(&mut c.body, path);
-            }
-        }
-        Expr::Try { body, cases } => {
-            annotate(body, path);
-            for c in cases {
-                annotate(&mut c.body, path);
-            }
-        }
-        Expr::Sequence(_, second) => annotate(second, path),
-        Expr::Let { body, .. } | Expr::LetOpen { body, .. } | Expr::LetModule { body, .. } => annotate(body, path),
-        Expr::LetException { body, .. } => annotate(body, path),
-        _ => {}
-    }
-}
-
-/// The same for a pattern.
-fn annotate_pattern(p: &mut Pat, path: &Option<Path>) {
-    let Some(new) = path else { return };
-    match &mut p.desc {
-        PatDesc::PConstruct { annot, .. } | PatDesc::PVar { annot, .. } => {
-            if annot.is_none() {
-                *annot = Some(new.clone());
-            }
-        }
-        PatDesc::POr(left, right) => {
-            annotate_pattern(left, path);
-            annotate_pattern(right, path);
-        }
-        PatDesc::PAlias { pat, .. } => annotate_pattern(pat, path),
-        _ => {}
-    }
-}
-
 /// If the tokens of a type are `[params] M.N.t` (and nothing else), the
-/// path of the type constructor ("M", "N", "t"). (Not the type_head of the
-/// type, which is also that of `(a * b) t`: this decides which types the
-/// disambiguation of constructors and fields knows.)
+/// path of the type constructor ("M", "N", "t"): for `type t = M.t = ...`
+/// and `#t` patterns.
 fn type_name(tokens: &[Token]) -> Option<Path> {
     let last = tokens.last()?;
     if last.kind != Kind::LIDENT {
@@ -2850,7 +2691,7 @@ fn type_name(tokens: &[Token]) -> Option<Path> {
 // -- Entry points --
 
 fn make_parser(text: &[u8], file: &Bytes) -> Res<Parser> {
-    Ok(Parser { tokens: tokenize(text, file)?, pos: 0, file: file.clone(), type_head: None })
+    Ok(Parser { tokens: tokenize(text, file)?, pos: 0, file: file.clone() })
 }
 
 /// The items of a .ml file; `file` is the name used in locations.

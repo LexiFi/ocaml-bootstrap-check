@@ -239,7 +239,7 @@ impl Interp {
                 v = if v == NONE { self.run(d, base)? } else { self.field(v, 0) };
             }
             let env = self.get_env(base, b.env);
-            if !self.matches(&b.matcher, v, base, &env, None)? {
+            if !self.matches(&b.matcher, v, base, &env)? {
                 return Err(self.location_exn(Predefined::MatchFailure, b.pat.loc.as_ref()));
             }
             if let Some(p) = &b.post {
@@ -513,8 +513,8 @@ impl Interp {
             Code::Special(a) => self.run_special(a, f),
             Code::Labelled(a) => self.run_labelled(a, f),
             Code::Fun(id, fc) => Ok(self.closure(*id, fc, f)),
-            Code::Construct(c) => self.run_construct(c, f, None),
-            Code::Deferred(d) => self.run_deferred(d, f, None),
+            Code::Construct(c) => self.run_construct(c, f),
+            Code::Deferred(d) => self.run_deferred(d, f),
             Code::Tuple(t) => self.run_tuple(t, f),
             Code::Record(r) if r.build.base.is_some() => self.run_record_with_base(r, f),
             Code::Record(r) => self.run_record(r, f),
@@ -525,7 +525,7 @@ impl Interp {
             Code::Object(items) => self.run_object(items, f),
             Code::ExtensionConstructor(name, env) => {
                 let env = self.get_env(f, *env);
-                let c = self.names.constructor(&env, name, None, ARITY_UNKNOWN, None);
+                let c = self.names.constructor(&env, name, ARITY_UNKNOWN, None);
                 if !c.extension {
                     fatal(format!("{} is not an extension constructor", show(name)))
                 }
@@ -598,14 +598,6 @@ impl Interp {
                 let module = self.run_module_expr(m, f)?;
                 Ok(self.module_value(&module))
             }
-        }
-    }
-
-    fn run_typed(&mut self, c: &Code, f: usize, t: Option<&Rc<TypeInfo>>) -> Res<Value> {
-        match c {
-            Code::Construct(c) => self.run_construct(c, f, t),
-            Code::Deferred(d) => self.run_deferred(d, f, t),
-            _ => self.run(c, f),
         }
     }
 
@@ -843,9 +835,7 @@ impl Interp {
     /// Is the record built by `b` (without base), whose value is `v`, of
     /// type `record`, a constant (see is_static)?
     fn static_record(&mut self, b: &RecordBuilder, record: &RecordType, v: Value) -> bool {
-        // (record.offset: an inline record, of a constructor by name; those
-        // of extension constructors are never constants, see run_construct)
-        if b.base.is_some() || record.unboxed || record.mutable.iter().any(|&m| m) {
+        if b.base.is_some() || record.mutable.iter().any(|&m| m) {
             return false;
         }
         for fi in &b.fields {
@@ -857,11 +847,7 @@ impl Interp {
         true
     }
 
-    fn field_value(&mut self, fi: &FieldInit, f: usize, record: &RecordType) -> Res<Value> {
-        if fi.typed {
-            let t = record.field_type(&fi.name);
-            return self.run_typed(&fi.code, f, t.as_ref());
-        }
+    fn field_value(&mut self, fi: &FieldInit, f: usize) -> Res<Value> {
         self.run(&fi.code, f)
     }
 
@@ -880,18 +866,14 @@ impl Interp {
             (Some(code), None) => Some(self.run(code, f)?),
             (_, base) => base,
         };
-        if record.unboxed {
-            // a single field: the record is its value
-            return self.field_value(&b.fields[0], f, record);
-        }
         let existing = b.orders.borrow().iter().find(|o| Rc::ptr_eq(&o.record, record)).cloned();
         let order = match existing {
             Some(o) => o,
             None => {
-                // (index, field) by decreasing index
+                // (index, field) by decreasing rank in the declaration
                 let mut pairs: Vec<(usize, usize)> =
                     b.fields.iter().enumerate().map(|(k, fi)| (record.index(&fi.name), k)).collect();
-                pairs.sort_by_key(|&(i, _)| std::cmp::Reverse(i));
+                pairs.sort_by_key(|&(i, _)| std::cmp::Reverse(record.rank[i]));
                 let (indices, which) = pairs.into_iter().unzip();
                 let o = Rc::new(RecordOrder { record: record.clone(), indices, which });
                 b.orders.borrow_mut().insert(0, o.clone());
@@ -914,9 +896,9 @@ impl Interp {
             }
         }
         for k in 0..b.fields.len() {
-            values[order.indices[k]] = self.field_value(&b.fields[order.which[k]], f, record)?;
+            values[order.indices[k]] = self.field_value(&b.fields[order.which[k]], f)?;
         }
-        values[record.offset + record.n] = self.descriptor(record);
+        values[record.n] = self.descriptor(record);
         Ok(self.make_block(t, &values))
     }
 
@@ -939,8 +921,7 @@ impl Interp {
     }
 
     /// For a constructor with an argument: builds its value, once the
-    /// constructor is resolved. (c is not unboxed without a record: see
-    /// run_construct)
+    /// constructor is resolved. (x is not unboxed: see run_construct)
     fn build_construct(&mut self, cc: &ConstructCode, x: &Constructor, f: usize) -> Res<Value> {
         if x.arity == 0 {
             fatal_at(
@@ -952,87 +933,51 @@ impl Interp {
         if x.by_name {
             // [name; arg]: one argument, whatever the arity (see env.rs,
             // Constructor)
-            let a = match arg {
-                ConstructArg::Record(r) => match &x.record {
-                    Some(record) => self.build_record(&r.build, f, record, 0, None)?,
-                    None => self.run_record_code(r, f)?,
-                },
-                ConstructArg::Tuple(t, typed) => {
-                    // (the arguments take their types if declared)
-                    let n = t.codes.len();
-                    let mut values = vec![Value::UNIT; n];
-                    for i in (0..n).rev() {
-                        values[i] = if typed[i] && x.arity as usize == n {
-                            let at = argument_type(x, i);
-                            self.run_typed(&t.codes[i], f, at.as_ref())?
-                        } else {
-                            self.run(&t.codes[i], f)?
-                        };
-                    }
-                    self.make_block(0, &values)
-                }
-                ConstructArg::Other(..) => self.run_whole(arg, f, Some(x))?,
+            let a = match (arg, &x.record) {
+                (ConstructArg::Record(r), Some(record)) => self.build_record(&r.build, f, record, 0, None)?,
+                _ => self.run_whole(arg, f)?,
             };
             let name = self.by_name_values(x).0;
             return Ok(self.make_block(tag::BY_NAME, &[name, a]));
         }
+        // positional: [arg1; ...; argn] with its tag
         if let Some(record) = &x.record {
             let ConstructArg::Record(r) = arg else { fatal(format!("constructor {} expects a record", show(&x.name))) };
-            let t = if x.by_name { tag::BY_NAME } else { x.tag as u8 };
-            let block = self.build_record(&r.build, f, record, t, None)?;
-            if let Some(slot) = x.slot {
-                self.rt.heap.set_field(block, 0, slot);
-            }
-            if x.by_name {
-                let (name, _) = self.by_name_values(x);
-                self.rt.heap.set_field(block, 0, name);
-            }
-            return Ok(block);
+            return self.build_record(&r.build, f, record, x.tag as u8, None);
         }
-        let offset = x.offset();
-        let mut args = vec![Value::UNIT; offset + x.arity as usize];
+        let mut args = vec![Value::UNIT; x.arity as usize];
         if x.arity == 1 {
-            args[offset] = self.run_whole(arg, f, Some(x))?;
+            args[0] = self.run_whole(arg, f)?;
         } else {
-            let ConstructArg::Tuple(t, typed) = arg else {
+            let ConstructArg::Tuple(t) = arg else {
                 fatal(format!("constructor {} expects {} arguments", show(&x.name), x.arity))
             };
             if t.codes.len() != x.arity as usize {
                 fatal(format!("constructor {} expects {} arguments", show(&x.name), x.arity));
             }
             for i in (0..x.arity as usize).rev() {
-                args[offset + i] = if typed[i] {
-                    let at = argument_type(x, i);
-                    self.run_typed(&t.codes[i], f, at.as_ref())?
-                } else {
-                    self.run(&t.codes[i], f)?
-                };
+                args[i] = self.run(&t.codes[i], f)?;
             }
-        }
-        if let Some(slot) = x.slot {
-            args[0] = slot;
-            return Ok(self.make_block(0, &args));
-        }
-        if x.by_name {
-            args[0] = self.by_name_values(x).0;
-            return Ok(self.make_block(tag::BY_NAME, &args));
         }
         Ok(self.make_block(x.tag as u8, &args))
     }
 
-    /// The value of the argument of a constructor of arity 1 (taking the
-    /// type of the argument if `x` is given).
-    fn run_whole(&mut self, arg: &ConstructArg, f: usize, x: Option<&Constructor>) -> Res<Value> {
+    /// The value of the argument of a constructor, as written.
+    fn run_whole(&mut self, arg: &ConstructArg, f: usize) -> Res<Value> {
         match arg {
             ConstructArg::Record(r) => self.run_record_code(r, f),
-            ConstructArg::Tuple(t, _) => self.run_tuple(t, f),
-            ConstructArg::Other(code, typed, _) => match x {
-                Some(x) if *typed => {
-                    let at = argument_type(x, 0);
-                    self.run_typed(code, f, at.as_ref())
-                }
-                _ => self.run(code, f),
-            },
+            ConstructArg::Tuple(t) => self.run_tuple(t, f),
+            ConstructArg::Other(code, _) => self.run(code, f),
+        }
+    }
+
+    /// Is `a`, made by `arg` (for the constructor x), a constant?
+    fn static_arg(&mut self, arg: &ConstructArg, x: &Constructor, a: Value) -> bool {
+        match (arg, &x.record) {
+            (ConstructArg::Record(r), Some(record)) => self.static_record(&r.build, record, a),
+            (ConstructArg::Record(r), None) => r.shared.is(a),
+            (ConstructArg::Tuple(t), _) => t.shared.is(a),
+            (ConstructArg::Other(_, s), _) => self.is_static(s, a),
         }
     }
 
@@ -1044,26 +989,22 @@ impl Interp {
                 format!("constructor {} used without its argument (wrong constructor of that name?)", show(&x.name)),
             );
         }
-        let v = if x.by_name { self.by_name_values(x).1 } else { x.slot.unwrap_or(Value::of_int(x.tag)) };
+        let v = if x.by_name { self.by_name_values(x).1 } else { Value::of_int(x.tag) };
         if cc.shared.unknown() {
-            cc.shared.set(x.slot.is_none(), v);
+            cc.shared.set(true, v);
         }
         v
     }
 
-    fn run_construct(&mut self, cc: &ConstructCode, f: usize, t: Option<&Rc<TypeInfo>>) -> Res<Value> {
+    fn run_construct(&mut self, cc: &ConstructCode, f: usize) -> Res<Value> {
         let env = self.get_env(f, cc.env);
-        let mut hint = t.map(type_hint);
-        if let Some(annot) = &cc.annot {
-            hint = annotation_hint(annot, &env);
-        }
-        let x = self.names.node_constructor(&cc.resolved, hint.as_ref(), &env, cc.where_.as_ref());
+        let x = self.names.node_constructor(&cc.resolved, &env, cc.where_.as_ref());
         let Some(arg) = &cc.arg else { return Ok(self.construct_constant(&x, cc)) };
         if x.unboxed && x.record.is_none() {
             // the value is the argument
             return match &cc.tail_arg {
                 Some(code) => self.run(code, f),
-                None => self.run_whole(arg, f, None),
+                None => self.run_whole(arg, f),
             };
         }
         if let SharedState::Value(v) = cc.shared.get() {
@@ -1072,44 +1013,29 @@ impl Interp {
         let v = self.build_construct(cc, &x, f)?;
         if cc.shared.unknown() {
             // (exceptions are not constants: ocamlc allocates them)
-            let mut is_constant = x.slot.is_none() && !x.unboxed && !x.extension;
-            if is_constant && x.by_name {
-                let a = self.field(v, 1);
-                is_constant = match arg {
-                    ConstructArg::Record(r) => match &x.record {
-                        Some(record) => self.static_record(&r.build, record, a),
-                        None => r.shared.is(a),
-                    },
-                    ConstructArg::Tuple(t, _) => (0..t.codes.len()).all(|i| {
-                        let y = self.field(a, i);
-                        self.is_static(&t.statics[i], y)
-                    }),
-                    ConstructArg::Other(_, _, s) => self.is_static(s, a),
-                };
-            } else if is_constant {
-                is_constant = match (arg, &x.record) {
-                    (ConstructArg::Record(r), Some(record)) => self.static_record(&r.build, record, v),
-                    _ if x.arity == 1 => {
-                        let a = self.field(v, x.offset());
-                        match arg {
-                            ConstructArg::Other(_, _, s) => self.is_static(s, a),
-                            ConstructArg::Tuple(t, _) => t.shared.is(a),
-                            ConstructArg::Record(r) => r.shared.is(a),
-                        }
-                    }
-                    (ConstructArg::Tuple(t, _), _) => (0..x.arity as usize).all(|i| {
-                        let a = self.field(v, x.offset() + i);
+            let is_constant = !x.extension
+                && if x.by_name {
+                    let a = self.field(v, 1);
+                    self.static_arg(arg, &x, a)
+                } else if let (ConstructArg::Record(r), Some(record)) = (arg, &x.record) {
+                    self.static_record(&r.build, record, v)
+                } else if x.arity == 1 {
+                    let a = self.field(v, 0);
+                    self.static_arg(arg, &x, a)
+                } else if let ConstructArg::Tuple(t) = arg {
+                    (0..x.arity as usize).all(|i| {
+                        let a = self.field(v, i);
                         self.is_static(&t.statics[i], a)
-                    }),
-                    _ => false,
+                    })
+                } else {
+                    false
                 };
-            }
             cc.shared.set(is_constant, v);
         }
         Ok(v)
     }
 
-    fn run_deferred(&mut self, d: &DeferredCode, f: usize, t: Option<&Rc<TypeInfo>>) -> Res<Value> {
+    fn run_deferred(&mut self, d: &DeferredCode, f: usize) -> Res<Value> {
         let existing = d.compiled.borrow().clone();
         let code = match existing {
             Some(c) => c,
@@ -1119,7 +1045,7 @@ impl Interp {
                 c
             }
         };
-        self.run_typed(&code, f, t)
+        self.run(&code, f)
     }
 
     fn run_record_code(&mut self, r: &RecordCode, f: usize) -> Res<Value> {
@@ -1174,47 +1100,17 @@ impl Interp {
         Ok(block)
     }
 
-    fn annotated_position(&self, c: &FieldCode, env_v: Value) -> Option<usize> {
-        if let Some((e, p)) = c.annotated.get()
-            && e == env_v
-        {
-            return p;
-        }
-        let env = self.value_env(env_v);
-        let mut position = None;
-        if let Some(Entry::Type(t)) = env_find_path(env, Ns::Type, c.annot.as_ref().unwrap()) {
-            let info = resolve_type(&t);
-            if let Some(r) = info.record.get() {
-                position = r.positions.get(&c.short).copied();
-            }
-        }
-        c.annotated.set(Some((env_v, position)));
-        position
-    }
-
     fn run_field(&mut self, c: &FieldCode, f: usize) -> Res<Value> {
         let r = self.run(&c.record, f)?;
         let size = if self.is_block(r) { self.block_size(r) as i64 } else { -1 };
-        if size >= 0 {
-            if let Some(rt) = self.record_type_of(r)
-                && let Some(&p) = rt.positions.get(&c.short)
-            {
-                return Ok(self.get_field(r, p));
-            }
-            if c.annot.is_some() {
-                let env_v = self.get(f, c.env);
-                if let Some(p) = self.annotated_position(c, env_v)
-                    && (p as i64) < size
-                {
-                    return Ok(self.get_field(r, p));
-                }
-            }
+        if size >= 0
+            && let Some(rt) = self.record_type_of(r)
+            && let Some(&p) = rt.positions.get(&c.short)
+        {
+            return Ok(self.get_field(r, p));
         }
         let env = self.get_env(f, c.env);
         let fld = self.names.field(&env, &c.name, size);
-        if fld.record.unboxed {
-            return Ok(r);
-        }
         if fld.index as i64 >= size {
             fatal_at(
                 c.where_.as_ref(),
@@ -1325,7 +1221,7 @@ impl Interp {
         let env = self.get_env(f, c.env);
         for b in &c.bindings {
             let v = self.run(&b.value, f)?;
-            if !self.matches(&b.matcher, v, f, &env, None)? {
+            if !self.matches(&b.matcher, v, f, &env)? {
                 return Err(self.location_exn(Predefined::MatchFailure, b.failure_loc.as_ref()));
             }
             if let Some(p) = &b.post {
@@ -1338,7 +1234,7 @@ impl Interp {
     fn select_case(&mut self, cs: &Cases, v: Value, f: usize) -> Res<Option<Value>> {
         let env = self.get_env(f, cs.env);
         for cc in &cs.cases {
-            if self.matches(&cc.matcher, v, f, &env, None)? {
+            if self.matches(&cc.matcher, v, f, &env)? {
                 if let Some(p) = &cc.post {
                     self.run_post(p, f, &env);
                 }
@@ -1537,19 +1433,19 @@ impl Interp {
 
     // -- Patterns --
 
-    pub fn matches(&mut self, m: &Matcher, v: Value, f: usize, env: &Rc<Env>, t: Option<&Rc<TypeInfo>>) -> Res<bool> {
+    pub fn matches(&mut self, m: &Matcher, v: Value, f: usize, env: &Rc<Env>) -> Res<bool> {
         Ok(match m {
             Matcher::Any => true,
             Matcher::Var(slot) => {
                 self.set_slot(f, *slot, v);
                 true
             }
-            Matcher::Construct(c) => return self.match_construct(c, v, f, env, t),
+            Matcher::Construct(c) => return self.match_construct(c, v, f, env),
             Matcher::Const(k) => self.match_const(k, v),
             Matcher::Tuple(items) => {
                 for (i, item) in items.iter().enumerate() {
                     let x = self.get_field(v, i);
-                    if !self.matches(item, x, f, env, None)? {
+                    if !self.matches(item, x, f, env)? {
                         return Ok(false);
                     }
                 }
@@ -1564,15 +1460,15 @@ impl Interp {
                 }
                 for (i, item) in items.iter().enumerate() {
                     let x = self.get_field(v, i);
-                    if !self.matches(item, x, f, env, None)? {
+                    if !self.matches(item, x, f, env)? {
                         return Ok(false);
                     }
                 }
                 true
             }
-            Matcher::Record(r) => return self.match_record_pattern(r, v, f, env, t),
+            Matcher::Record(r) => return self.match_record_pattern(r, v, f, env),
             Matcher::Alias(inner, slot) => {
-                if !self.matches(inner, v, f, env, None)? {
+                if !self.matches(inner, v, f, env)? {
                     return Ok(false);
                 }
                 self.set_slot(f, *slot, v);
@@ -1581,26 +1477,26 @@ impl Interp {
             // Both sides bind the same variables (in the same slots), so
             // bindings left over by a failed attempt on the left are
             // overwritten on the right.
-            Matcher::Or(l, r) => self.matches(l, v, f, env, None)? || self.matches(r, v, f, env, None)?,
+            Matcher::Or(l, r) => self.matches(l, v, f, env)? || self.matches(r, v, f, env)?,
             Matcher::Range(low, high) => v.is_int() && *low <= v.int() && v.int() <= *high,
             Matcher::Variant(hash, arg) => match arg {
                 None => v.is_int() && v == *hash,
                 Some(a) => {
                     self.is_block(v) && self.field(v, 0) == *hash && {
                         let x = self.field(v, 1);
-                        self.matches(a, x, f, env, None)?
+                        self.matches(a, x, f, env)?
                     }
                 }
             },
             Matcher::Lazy(inner) => {
                 let x = self.lazy_force(v)?;
-                self.matches(inner, x, f, env, None)?
+                self.matches(inner, x, f, env)?
             }
             Matcher::LocalOpen(mexpr, inner) => {
                 let module = self.eval_module_expr(mexpr, env, None)?;
                 let Some(vars) = module.vars().cloned() else { fatal("open of a functor") };
                 let e = new_env(vars, Some(env.clone()));
-                self.matches(inner, v, f, &e, None)?
+                self.matches(inner, v, f, &e)?
             }
             Matcher::Type(path) => {
                 let Some(t) = env_lookup_path(env, Ns::Type, path).type_info() else {
@@ -1627,89 +1523,34 @@ impl Interp {
     }
 
     /// Match the fields of a record pattern against a block of the given
-    /// record type. A constructor there has the type of the field.
-    fn match_record(
-        &mut self,
-        fields: &[FieldMatcher],
-        v: Value,
-        f: usize,
-        env: &Rc<Env>,
-        record: &RecordType,
-    ) -> Res<bool> {
+    /// record type.
+    fn match_record(&mut self, fields: &[FieldMatcher], v: Value, f: usize, env: &Rc<Env>, record: &RecordType) -> Res<bool> {
         for fm in fields {
-            let x = if record.unboxed { v } else { self.get_field(v, record.index(&fm.name)) };
-            let t = if fm.typed { record.field_type(&fm.name) } else { None };
-            if !self.matches(&fm.matcher, x, f, env, t.as_ref())? {
+            let x = self.get_field(v, record.index(&fm.name));
+            if !self.matches(&fm.matcher, x, f, env)? {
                 return Ok(false);
             }
         }
         Ok(true)
     }
 
-    fn match_record_pattern(
-        &mut self,
-        r: &RecordPattern,
-        v: Value,
-        f: usize,
-        env: &Rc<Env>,
-        t: Option<&Rc<TypeInfo>>,
-    ) -> Res<bool> {
+    fn match_record_pattern(&mut self, r: &RecordPattern, v: Value, f: usize, env: &Rc<Env>) -> Res<bool> {
         let size = if self.is_block(v) { self.block_size(v) as i64 } else { -1 };
-        let has_fields = |rt: &RecordType| r.names.iter().all(|n| rt.has_field(short_name(n)));
         if size >= 0
             && let Some(rt) = self.record_type_of(v)
-            && has_fields(&rt)
+            && r.names.iter().all(|n| rt.has_field(short_name(n)))
         {
-            return self.match_record(&r.fields, v, f, env, &rt);
-        }
-        // The type of the value, if known (`C {f = ...}`, from the declared
-        // type of the argument of C), e.g. Val_prim {prim_name = ...} in
-        // 5.6's typecore.ml, where another record with a prim_name field,
-        // and as many fields, is in scope (Typedtree.primitive_description)
-        if let Some(rt) = t.and_then(|t| t.record.get())
-            && size >= 0
-            && has_fields(rt)
-            && (rt.unboxed || rt.size() as i64 == size)
-        {
-            let rt = rt.clone();
             return self.match_record(&r.fields, v, f, env, &rt);
         }
         let rt = self.names.record_type(env, &r.names, false, size);
         self.match_record(&r.fields, v, f, env, &rt)
     }
 
-    fn match_construct(
-        &mut self,
-        m: &ConstructMatcher,
-        v: Value,
-        f: usize,
-        env: &Rc<Env>,
-        t: Option<&Rc<TypeInfo>>,
-    ) -> Res<bool> {
-        let mut hint = m.siblings.clone();
-        if let Some(annot) = &m.annot {
-            if let Some(h) = annotation_hint(annot, env) {
-                hint = Some(h);
-            }
-        } else if hint.is_none()
-            && let Some(t) = t
-            && t.n_constructors() > 0
-        {
-            hint = Some(constructor_names(t));
-        }
-        let c = self.names.node_constructor(&m.resolved, hint.as_ref(), env, m.where_.as_ref());
+    fn match_construct(&mut self, m: &ConstructMatcher, v: Value, f: usize, env: &Rc<Env>) -> Res<bool> {
+        let c = self.names.node_constructor(&m.resolved, env, m.where_.as_ref());
         let mut v = v;
         if self.is_string(v) && &*c.name == b"Format" && c.arity == 2 {
             v = self.string_to_format(v, &c)?;
-        }
-        if c.unboxed {
-            if let (Some(record), Some(fields)) = (&c.record, m.record()) {
-                return self.match_record(fields, v, f, env, record);
-            }
-            return match &m.whole {
-                Some(w) => self.matches(w, v, f, env, None),
-                None => Ok(true),
-            };
         }
         if c.by_name {
             // [name; arg] (see build_construct)
@@ -1720,78 +1561,46 @@ impl Interp {
             let Some(whole) = m.whole.as_ref().filter(|_| m.has_arg) else { return Ok(true) };
             let a = self.get_field(v, 1);
             return match whole {
-                Matcher::Record(r) => self.match_record_pattern(r, a, f, env, None),
-                Matcher::Tuple(items) if c.arity as usize == items.len() => {
-                    for (i, item) in items.iter().enumerate() {
-                        let at = if m.items_typed[i] { argument_type(&c, i) } else { None };
-                        let y = self.get_field(a, i);
-                        if !self.matches(item, y, f, env, at.as_ref())? {
-                            return Ok(false);
-                        }
-                    }
-                    Ok(true)
-                }
-                w => {
-                    let at = if m.whole_typed && c.arity == 1 { argument_type(&c, 0) } else { None };
-                    self.matches(w, a, f, env, at.as_ref())
-                }
+                Matcher::Record(r) => self.match_record_pattern(r, a, f, env),
+                w => self.matches(w, a, f, env),
             };
         }
-        let offset = match c.slot {
-            None => {
-                if c.arity == 0 {
-                    return Ok(v.is_int() && v.int() == c.tag);
-                }
-                if !self.is_block(v) || self.tag(v) as i64 != c.tag {
-                    return Ok(false);
-                }
-                0
-            }
-            Some(slot) => {
-                if c.arity == 0 {
-                    return Ok(v == slot);
-                }
-                if !self.is_block(v) || self.tag(v) != 0 || self.field(v, 0) != slot {
-                    return Ok(false);
-                }
-                1
-            }
-        };
-        if !m.has_arg {
-            return Ok(true);
-        }
-        if let Some(record) = &c.record {
-            if let Some(fields) = m.record() {
-                if record.size() != self.block_size(v) {
-                    fatal_at(
-                        m.loc.as_ref(),
-                        format!(
-                            "constructor {}: its inline record has {} fields, not {} (wrong constructor?)",
-                            show(&c.name),
-                            record.size(),
-                            self.block_size(v)
-                        ),
-                    );
-                }
+        // positional: [arg1; ...; argn] with its tag
+        if c.unboxed {
+            if let (Some(record), Some(fields)) = (&c.record, m.record()) {
                 return self.match_record(fields, v, f, env, record);
             }
-            // C r: r is the block itself
-            return self.matches(m.whole.as_ref().unwrap(), v, f, env, None);
+            return match &m.whole {
+                Some(w) => self.matches(w, v, f, env),
+                None => Ok(true),
+            };
+        }
+        if c.arity == 0 {
+            return Ok(v.is_int() && v.int() == c.tag);
+        }
+        if !self.is_block(v) || self.tag(v) as i64 != c.tag {
+            return Ok(false);
+        }
+        let Some(whole) = m.whole.as_ref().filter(|_| m.has_arg) else { return Ok(true) };
+        if let Some(record) = &c.record {
+            return match m.record() {
+                Some(fields) => self.match_record(fields, v, f, env, record),
+                // C r: r is the block itself
+                None => self.matches(whole, v, f, env),
+            };
         }
         if c.arity == 1 {
-            let x = self.get_field(v, offset);
-            let at = if m.whole_typed { argument_type(&c, 0) } else { None };
-            return self.matches(m.whole.as_ref().unwrap(), x, f, env, at.as_ref());
+            let x = self.get_field(v, 0);
+            return self.matches(whole, x, f, env);
         }
-        let items = match &m.whole {
-            Some(Matcher::Any) => return Ok(true), // C _ for any number of args
-            Some(Matcher::Tuple(items)) if items.len() == c.arity as usize => items,
+        let items = match whole {
+            Matcher::Any => return Ok(true), // C _ for any number of args
+            Matcher::Tuple(items) if items.len() == c.arity as usize => items,
             _ => fatal(format!("constructor {} expects {} arguments", show(&c.name), c.arity)),
         };
         for (i, item) in items.iter().enumerate() {
-            let at = if m.items_typed[i] { argument_type(&c, i) } else { None };
-            let x = self.get_field(v, offset + i);
-            if !self.matches(item, x, f, env, at.as_ref())? {
+            let x = self.get_field(v, i);
+            if !self.matches(item, x, f, env)? {
                 return Ok(false);
             }
         }

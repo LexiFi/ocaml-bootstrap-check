@@ -67,15 +67,11 @@ pub enum Expr {
         loc: Option<Loc>,
     },
     /// A constructor, possibly applied (several arguments: a Tuple).
-    /// `where_`: its location; `annot`: the path of its type, if given by
-    /// an annotation; `applied_in`: the module of the function it is an
-    /// argument of (`M.f C`).
+    /// `where_`: its location.
     Construct {
         name: Name,
         arg: Option<Box<Expr>>,
         where_: Option<Loc>,
-        annot: Option<Path>,
-        applied_in: Option<Name>,
     },
     Tuple(Vec<Expr>),
     Variant {
@@ -208,24 +204,11 @@ pub struct Pat {
     pub loc: Option<Loc>,
 }
 
-/// The constructors of the other cases of a match, for a constructor
-/// pattern at the top of a case (see disambiguate.rs).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Siblings {
-    None,
-    /// their names, each once
-    Names(Vec<Name>),
-    /// in an exception handler
-    Exception,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum PatDesc {
     PAny,
-    /// `annot`: the path of its type, given by an annotation `(x : M.t)`.
     PVar {
         name: Name,
-        annot: Option<Path>,
     },
     PConst(Constant),
     /// `'a'..'z'`: the codes
@@ -235,12 +218,11 @@ pub enum PatDesc {
     },
     PTuple(Vec<Pat>),
     /// `where_`: where the constructor is (the pattern's loc is extended
-    /// to its parentheses).
+    /// to its parentheses); `exception`: at the top of an exception case.
     PConstruct {
         name: Name,
         arg: Option<Box<Pat>>,
-        siblings: Siblings,
-        annot: Option<Path>,
+        exception: bool,
         where_: Option<Loc>,
     },
     PVariant {
@@ -275,12 +257,11 @@ pub struct ConstructorDecl {
     pub args: ConstructorArgs,
 }
 
-/// The arguments of a constructor: for each, the path of its type if it
-/// is a type name (none for a constant constructor); or the fields of an
-/// inline record.
+/// The arguments of a constructor: their number (0 for a constant
+/// constructor), or the fields of an inline record.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConstructorArgs {
-    Tuple(Vec<Option<Path>>),
+    Tuple(usize),
     Record(Vec<FieldDecl>),
 }
 
@@ -288,7 +269,7 @@ impl ConstructorDecl {
     /// The number of arguments (of fields, for an inline record).
     pub fn arity(&self) -> i64 {
         match &self.args {
-            ConstructorArgs::Tuple(types) => types.len() as i64,
+            ConstructorArgs::Tuple(n) => *n as i64,
             ConstructorArgs::Record(fields) => fields.len() as i64,
         }
     }
@@ -299,22 +280,13 @@ impl ConstructorDecl {
             ConstructorArgs::Tuple(_) => None,
         }
     }
-
-    pub fn arg_types(&self) -> Option<Vec<Option<Path>>> {
-        match &self.args {
-            ConstructorArgs::Tuple(types) => Some(types.clone()),
-            ConstructorArgs::Record(_) => None,
-        }
-    }
 }
 
-/// A record field; `is_float`: its type is written float.
+/// A record field.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldDecl {
     pub name: Name,
     pub mutable: bool,
-    pub is_float: bool,
-    pub type_path: Option<Path>,
 }
 
 /// `type name = ...`: its constructors, its fields, and for `#t`

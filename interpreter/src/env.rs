@@ -14,7 +14,7 @@
 //! type checker, and when the name in scope is not the right one,
 //! disambiguate.rs looks for the right one there.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -319,54 +319,39 @@ pub fn join_path<N: AsRef<[u8]>>(names: &[N]) -> String {
 
 // -- Declarations: types, constructors, records ------------------------------------------
 
-/// What the expected type of a constructor is, when known (see
-/// disambiguate.rs): the names of the other constructors of its type; the
-/// type itself; or that it is an exception. Hints are compared by address:
-/// each is made once (by a pattern, for its siblings; by a type, for its
-/// constructor names).
-pub enum Hint {
-    Names(Vec<Name>),
-    Type(Rc<TypeInfo>),
-    Exception,
-}
-
 /// A constructor of a variant type. A constant constructor (arity 0) is
 /// the int `tag`; the others a block with that tag and one field per
 /// argument. Constant and non-constant constructors of a type are numbered
 /// separately, in the order of the type definition.
 ///
 /// For a constructor with an inline record argument (`C of { ... }`),
-/// `record` is its record type: the fields are those of the block.
+/// `record` is its record type.
 ///
-/// Exceptions and other constructors of extensible types have a `slot`
-/// instead of a tag: a constant one is its slot, the others [slot; arg1;
-/// ...; argn].
+/// Constructors are represented by their names (`by_name`, see
+/// tag::BY_NAME), not by tags: a constant one is [name] (one such block per
+/// name, Interp::by_name), the others [name; arg], with one argument
+/// whatever the arity: the argument, the tuple of the arguments, or the
+/// inline record (a record of its own). So a constructor needs no type to
+/// be built or matched: two constructors of the same name have the same
+/// values whatever their types, if both are constant or neither is. This
+/// holds for exceptions and the other constructors of extensible types
+/// (`extension`) too: two exceptions of the same name are the same, which
+/// the compiler does not mind. [@@unboxed] does not matter.
 ///
-/// The only constructor (with a single argument) of a type declared
-/// [@@unboxed] is represented by its argument (`unboxed`).
-///
-/// The other constructors of variant types are represented by their
-/// names (`by_name`, see tag::BY_NAME), not by tags: a block [name; arg1;
-/// ...; argn], and [name] for a constant one (one such block per name,
-/// Interp::by_name). So a constructor needs no type to be built or matched:
-/// two constructors of the same name, in different types, have the same
-/// values. Not so (positional, as in OCaml) for the predefined types, and
-/// the types of the standard library whose values the runtime reads or
-/// makes (positional_type).
+/// Positional constructors, as in OCaml: those of the predefined types, and
+/// of the types of the standard library whose values the runtime reads or
+/// makes (positional_type). A constant one is the int `tag`, the others a
+/// block with that tag and one field per argument (or the fields of the
+/// inline record, then its descriptor); constant and non-constant
+/// constructors of a type are numbered separately, in the order of the
+/// type definition. The only constructor (with a single argument) of a type
+/// declared [@@unboxed] is its argument (`unboxed`).
 pub struct Constructor {
     pub name: Name,
     pub tag: i64,
     pub arity: i64,
     pub record: Option<Rc<RecordType>>,
-    pub slot: Option<Value>,
     pub unboxed: bool,
-    pub type_info: Option<Rc<TypeInfo>>,
-    /// the paths of the types of the arguments, if known
-    pub arg_types: Option<Vec<Option<Path>>>,
-    /// where arg_types are looked up
-    pub env: Option<Rc<Env>>,
-    /// the file declaring it (no extension)
-    pub origin: Option<Bytes>,
     pub by_name: bool,
     /// an exception or other extension constructor (by name too: two
     /// exceptions of the same name are the same, which the compiler does
@@ -377,30 +362,18 @@ pub struct Constructor {
 }
 
 impl Constructor {
-    /// A constructor known by its representation only (predefined, or
-    /// an exception): no type, no record.
-    pub fn new(name: &[u8], tag: i64, arity: i64, slot: Option<Value>) -> Constructor {
+    /// A positional constructor, without record.
+    pub fn new(name: &[u8], tag: i64, arity: i64) -> Constructor {
         Constructor {
             name: name.into(),
             tag,
             arity,
             record: None,
-            slot,
             unboxed: false,
-            type_info: None,
-            arg_types: None,
-            env: None,
-            origin: None,
             by_name: false,
             extension: false,
             by_name_values: Cell::new(None),
         }
-    }
-
-    /// The number of fields before the arguments: 1 for the slot of an
-    /// extension constructor or the name of a constructor by name.
-    pub fn offset(&self) -> usize {
-        if self.slot.is_some() || self.by_name { 1 } else { 0 }
     }
 }
 
@@ -455,25 +428,25 @@ pub fn bind_exception(vars: &mut Table, name: &[u8], c: Rc<Constructor>) {
 }
 
 /// A record type: its fields in order. Records are represented by name
-/// (see Runtime::descriptor): blocks with tag 0 of the fields in the order
-/// of their labels, then the descriptor of the labels. (Inline records are
-/// stored after the name of their constructor, hence `offset`.) So the
-/// records of all the types with the same labels have the same
-/// representation, and a record says where its fields are
-/// (Interp::record_type_of). Unlike OCaml, a record whose fields are all
-/// floats is not a float array (`float` is always false), and a record with a
-/// single field declared [@@unboxed] is a block too (`unboxed`: false).
+/// (see Runtime::descriptor): blocks of the fields in the order of their
+/// labels (`names`), then the descriptor of the labels. So the records of
+/// all the types with the same labels have the same representation, and a
+/// record says where its fields are (Interp::record_type_of). An inline
+/// record is a record of its own, the argument of its constructor (see
+/// Constructor), but for positional constructors, whose block is the
+/// record (with their tag). Unlike OCaml, a record whose fields are all
+/// floats is not a float array, and a record with a single field declared
+/// [@@unboxed] is a block too.
 pub struct RecordType {
     pub n: usize,
+    /// the labels, sorted
     pub names: Vec<Name>,
     pub mutable: Vec<bool>,
-    pub type_paths: Vec<Option<Path>>,
-    /// where the field types are looked up
-    pub env: OnceCell<Rc<Env>>,
+    /// for each field (in the order of `names`), its rank in the type
+    /// declaration: ocamlc evaluates the fields of a record expression in
+    /// the reverse order of the declaration
+    pub rank: Vec<usize>,
     pub positions: HashMap<Name, usize>,
-    pub offset: usize,
-    pub float: bool,
-    pub unboxed: bool,
     /// its descriptor, once made (Interp::descriptor)
     pub descriptor: Cell<Option<Value>>,
 }
@@ -481,23 +454,19 @@ pub struct RecordType {
 impl RecordType {
     /// The number of fields of the blocks (with the descriptor).
     pub fn size(&self) -> usize {
-        self.offset + self.n + 1
+        self.n + 1
     }
 
     /// The record type of the labels `names` (sorted), as found in a
     /// descriptor, when no declared type has them (no field types).
-    pub fn of_labels(names: Vec<Name>, offset: usize) -> RecordType {
-        let positions = names.iter().enumerate().map(|(i, n)| (n.clone(), i + offset)).collect();
+    pub fn of_labels(names: Vec<Name>) -> RecordType {
+        let positions = names.iter().enumerate().map(|(i, n)| (n.clone(), i)).collect();
         RecordType {
             n: names.len(),
             mutable: vec![true; names.len()],
-            type_paths: vec![None; names.len()],
+            rank: (0..names.len()).collect(),
             names,
-            env: OnceCell::new(),
             positions,
-            offset,
-            float: false,
-            unboxed: false,
             descriptor: Cell::new(None),
         }
     }
@@ -519,20 +488,6 @@ impl RecordType {
     pub fn has_field(&self, name: &[u8]) -> bool {
         self.positions.contains_key(name)
     }
-
-    /// The type of a field, if known.
-    pub fn field_type(&self, name: &[u8]) -> Option<Rc<TypeInfo>> {
-        let s = short_name(name);
-        match self.names.iter().position(|n| &**n == s) {
-            Some(i) => find_type(self.env.get(), self.type_paths[i].as_ref()),
-            None => fatal(format!("no field {} in this record", show(s))),
-        }
-    }
-}
-
-fn find_type(env: Option<&Rc<Env>>, path: Option<&Path>) -> Option<Rc<TypeInfo>> {
-    let t = env_find_path(env?, Ns::Type, path?)?.type_info()?;
-    Some(resolve_type(&t))
 }
 
 /// A record field: its record type and position.
@@ -547,35 +502,16 @@ pub struct Field {
 /// abbreviation of (paths looked up in `env`).
 pub struct TypeInfo {
     pub name: Bytes,
-    pub record: OnceCell<Rc<RecordType>>,
     pub constructors: RefCell<Vec<Rc<Constructor>>>,
     pub tags: Vec<Name>,
     pub includes: Vec<Path>,
     pub env: Rc<Env>,
-    name_set: OnceCell<Rc<Hint>>,
-    as_hint: OnceCell<Rc<Hint>>,
 }
 
 impl TypeInfo {
-    pub fn has_constructor(&self, name: &[u8]) -> bool {
-        self.constructors.borrow().iter().any(|c| &*c.name == name)
-    }
-
     pub fn n_constructors(&self) -> usize {
         self.constructors.borrow().len()
     }
-}
-
-/// The names of its constructors (once declared), as a hint.
-pub fn constructor_names(t: &Rc<TypeInfo>) -> Rc<Hint> {
-    t.name_set
-        .get_or_init(|| Rc::new(Hint::Names(t.constructors.borrow().iter().map(|c| c.name.clone()).collect())))
-        .clone()
-}
-
-/// The type as a hint (HINT_TYPE), itself.
-pub fn type_hint(t: &Rc<TypeInfo>) -> Rc<Hint> {
-    t.as_hint.get_or_init(|| Rc::new(Hint::Type(t.clone()))).clone()
 }
 
 /// The type itself, or the one it abbreviates.
@@ -624,8 +560,8 @@ pub fn type_has_tag(t: &Rc<TypeInfo>, tag: Value) -> bool {
 pub struct Declared {
     pub constructors: HashMap<Name, Vec<Rc<Constructor>>>,
     pub fields: HashMap<Name, Vec<Rc<Field>>>,
-    /// the record types (the last declared) by labels (sorted) and offset
-    pub records: HashMap<(Vec<Name>, usize), Rc<RecordType>>,
+    /// the record types (the last declared) by labels (sorted)
+    pub records: HashMap<Vec<Name>, Rc<RecordType>>,
     pub generation: i64,
 }
 
@@ -641,29 +577,24 @@ impl Declared {
 }
 
 /// A record type, its fields sorted by label (see RecordType), registered
-/// in `declared` (by labels and offset).
-fn new_record_type(declared: &RefCell<Declared>, decls: &[FieldDecl], offset: usize) -> Rc<RecordType> {
-    let mut decls: Vec<&FieldDecl> = decls.iter().collect();
-    decls.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut r = RecordType::of_labels(decls.iter().map(|f| f.name.clone()).collect(), offset);
-    r.mutable = decls.iter().map(|f| f.mutable).collect();
-    r.type_paths = decls.iter().map(|f| f.type_path.clone()).collect();
+/// in `declared` (by labels).
+fn new_record_type(declared: &RefCell<Declared>, decls: &[FieldDecl]) -> Rc<RecordType> {
+    let mut sorted: Vec<(usize, &FieldDecl)> = decls.iter().enumerate().collect();
+    sorted.sort_by(|a, b| a.1.name.cmp(&b.1.name));
+    let mut r = RecordType::of_labels(sorted.iter().map(|(_, f)| f.name.clone()).collect());
+    r.mutable = sorted.iter().map(|(_, f)| f.mutable).collect();
+    r.rank = sorted.iter().map(|&(i, _)| i).collect();
     let r = Rc::new(r);
-    declared.borrow_mut().records.insert((r.names.clone(), offset), r.clone());
+    declared.borrow_mut().records.insert(r.names.clone(), r.clone());
     r
 }
 
 /// The record type of the inline record argument of the constructor
 /// declaration `decl`, if it has one. Its fields are added to `vars`. (In
 /// OCaml, the fields of an inline record are not in scope; resolving `r.x` then needs type information.)
-fn inline_record(
-    declared: &RefCell<Declared>,
-    decl: &ConstructorDecl,
-    offset: usize,
-    vars: &mut Table,
-) -> Option<Rc<RecordType>> {
+fn inline_record(declared: &RefCell<Declared>, decl: &ConstructorDecl, vars: &mut Table) -> Option<Rc<RecordType>> {
     let fields = decl.record()?;
-    let r = new_record_type(declared, fields, offset);
+    let r = new_record_type(declared, fields);
     for name in &r.names {
         let f = Field { record: r.clone(), index: r.index(name) };
         vars.set(key(Ns::Field, name), Entry::Field(Rc::new(f)));
@@ -694,13 +625,10 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
         };
         let info = Rc::new(TypeInfo {
             name: name.into(),
-            record: OnceCell::new(),
             constructors: RefCell::new(Vec::new()),
             tags,
             includes,
             env: new.clone(),
-            name_set: OnceCell::new(),
-            as_hint: OnceCell::new(),
         });
         new.vars.borrow_mut().set(key(Ns::Type, &decl.name), Entry::Type(info.clone()));
         if let Some(cs) = &decl.constructors {
@@ -723,17 +651,8 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
                 // ([@@unboxed] does not matter to constructors by name)
                 let by_name = !positional;
                 let unboxed = !by_name && decl.unboxed && cs.len() == 1 && c.arity() == 1;
-                let record = inline_record(declared, c, 0, &mut new.vars.borrow_mut());
-                let x = Rc::new(Constructor {
-                    record,
-                    unboxed,
-                    type_info: Some(info.clone()),
-                    arg_types: c.arg_types(),
-                    env: Some(new.clone()),
-                    origin: if decl.file.is_empty() { None } else { Some(strip_extension(&decl.file)) },
-                    by_name,
-                    ..Constructor::new(&c.name, tag, c.arity(), None)
-                });
+                let record = inline_record(declared, c, &mut new.vars.borrow_mut());
+                let x = Rc::new(Constructor { record, unboxed, by_name, ..Constructor::new(&c.name, tag, c.arity()) });
                 {
                     let mut constructors = info.constructors.borrow_mut();
                     match constructors.iter().position(|y| y.name == x.name) {
@@ -748,9 +667,7 @@ pub fn declare_types(declared: &RefCell<Declared>, decls: &[TypeDecl], env: &Rc<
             }
         }
         if let Some(fs) = &decl.fields {
-            let r = new_record_type(declared, fs, 0);
-            let _ = r.env.set(new.clone());
-            let _ = info.record.set(r.clone());
+            let r = new_record_type(declared, fs);
             for name in &r.names {
                 let f = Rc::new(Field { record: r.clone(), index: r.index(name) });
                 new.vars.borrow_mut().set(key(Ns::Field, name), Entry::Field(f.clone()));
@@ -767,13 +684,8 @@ impl Interp {
     pub fn declare_extension_constructors(&mut self, decls: &[ConstructorDecl], env: &Rc<Env>) -> Rc<Env> {
         let mut vars = Table::new();
         for decl in decls {
-            let record = inline_record(&self.names.declared.clone(), decl, 0, &mut vars);
-            let c = Constructor {
-                record,
-                by_name: true,
-                extension: true,
-                ..Constructor::new(&decl.name, 0, decl.arity(), None)
-            };
+            let record = inline_record(&self.names.declared.clone(), decl, &mut vars);
+            let c = Constructor { record, by_name: true, extension: true, ..Constructor::new(&decl.name, 0, decl.arity()) };
             bind_exception(&mut vars, &decl.name, Rc::new(c));
         }
         new_env(new_vars(vars), Some(env.clone()))
@@ -794,11 +706,11 @@ impl Interp {
         ];
         let mut vars = Table::new();
         for (name, tag, arity) in predef {
-            vars.set(key(Ns::Constructor, name), Entry::Constructor(Rc::new(Constructor::new(name, tag, arity, None))));
+            vars.set(key(Ns::Constructor, name), Entry::Constructor(Rc::new(Constructor::new(name, tag, arity))));
         }
         for (e, (name, arity)) in PREDEFINED.iter().enumerate() {
             let _ = e;
-            let c = Constructor { by_name: true, extension: true, ..Constructor::new(name.as_bytes(), 0, *arity, None) };
+            let c = Constructor { by_name: true, extension: true, ..Constructor::new(name.as_bytes(), 0, *arity) };
             vars.set(key(Ns::Constructor, name.as_bytes()), Entry::Constructor(Rc::new(c)));
         }
         new_env(new_vars(vars), Some(new_env(units.clone(), None)))

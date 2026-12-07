@@ -161,11 +161,9 @@ pub struct Scope {
     env_frame: Rc<FrameScope>,
     env_slot: usize,
     pub next: Option<Rc<Scope>>,
-    /// Var: the path of its type, if annotated
-    annot: Option<Path>,
 }
 
-fn bind(sc: &Rc<Scope>, name: &Name, slot: usize, annot: Option<Path>) -> Rc<Scope> {
+fn bind(sc: &Rc<Scope>, name: &Name, slot: usize) -> Rc<Scope> {
     Rc::new(Scope {
         frame: sc.frame.clone(),
         kind: ScopeKind::Var,
@@ -174,7 +172,6 @@ fn bind(sc: &Rc<Scope>, name: &Name, slot: usize, annot: Option<Path>) -> Rc<Sco
         env_frame: sc.env_frame.clone(),
         env_slot: sc.env_slot,
         next: Some(sc.clone()),
-        annot,
     })
 }
 
@@ -188,7 +185,6 @@ fn with_env(sc: &Rc<Scope>, slot: usize, opened: bool) -> Rc<Scope> {
         env_frame: sc.frame.clone(),
         env_slot: slot,
         next: Some(sc.clone()),
-        annot: None,
     })
 }
 
@@ -203,7 +199,6 @@ fn new_frame_scope(sc: &Rc<Scope>) -> Rc<Scope> {
         env_frame: sc.env_frame.clone(),
         env_slot: sc.env_slot,
         next: Some(sc.clone()),
-        annot: None,
     })
 }
 
@@ -220,7 +215,6 @@ pub(crate) fn toplevel_scope() -> Rc<Scope> {
         env_frame: frame,
         env_slot: slot,
         next: None,
-        annot: None,
     })
 }
 
@@ -447,12 +441,10 @@ pub struct ApplyCode {
 }
 
 /// For a record expression or a constructor with an inline record: the
-/// code of the fields (and whether they take the type of the field, see
-/// hinted), and of the base.
+/// code of the fields, and of the base.
 pub struct FieldInit {
     pub name: Name,
     pub code: Code,
-    pub typed: bool,
     pub is_static: Static,
 }
 
@@ -487,16 +479,14 @@ pub struct TupleCode {
 /// record is made from the code of its components).
 pub enum ConstructArg {
     Record(Box<RecordCode>),
-    Tuple(Box<TupleCode>, Vec<bool>),
-    Other(Code, bool, Static),
+    Tuple(Box<TupleCode>),
+    Other(Code, Static),
 }
 
-/// A constructor (applied or not). It takes the type of the expected
-/// value, if known from the context: see hinted.
+/// A constructor (applied or not).
 pub struct ConstructCode {
     pub resolved: Rc<Resolved>,
     pub where_: Option<Loc>,
-    pub annot: Option<Path>,
     pub env: Getter,
     pub shared: Rc<Shared>,
     pub arg: Option<ConstructArg>,
@@ -524,18 +514,13 @@ pub struct VariantCode {
     pub shared: Rc<Shared>,
 }
 
-/// `x.f` where x is a parameter `(x : M.t)`: f is a field of M.t (as the
-/// type checker would pick, e.g. for a record read from a .cmi, which does
-/// not remember its type): `annot`, and the position of the field in the
-/// environment last looked up.
+/// `x.f`.
 pub struct FieldCode {
     pub record: Code,
     pub name: Name,
     pub short: Name,
     pub where_: Option<Loc>,
     pub env: Getter,
-    pub annot: Option<Path>,
-    pub annotated: Cell<Option<(Value, Option<usize>)>>,
 }
 
 pub struct SetFieldCode {
@@ -665,22 +650,16 @@ pub enum Matcher {
 pub struct FieldMatcher {
     pub name: Name,
     pub matcher: Matcher,
-    pub typed: bool,
 }
 
 pub struct ConstructMatcher {
     pub resolved: Rc<Resolved>,
     pub loc: Option<Loc>,
     pub where_: Option<Loc>,
-    pub annot: Option<Path>,
-    pub siblings: Option<Rc<Hint>>,
     pub has_arg: bool,
     /// the argument (a Matcher::Tuple for C (p1, ..., pn), whose items
     /// are then the n arguments; a Matcher::Record for an inline record)
     pub whole: Option<Matcher>,
-    pub whole_typed: bool,
-    /// for a tuple: whether each item is typed
-    pub items_typed: Vec<bool>,
 }
 
 impl ConstructMatcher {
@@ -720,10 +699,6 @@ impl PatternScope {
 
 /// (the sub-patterns that use the declared type of the argument: see the
 /// matchers of constructors and records)
-fn typed_pattern(p: &Pat) -> bool {
-    matches!(p.desc, PatDesc::PConstruct { .. } | PatDesc::PRecord(_))
-}
-
 fn is_special_name(name: &[u8]) -> bool {
     matches!(name, b"&&" | b"||" | b"&" | b"or" | b"|>" | b"@@")
 }
@@ -739,11 +714,11 @@ impl Interp {
         self.caches.shared.entry(addr(node)).or_insert_with(|| Rc::new(Shared(Cell::new(SharedState::Unknown)))).clone()
     }
 
-    fn resolved_of<T>(&mut self, node: &T, name: &Name, arity: i64, applied_in: Option<&Name>) -> Rc<Resolved> {
+    fn resolved_of<T>(&mut self, node: &T, name: &Name, arity: i64, exception: bool) -> Rc<Resolved> {
         self.caches
             .resolutions
             .entry(addr(node))
-            .or_insert_with(|| Rc::new(Resolved::new(name, arity, applied_in)))
+            .or_insert_with(|| Rc::new(Resolved::new(name, arity, exception)))
             .clone()
     }
 
@@ -924,7 +899,7 @@ impl Interp {
                 let (slot, inner) = match var {
                     Some(v) => {
                         let slot = alloc_slot(&sc.frame);
-                        (Some(slot), bind(sc, v, slot, None))
+                        (Some(slot), bind(sc, v, slot))
                     }
                     None => (None, sc.clone()),
                 };
@@ -967,8 +942,8 @@ impl Interp {
         let mut binders = Vec::new();
         if simple {
             for p in &params {
-                let PatDesc::PVar { name, annot } = &p.pat.desc else { unreachable!() };
-                sc = bind(&sc, name, alloc_slot(&frame), annot.clone());
+                let PatDesc::PVar { name } = &p.pat.desc else { unreachable!() };
+                sc = bind(&sc, name, alloc_slot(&frame));
             }
         } else {
             for p in &params {
@@ -1069,22 +1044,13 @@ impl Interp {
         TupleCode { codes, statics, shared: self.shared_of(e) }
     }
 
-    /// For an expression whose expected type may be known (an argument of
-    /// a constructor, a field of a record): its code, and whether it takes
-    /// that type (typed). A constructor there has that type (type-directed
-    /// disambiguation).
-    fn hinted(&mut self, e: &'static Expr, sc: &Rc<Scope>) -> (Code, bool) {
-        let typed = matches!(e, Expr::Construct { annot: None, .. });
-        (self.compile(e, sc, false), typed)
-    }
-
     fn record_builder(&mut self, e: &'static Expr, sc: &Rc<Scope>) -> RecordBuilder {
         let Expr::Record { fields, base } = e else { unreachable!() };
         let mut inits = Vec::new();
         for (name, x) in fields {
-            let (code, typed) = self.hinted(x, sc);
+            let code = self.compile(x, sc, false);
             let is_static = self.static_of(x);
-            inits.push(FieldInit { name: name.clone(), code, typed, is_static });
+            inits.push(FieldInit { name: name.clone(), code, is_static });
         }
         let base = base.as_ref().map(|b| self.compile(b, sc, false));
         RecordBuilder { fields: inits, base, orders: RefCell::new(Vec::new()) }
@@ -1106,13 +1072,12 @@ impl Interp {
     }
 
     fn compile_construct(&mut self, e: &'static Expr, sc: &Rc<Scope>, tail: bool) -> Code {
-        let Expr::Construct { name, arg, where_, annot, applied_in } = e else { unreachable!() };
-        let resolved = self.resolved_of(e, name, written_arity(arg.as_deref()), applied_in.as_ref());
+        let Expr::Construct { name, arg, where_ } = e else { unreachable!() };
+        let resolved = self.resolved_of(e, name, written_arity(arg.as_deref()), false);
         let shared = self.shared_of(e);
         let mut c = ConstructCode {
             resolved,
             where_: where_.clone(),
-            annot: annot.clone(),
             env: env_getter(sc),
             shared,
             arg: None,
@@ -1125,19 +1090,13 @@ impl Interp {
                     ConstructArg::Record(Box::new(self.record_code_with(a, sc, b)))
                 }
                 Expr::Tuple(items) => {
-                    let mut codes = Vec::new();
-                    let mut typed = Vec::new();
-                    for x in items {
-                        let (code, t) = self.hinted(x, sc);
-                        codes.push(code);
-                        typed.push(t);
-                    }
-                    ConstructArg::Tuple(Box::new(self.tuple_code(a, items, codes)), typed)
+                    let codes = items.iter().map(|x| self.compile(x, sc, false)).collect();
+                    ConstructArg::Tuple(Box::new(self.tuple_code(a, items, codes)))
                 }
                 _ => {
-                    let (code, typed) = self.hinted(a, sc);
+                    let code = self.compile(a, sc, false);
                     let s = self.static_of(a);
-                    ConstructArg::Other(code, typed, s)
+                    ConstructArg::Other(code, s)
                 }
             });
             // for an unboxed constructor (rare): its argument is in tail
@@ -1158,22 +1117,12 @@ impl Interp {
 
     fn compile_field(&mut self, expr: &'static Expr, name: &Name, where_: &Option<Loc>, sc: &Rc<Scope>) -> Code {
         let record = self.compile(expr, sc, false);
-        let mut annot = None;
-        if let Expr::Var { name: x, path: None, .. } = expr
-            && !name.contains(&b'.')
-            && let Some((binding, opens)) = resolve(sc, x)
-            && opens.is_empty()
-        {
-            annot = binding.annot.clone();
-        }
         Code::Field(Box::new(FieldCode {
             record,
             name: name.clone(),
             short: short_name(name).into(),
             where_: where_.clone(),
             env: env_getter(sc),
-            annot,
-            annotated: Cell::new(None),
         }))
     }
 
@@ -1197,8 +1146,7 @@ impl Interp {
                     desc: PatDesc::PConstruct {
                         name: b"()".as_slice().into(),
                         arg: None,
-                        siblings: Siblings::None,
-                        annot: None,
+                        exception: false,
                         where_: None,
                     },
                     loc: None,
@@ -1230,7 +1178,7 @@ impl Interp {
                 let PatDesc::PVar { name, .. } = &b.pat.desc else { fatal("unsupported `let rec` pattern") };
                 let slot = alloc_slot(&frame);
                 slots.push(slot);
-                sc = bind(&sc, name, slot, None);
+                sc = bind(&sc, name, slot);
             }
             let mut functions = Vec::new();
             for (b, &slot) in bindings.iter().zip(&slots) {
@@ -1252,7 +1200,7 @@ impl Interp {
             && let PatDesc::PVar { name, .. } = &bindings[0].pat.desc
         {
             let slot = alloc_slot(&frame);
-            let inner = bind(sc, name, slot, None);
+            let inner = bind(sc, name, slot);
             return (Code::LetVar(slot, Box::new(values.pop().unwrap())), inner);
         }
         let env = env_getter(sc);
@@ -1299,7 +1247,7 @@ impl Interp {
         let matcher = self.compile_pattern(pat, &mut ps);
         let mut sc = sc.clone();
         for (name, slot) in &ps.slots {
-            sc = bind(&sc, name, *slot, None);
+            sc = bind(&sc, name, *slot);
         }
         if ps.module_keys.is_empty() {
             return (sc, matcher, None);
@@ -1315,7 +1263,6 @@ impl Interp {
             .map(|(name, p)| FieldMatcher {
                 name: name.clone(),
                 matcher: self.compile_pattern(p, ps),
-                typed: matches!(p.desc, PatDesc::PConstruct { .. }),
             })
             .collect()
     }
@@ -1324,31 +1271,18 @@ impl Interp {
         match &pat.desc {
             PatDesc::PVar { name, .. } => Matcher::Var(ps.slot(name)),
             PatDesc::PAny => Matcher::Any,
-            PatDesc::PConstruct { name, arg, siblings, annot, where_ } => {
-                let resolved = self.resolved_of(pat, name, written_pattern_arity(arg.as_deref()), None);
-                let siblings = match siblings {
-                    Siblings::Exception => Some(self.names.exception.clone()),
-                    Siblings::Names(names) => Some(Rc::new(Hint::Names(names.clone()))),
-                    Siblings::None => None,
-                };
+            PatDesc::PConstruct { name, arg, exception, where_ } => {
+                let resolved = self.resolved_of(pat, name, written_pattern_arity(arg.as_deref()), *exception);
                 let mut m = ConstructMatcher {
                     resolved,
                     loc: pat.loc.clone(),
                     where_: where_.clone(),
-                    annot: annot.clone(),
-                    siblings,
                     has_arg: arg.is_some(),
                     whole: None,
-                    whole_typed: false,
-                    items_typed: vec![],
                 };
                 if let Some(a) = arg {
                     // (compiled once: its variables have one slot each)
                     m.whole = Some(self.compile_pattern(a, ps));
-                    m.whole_typed = typed_pattern(a);
-                    if let PatDesc::PTuple(items) = &a.desc {
-                        m.items_typed = items.iter().map(typed_pattern).collect();
-                    }
                 }
                 Matcher::Construct(Box::new(m))
             }

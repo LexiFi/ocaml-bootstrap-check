@@ -191,8 +191,8 @@ pub struct Interp {
     /// Stack_overflow is raised (see set_stack_limit)
     pub stack_limit: usize,
     /// The record types of descriptors (see record_type_of), by the
-    /// address of the descriptor and the offset of the fields
-    pub record_types: HashMap<(u64, usize), Rc<RecordType>>,
+    /// address of the descriptor
+    pub record_types: HashMap<u64, Rc<RecordType>>,
     /// The constructors by name (see env.rs, Constructor): by name, the
     /// string of the name and the value of the constant constructor
     pub by_name: HashMap<Name, (Value, Value)>,
@@ -390,20 +390,18 @@ impl Interp {
         constant(a) && constant(b) && heap.bytes(heap.field(a, 0)) == heap.bytes(heap.field(b, 0))
     }
 
-    /// The record type of a record (or of the inline record of a
-    /// constructor), from its descriptor (see Runtime::descriptor): the
+    /// The record type of a record, from its descriptor (see Runtime::descriptor): the
     /// type declared last with these labels, or one made of the labels.
     pub fn record_type_of(&mut self, b: Value) -> Option<Rc<RecordType>> {
         let d = self.rt.record_descriptor(b)?;
-        let offset = if self.rt.heap.tag(b) == tag::BY_NAME { 1 } else { 0 };
-        if let Some(r) = self.record_types.get(&(d.0, offset)) {
+        if let Some(r) = self.record_types.get(&d.0) {
             return Some(r.clone());
         }
         let heap = &self.rt.heap;
         let labels: Vec<Name> = (0..heap.wosize(d)).map(|i| Name::from(heap.bytes(heap.field(d, i)))).collect();
-        let declared = self.names.declared.borrow().records.get(&(labels.clone(), offset)).cloned();
-        let r = declared.unwrap_or_else(|| Rc::new(RecordType::of_labels(labels, offset)));
-        self.record_types.insert((d.0, offset), r.clone());
+        let declared = self.names.declared.borrow().records.get(&labels).cloned();
+        let r = declared.unwrap_or_else(|| Rc::new(RecordType::of_labels(labels)));
+        self.record_types.insert(d.0, r.clone());
         Some(r)
     }
 
@@ -476,27 +474,21 @@ impl Interp {
     pub fn format_exception(&self, exn: Value) -> Vec<u8> {
         let heap = &self.rt.heap;
         let mut buf = Vec::new();
-        // (exceptions are by name: [name; arg1; ...; argn], or [name])
+        // (exceptions are by name: [name; arg] or [name], see env.rs,
+        // Constructor: the arguments of an exception with several are a
+        // tuple, printed as its arguments, as the C does)
         let name = heap.bytes(heap.field(exn, 0));
         if heap.wosize(exn) > 1 {
             buf.extend_from_slice(name);
-            // Exceptions in the style of Match_failure and Assert_failure
-            let special = [Predefined::MatchFailure, Predefined::AssertFailure, Predefined::UndefinedRecursiveModule]
-                .iter()
-                .any(|&e| PREDEFINED[e as usize].0.as_bytes() == name);
-            // (the arguments of an exception are in a tuple: see env.rs,
-            // Constructor)
-            let _ = special;
-            let (bucket, start) = if heap.wosize(exn) == 2
-                && heap.field(exn, 1).is_block()
-                && heap.tag(heap.field(exn, 1)) == 0
-            {
-                (heap.field(exn, 1), 0)
+            let arg = heap.field(exn, 1);
+            let (bucket, start, end) = if arg.is_block() && heap.tag(arg) == 0 {
+                // (a record: not its descriptor)
+                (arg, 0, heap.wosize(arg) - self.rt.record_descriptor(arg).is_some() as usize)
             } else {
-                (exn, 1)
+                (exn, 1, 2)
             };
             buf.push(b'(');
-            for i in start..heap.wosize(bucket) {
+            for i in start..end {
                 if i > start {
                     buf.extend_from_slice(b", ");
                 }

@@ -332,12 +332,6 @@ impl Interp {
         p
     }
 
-    /// Record the source file of the unit `name`, for the disambiguation
-    /// of constructors (see disambiguate.rs).
-    fn register_unit(&mut self, name: &[u8], path: &[u8]) {
-        self.names.set_unit_file(name, strip_extension(path));
-    }
-
     /// Run the compilation unit of the source `s` (as the unit `name`, if
     /// given); return its module.
     fn load(&mut self, units: &Vars, s: &Source, name: Option<&[u8]>, opens: bool) -> Res<Rc<Module>> {
@@ -351,14 +345,12 @@ impl Interp {
             // A unit with only an interface (e.g. type definitions): its
             // module is computed when first used (it can use units that
             // come later in the link order).
-            self.register_unit(&name, &s.path);
             let m = lazy_interface(self.parse(s).sigs, env, &self.names.declared);
+            self.names.pending.borrow_mut().push(m.clone());
             units.borrow_mut().set(k, Entry::Module(m.clone()));
             return Ok(m);
         }
         let p = self.parse(s);
-        self.register_unit(&name, &s.path);
-        self.names.set_file_units(&s.path, p.mentioned.clone());
         let (_, exports) = self.eval_items(p.strs, &env, Some(&name))?;
         let mut m = Module::structure(exports);
         let interface = interface_path(&s.path);
@@ -400,11 +392,11 @@ impl Interp {
             }
             let interface = interface_path(path);
             let name = unit_name(path);
-            self.register_unit(&name, path);
             let k = key(Ns::Module, &name);
             if file_exists(&interface) && !units.borrow().has(&k) {
                 let sigs = self.parse(&read_source(&interface)).sigs;
                 let m = lazy_interface(sigs, self.initial_env(units, true), &self.names.declared);
+                self.names.pending.borrow_mut().push(m.clone());
                 units.borrow_mut().set(k, Entry::Module(m));
             }
         }
@@ -497,7 +489,8 @@ impl Interp {
     }
 }
 
-/// A unit with only an interface: its module, computed when first used.
+/// A unit with only an interface: its module, computed when first used (or
+/// when a constructor or field is found nowhere: Disambiguation::pending).
 fn lazy_interface(sigs: &'static [SigItem], env: Rc<Env>, declared: &Rc<RefCell<Declared>>) -> Rc<Module> {
     let declared = declared.clone();
     Module::lazy(Box::new(move || interface_module(&declared, sigs, &env)))

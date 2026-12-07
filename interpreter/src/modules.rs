@@ -156,7 +156,7 @@ impl Interp {
                     env = self.declare_extension_constructors(std::slice::from_ref(decl), &env)
                 }
                 StrItem::SException { decl, alias: Some(alias) } => {
-                    let c = self.names.constructor(&env, alias, None, ARITY_UNKNOWN, None);
+                    let c = self.names.constructor(&env, alias, ARITY_UNKNOWN, None);
                     let mut vars = Table::new();
                     bind_exception(&mut vars, &decl.name, c);
                     env = new_env(new_vars(vars), Some(env));
