@@ -477,8 +477,7 @@ impl Interp {
     }
 
     /// %lazy_force: a Forward block is the value; a Lazy (or Forcing)
-    /// block is forced by CamlinternalLazy.force_lazy_block (which deps.rs
-    /// links when a program uses `lazy`, as ocamlc does).
+    /// block is forced by CamlinternalLazy.force_lazy_block.
     pub fn lazy_force(&mut self, v: Value) -> Res<Value> {
         if !v.is_block() {
             return Ok(v);

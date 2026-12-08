@@ -113,7 +113,6 @@ be wrong. This cannot make a check succeed wrongly.
 | `src/translprim.rs` | the `%` primitives, as the compiler translates them |
 | `src/compile.rs` | expressions and patterns compiled to trees of code; frames, flat closures, tail calls |
 | `src/eval.rs` | running that code: calls, labels, partial applications, matching |
-| `src/deps.rs` | the units of the standard library a program uses |
 | `src/driver.rs` | loading units and their interfaces, the standard library |
 | `src/bin/interpreter.rs` | the command line |
 

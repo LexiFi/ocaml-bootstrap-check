@@ -585,9 +585,11 @@ impl Parser {
             self.advance();
             self.skip_attributes()?;
             self.skip_constructor_declaration()?;
-            let alias = if self.accepts(Kind::EQUAL) { Some(self.parse_constructor_path()?) } else { None };
+            if self.accepts(Kind::EQUAL) {
+                self.parse_constructor_path()?;
+            }
             self.skip_item_attributes()?;
-            return Ok(StrItem::SException { alias });
+            return Ok(StrItem::SException);
         }
         if k == Kind::MODULE && self.kind(1) == Kind::TYPE {
             self.advance();

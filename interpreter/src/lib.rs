@@ -27,7 +27,6 @@
 //!   compile.rs  expressions and patterns compiled to trees of code
 //!               (frames, flat closures, tail calls)
 //!   eval.rs     running that code (calls, labels, matching)
-//!   deps.rs     which modules a source file mentions
 //!   driver.rs   loading a program and the units of the standard library
 //!               it uses, running it, reporting how it ended
 //!   bin/interpreter.rs   the command line
@@ -36,7 +35,6 @@
 
 pub mod ast;
 pub mod compile;
-pub mod deps;
 pub mod driver;
 pub mod env;
 pub mod eval;

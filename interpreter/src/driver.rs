@@ -9,20 +9,19 @@
 //! runs in order, and units are looked up after all other names.
 //!
 //! Programs are linked with the standard library, from the sources of the
-//! OCaml distribution. As ocamlc does, only the units of the standard
-//! library the program uses are linked (see deps.rs), in their link order,
-//! before the program; std_exit.ml is linked last (it runs the at_exit
-//! functions, which flush the output channels).
+//! OCaml distribution: all its units, in their link order, before the
+//! program (ocamlc links only those the program uses: the others are not
+//! used, and loading them costs little); std_exit.ml is linked last (it
+//! runs the at_exit functions, which flush the output channels).
 //!
 //! The syntax trees are leaked: they live as long as the program, and the
 //! compiled code refers to them (see compile.rs).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path as FsPath;
 use std::rc::Rc;
 
 use crate::ast::*;
-use crate::deps::free_module_names;
 use crate::env::*;
 use crate::interp::*;
 use crate::modules::*;
@@ -81,12 +80,11 @@ fn interface_path(path: &[u8]) -> Bytes {
 
 // -- Parsing ---------------------------------------------------------------------------------
 
-/// The items of a source file (structure, or signature for a .mli) and the
-/// names of the modules it mentions (see deps.rs), computed once.
+/// The items of a source file (structure, or signature for a .mli),
+/// parsed once.
 pub struct Parsed {
     strs: &'static [StrItem],
     sigs: &'static [SigItem],
-    mentioned: Vec<Name>,
 }
 
 fn parse_error(e: ParseError) -> ! {
@@ -222,26 +220,6 @@ impl Stdlib {
         self.sources.insert(basename.into(), s.clone());
         s
     }
-
-    /// The module aliases of stdlib.ml: name -> unit name.
-    fn aliases(&mut self) -> HashMap<Bytes, Bytes> {
-        let s = self.source(b"stdlib");
-        let mut aliases = HashMap::new();
-        for line in lines(&s.text) {
-            let w = words(line);
-            let ident = |x: &[u8]| !x.is_empty() && x.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
-            if w.len() == 4
-                && w[0] == b"module"
-                && w[2] == b"="
-                && ident(w[1])
-                && ident(w[3])
-                && w[3].starts_with(b"Stdlib__")
-            {
-                aliases.insert(Bytes::from(w[1]), Bytes::from(w[3]));
-            }
-        }
-        aliases
-    }
 }
 
 /// What stdlib/expand_module_aliases.awk does to stdlib.ml (we don't need
@@ -320,11 +298,11 @@ impl Interp {
         let p = if s.path.ends_with(b".mli") {
             let items = parse_interface(&s.text, &s.path).unwrap_or_else(|e| parse_error(e));
             let sigs: &'static [SigItem] = Box::leak(items.into_boxed_slice());
-            Parsed { strs: &[], sigs, mentioned: free_module_names(&[], sigs) }
+            Parsed { strs: &[], sigs }
         } else {
             let items = parse_implementation(&s.text, &s.path).unwrap_or_else(|e| parse_error(e));
             let strs: &'static [StrItem] = Box::leak(items.into_boxed_slice());
-            Parsed { strs, sigs: &[], mentioned: free_module_names(strs, &[]) }
+            Parsed { strs, sigs: &[] }
         };
         let p = Rc::new(p);
         self.parsed.insert(s.path.clone(), p.clone());
@@ -398,42 +376,15 @@ impl Interp {
         }
     }
 
-    /// Load the units of the standard library used by the program made of
-    /// the given sources (transitively), in link order.
+    /// Load the units of the standard library, in link order: all of them
+    /// (ocamlc links only those the program uses; the others are not used,
+    /// and loading them costs little).
     fn link_stdlib(&mut self, p: &mut Program) -> Res<()> {
-        let aliases = p.stdlib.aliases();
-        let index: HashMap<Bytes, Bytes> =
-            p.stdlib.unit_names.iter().cloned().zip(p.stdlib.basenames.iter().cloned()).collect();
-        let mut needed: Vec<Bytes> = vec![b"Stdlib".as_slice().into()];
-        let mut seen: HashSet<Bytes> = needed.iter().cloned().collect();
-        let mut uses = |mentioned: &[Name], opens: bool, needed: &mut Vec<Bytes>| {
-            let stdlib: Name = b"Stdlib".as_slice().into();
-            for name in mentioned.iter().chain(opens.then_some(&stdlib)) {
-                let name = aliases.get(name).unwrap_or(name);
-                if index.contains_key(name) && seen.insert(name.clone()) {
-                    needed.push(name.clone());
-                }
-            }
-        };
-        for s in &p.sources {
-            uses(&self.parse(s).mentioned, true, &mut needed);
-        }
-        // (needed grows as it is gone through)
-        let mut k = 0;
-        while k < needed.len() {
-            let basename = index[&needed[k]].clone();
-            let s = p.stdlib.source(&basename);
-            uses(&self.parse(&s).mentioned, opens_stdlib(&basename), &mut needed);
-            k += 1;
-        }
-        let needed: HashSet<Bytes> = needed.into_iter().collect();
         for i in 0..p.stdlib.basenames.len() {
-            if needed.contains(&p.stdlib.unit_names[i]) {
-                let basename = p.stdlib.basenames[i].clone();
-                let name = p.stdlib.unit_names[i].clone();
-                let s = p.stdlib.source(&basename);
-                self.load(&p.units, &s, Some(&name), opens_stdlib(&basename))?;
-            }
+            let basename = p.stdlib.basenames[i].clone();
+            let name = p.stdlib.unit_names[i].clone();
+            let s = p.stdlib.source(&basename);
+            self.load(&p.units, &s, Some(&name), opens_stdlib(&basename))?;
         }
         Ok(())
     }

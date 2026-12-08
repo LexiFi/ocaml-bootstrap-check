@@ -318,11 +318,9 @@ pub enum SigItem {
 #[derive(Clone, Debug, PartialEq)]
 pub enum StrItem {
     SType(Vec<TypeDecl>),
-    /// `exception C [= Path]` (alias: the existing constructor; only its
-    /// module matters, see deps.rs)
-    SException {
-        alias: Option<Name>,
-    },
+    /// `exception C [= Path]` (exceptions need no declaration: see
+    /// Runtime::constructor_name)
+    SException,
     /// `params`: (label, optional) of the parameters given by the type
     SExternal {
         name: Name,

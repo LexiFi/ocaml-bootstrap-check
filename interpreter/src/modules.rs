@@ -142,7 +142,7 @@ impl Interp {
                 StrItem::SType(decls) => env = declare_types(decls, &env),
                 // (constructors are by name, exceptions too: see
                 // Runtime::constructor_name)
-                StrItem::SException { .. } | StrItem::STypeExtension => {}
+                StrItem::SException | StrItem::STypeExtension => {}
                 StrItem::SExternal { name, params, prim } => {
                     let v = self.make_external(prim, params)?;
                     env = env1(key(Ns::Value, name), Entry::Value(v), &env);
