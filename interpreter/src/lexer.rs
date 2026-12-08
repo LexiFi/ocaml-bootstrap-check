@@ -986,16 +986,16 @@ impl<'a> Lexer<'a> {
             return Ok(self.make_token(Kind::QUOTE));
         }
 
-        if c == b'{' {
-            if let Some((delim, end)) = self.match_quoted_start(start) {
-                self.check_delim(delim)?;
-                self.pos = end;
-                let s = self.read_quoted_string(delim)?;
-                let mut t = self.make_token(Kind::STRING);
-                t.text = Some(s.into());
-                t.delim = Some(delim.into());
-                return Ok(t);
-            }
+        if c == b'{'
+            && let Some((delim, end)) = self.match_quoted_start(start)
+        {
+            self.check_delim(delim)?;
+            self.pos = end;
+            let s = self.read_quoted_string(delim)?;
+            let mut t = self.make_token(Kind::STRING);
+            t.text = Some(s.into());
+            t.delim = Some(delim.into());
+            return Ok(t);
         }
 
         self.lex_symbol(start)
