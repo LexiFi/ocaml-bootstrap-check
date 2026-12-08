@@ -117,33 +117,6 @@ fn is_operator(k: Kind) -> bool {
     operator_token_name(k).is_ok()
 }
 
-/// Tokens that can start an argument of an application (a "simple" expr).
-fn is_simple_expr_start(k: Kind) -> bool {
-    use Kind::*;
-    matches!(
-        k,
-        INT | FLOAT
-            | CHAR
-            | STRING
-            | TRUE
-            | FALSE
-            | LIDENT
-            | UIDENT
-            | LPAREN
-            | BEGIN
-            | LBRACKET
-            | LBRACE
-            | BACKQUOTE
-            | PREFIXOP
-            | BANG
-            | LBRACKETBAR
-            | WHILE
-            | FOR
-            | LBRACKETPERCENT
-            | OBJECT
-    )
-}
-
 /// Tokens starting a labelled argument or parameter.
 fn is_label_start(k: Kind) -> bool {
     matches!(k, Kind::LABEL | Kind::OPTLABEL | Kind::TILDE | Kind::QUESTION)
@@ -158,31 +131,6 @@ fn is_application_keyword(k: Kind) -> bool {
 fn is_keyword_expr_start(k: Kind) -> bool {
     use Kind::*;
     matches!(k, LET | FUN | FUNCTION | MATCH | TRY | IF | LETOP)
-}
-
-/// Tokens that can start a simple pattern (e.g. a function parameter).
-fn is_simple_pattern_start(k: Kind) -> bool {
-    use Kind::*;
-    matches!(
-        k,
-        UNDERSCORE
-            | LIDENT
-            | UIDENT
-            | LPAREN
-            | LBRACKET
-            | LBRACE
-            | BACKQUOTE
-            | INT
-            | FLOAT
-            | CHAR
-            | STRING
-            | TRUE
-            | FALSE
-            | MINUS
-            | PLUS
-            | LBRACKETBAR
-            | HASH
-    )
 }
 
 /// Brackets, for skipping balanced token sequences (attributes, and some
@@ -384,10 +332,8 @@ impl Parser {
     }
 
     fn advance(&mut self) -> Token {
-        let tok = self.tokens[self.pos].clone();
-        if tok.kind != Kind::EOF {
-            self.pos += 1;
-        }
+        let tok = self.peek(0).clone();
+        self.pos += 1;
         tok
     }
 
@@ -403,6 +349,15 @@ impl Parser {
     fn error<T>(&self, message: Option<&str>) -> Res<T> {
         let tok = self.peek(0);
         error_at(tok, &format!("{} (at {})", message.unwrap_or("syntax error"), tok.kind.name()))
+    }
+
+    /// Runs a parser of optional constructs (None: the next token cannot
+    /// start one) where the construct is required.
+    fn required<T>(&mut self, parse: fn(&mut Self) -> Res<Option<T>>, message: Option<&str>) -> Res<T> {
+        match parse(self)? {
+            Some(x) => Ok(x),
+            None => self.error(message),
+        }
     }
 
     fn expect(&mut self, k: Kind) -> Res<Token> {
@@ -629,22 +584,19 @@ impl Parser {
 
     // -- Expressions --
 
-    fn starts_expr(&self) -> bool {
-        let k = self.kind(0);
-        is_simple_expr_start(k)
-            || is_keyword_expr_start(k)
-            || is_application_keyword(k)
-            || matches!(k, Kind::MINUS | Kind::MINUSDOT | Kind::PLUS | Kind::PLUSDOT)
-    }
-
     /// `e1; e2; ...` (a trailing `;` is allowed).
     fn parse_seq_expr(&mut self) -> Res<Expr> {
         let e = self.parse_expr()?;
-        if self.accepts(Kind::SEMI) && self.starts_expr() {
-            let second = self.parse_seq_expr()?;
-            return Ok(Expr::Sequence(Box::new(e), Box::new(second)));
+        if !self.accepts(Kind::SEMI) {
+            return Ok(e);
         }
-        Ok(e)
+        let start = self.pos;
+        match self.parse_seq_expr() {
+            Ok(second) => Ok(Expr::Sequence(Box::new(e), Box::new(second))),
+            // a trailing `;`: the next token cannot start an expression
+            Err(_) if self.pos == start => Ok(e),
+            Err(err) => Err(err),
+        }
     }
 
     /// `e1, ..., en` (or just e1).
@@ -741,9 +693,7 @@ impl Parser {
             if let Expr::Construct { arg, .. } = &mut head {
                 // Constructor application: `C arg` takes one simple
                 // expression.
-                if is_simple_expr_start(self.kind(0)) {
-                    *arg = Some(Box::new(self.parse_simple_expr()?));
-                }
+                *arg = self.simple_expr()?.map(Box::new);
             } else {
                 head = self.parse_postfix(head)?;
             }
@@ -763,11 +713,10 @@ impl Parser {
         let mut args = vec![];
         let mut labels = vec![];
         loop {
-            let k = self.kind(0);
-            if is_simple_expr_start(k) {
+            if let Some(arg) = self.simple_expr()? {
                 labels.push(name(b""));
-                args.push(self.parse_simple_expr()?);
-            } else if is_label_start(k) {
+                args.push(arg);
+            } else if is_label_start(self.kind(0)) {
                 let (label, arg) = self.parse_labelled_arg()?;
                 labels.push(label);
                 args.push(arg);
@@ -790,7 +739,7 @@ impl Parser {
     /// `` `A `` or `` `A e `` at the head of an application.
     fn parse_variant_tag_expr(&mut self) -> Res<Expr> {
         let tag = self.parse_variant_tag()?;
-        let arg = if is_simple_expr_start(self.kind(0)) { Some(Box::new(self.parse_simple_expr()?)) } else { None };
+        let arg = self.simple_expr()?.map(Box::new);
         Ok(Expr::Variant { tag, arg })
     }
 
@@ -833,9 +782,15 @@ impl Parser {
 
     /// A simple expression, followed by any number of field accesses
     /// `e.f` and indexing operations `e.(i)`, `e.[i]`, `e.%(i)`.
+    fn simple_expr(&mut self) -> Res<Option<Expr>> {
+        match self.simple_expr_base()? {
+            Some(e) => self.parse_postfix(e).map(Some),
+            None => Ok(None),
+        }
+    }
+
     fn parse_simple_expr(&mut self) -> Res<Expr> {
-        let e = self.parse_simple_expr_base()?;
-        self.parse_postfix(e)
+        self.required(Parser::simple_expr, None)
     }
 
     /// `(e)`, `[e]` or `{e}` after a dot.
@@ -975,7 +930,7 @@ impl Parser {
                 return Ok(Expr::LetOpen { mexpr: Box::new(ModExpr::MPath(path(names))), body: Box::new(body) });
             } else if k1 == Kind::LBRACKET || k1 == Kind::LBRACE || k1 == Kind::LBRACKETBAR {
                 self.advance();
-                let body = self.parse_simple_expr_base()?;
+                let body = self.required(Parser::simple_expr_base, None)?;
                 return Ok(Expr::LetOpen { mexpr: Box::new(ModExpr::MPath(path(names))), body: Box::new(body) });
             } else {
                 break;
@@ -984,21 +939,23 @@ impl Parser {
         Ok(make_construct(dotted(&names), None, location(&first)))
     }
 
-    fn parse_simple_expr_base(&mut self) -> Res<Expr> {
+    /// A simple expression, or None (consuming nothing) if the next token
+    /// cannot start one.
+    fn simple_expr_base(&mut self) -> Res<Option<Expr>> {
         let tok = self.advance();
         let k = tok.kind;
         match k {
-            Kind::INT | Kind::FLOAT | Kind::CHAR | Kind::STRING => return Ok(Expr::Const(constant(&tok)?)),
-            Kind::TRUE => return Ok(make_construct(name(b"true"), None, None)),
-            Kind::FALSE => return Ok(make_construct(name(b"false"), None, None)),
-            Kind::LIDENT => return Ok(make_var(value(&tok), None, var_location(&tok))),
+            Kind::INT | Kind::FLOAT | Kind::CHAR | Kind::STRING => return Ok(Some(Expr::Const(constant(&tok)?))),
+            Kind::TRUE => return Ok(Some(make_construct(name(b"true"), None, None))),
+            Kind::FALSE => return Ok(Some(make_construct(name(b"false"), None, None))),
+            Kind::LIDENT => return Ok(Some(make_var(value(&tok), None, var_location(&tok)))),
             Kind::UIDENT => {
                 self.pos -= 1;
-                return self.parse_uident_expr();
+                return self.parse_uident_expr().map(Some);
             }
             Kind::BACKQUOTE => {
                 self.pos -= 1;
-                return Ok(Expr::Variant { tag: self.parse_variant_tag()?, arg: None });
+                return Ok(Some(Expr::Variant { tag: self.parse_variant_tag()?, arg: None }));
             }
             Kind::OBJECT => {
                 let mut vals = vec![];
@@ -1011,14 +968,14 @@ impl Parser {
                     self.expect(Kind::EQUAL)?;
                     vals.push(self.parse_seq_expr()?);
                 }
-                return Ok(Expr::Object(vals));
+                return Ok(Some(Expr::Object(vals)));
             }
             Kind::LBRACKETPERCENT => {
                 let name = self.parse_mtype_path()?;
                 if name.len() == 1 && &*name[0] == b"extension_constructor" {
                     let constructor = self.parse_constructor_path()?;
                     self.expect(Kind::RBRACKET)?;
-                    return Ok(Expr::ExtensionConstructor(constructor));
+                    return Ok(Some(Expr::ExtensionConstructor(constructor)));
                 }
                 if !(name.len() == 2 && &*name[0] == b"atomic" && &*name[1] == b"loc") {
                     return error_at(&tok, &format!("unsupported extension {}", crate::lexer::show(&dotted(&name))));
@@ -1028,15 +985,17 @@ impl Parser {
                 let Expr::Field { expr, name, .. } = e else {
                     return error_at(&tok, "[%atomic.loc] expects a field");
                 };
-                return Ok(Expr::AtomicLoc { expr, field: name });
+                return Ok(Some(Expr::AtomicLoc { expr, field: name }));
             }
-            Kind::LBRACKETBAR => return Ok(Expr::Array(self.parse_semi_list(Parser::parse_expr, Kind::BARRBRACKET)?)),
+            Kind::LBRACKETBAR => {
+                return Ok(Some(Expr::Array(self.parse_semi_list(Parser::parse_expr, Kind::BARRBRACKET)?)));
+            }
             Kind::WHILE => {
                 let cond = Box::new(self.parse_seq_expr()?);
                 self.expect(Kind::DO)?;
                 let body = Box::new(self.parse_seq_expr()?);
                 self.expect(Kind::DONE)?;
-                return Ok(Expr::While { cond, body });
+                return Ok(Some(Expr::While { cond, body }));
             }
             Kind::FOR => {
                 let var = if self.accepts(Kind::UNDERSCORE) { None } else { Some(value(&self.expect(Kind::LIDENT)?)) };
@@ -1050,28 +1009,28 @@ impl Parser {
                 self.expect(Kind::DO)?;
                 let body = Box::new(self.parse_seq_expr()?);
                 self.expect(Kind::DONE)?;
-                return Ok(Expr::For { var, start, stop, upward: upward.kind == Kind::TO, body });
+                return Ok(Some(Expr::For { var, start, stop, upward: upward.kind == Kind::TO, body }));
             }
             Kind::PREFIXOP | Kind::BANG => {
                 // binds tighter than field access and indexing: !r.f is
                 // (!r).f
-                let arg = self.parse_simple_expr_base()?;
-                return Ok(make_apply2(make_var(operator_name(&tok), None, None), arg, None));
+                let arg = self.required(Parser::simple_expr_base, None)?;
+                return Ok(Some(make_apply2(make_var(operator_name(&tok), None, None), arg, None)));
             }
             Kind::BEGIN => {
                 if self.accepts(Kind::END) {
-                    return Ok(make_unit());
+                    return Ok(Some(make_unit()));
                 }
                 let e = self.parse_seq_expr()?;
                 self.expect(Kind::END)?;
-                return Ok(self.relocate(e, &tok));
+                return Ok(Some(self.relocate(e, &tok)));
             }
             Kind::LPAREN => {
                 if self.accepts(Kind::RPAREN) {
-                    return Ok(make_unit());
+                    return Ok(Some(make_unit()));
                 }
                 if self.at_operator_in_parens() {
-                    return Ok(make_var(self.parse_operator_in_parens()?, None, None));
+                    return Ok(Some(make_var(self.parse_operator_in_parens()?, None, None)));
                 }
                 if self.accepts(Kind::MODULE) {
                     // (module M), (module M : S): a first-class module
@@ -1081,7 +1040,7 @@ impl Parser {
                         mexpr = ModExpr::MConstraint { mexpr: Box::new(mexpr), mtype: Box::new(mtype) };
                     }
                     self.expect(Kind::RPAREN)?;
-                    return Ok(Expr::Pack(Box::new(mexpr)));
+                    return Ok(Some(Expr::Pack(Box::new(mexpr))));
                 }
                 let e = self.parse_seq_expr()?;
                 // Type constraints and coercions: (e : t), (e :> t),
@@ -1093,14 +1052,14 @@ impl Parser {
                     self.parse_core_type()?;
                 }
                 self.expect(Kind::RPAREN)?;
-                return Ok(self.relocate(e, &tok));
+                return Ok(Some(self.relocate(e, &tok)));
             }
-            Kind::LBRACE => return self.parse_record_expr(),
-            Kind::LBRACKET => return Ok(list_expr(self.parse_semi_list(Parser::parse_expr, Kind::RBRACKET)?)),
+            Kind::LBRACE => return self.parse_record_expr().map(Some),
+            Kind::LBRACKET => return Ok(Some(list_expr(self.parse_semi_list(Parser::parse_expr, Kind::RBRACKET)?))),
             _ => {}
         }
         self.pos -= 1;
-        self.error(None)
+        Ok(None)
     }
 
     /// After `{`: `f1 = e1; ...}` or `e with f1 = e1; ...}`. A field
@@ -1334,8 +1293,7 @@ impl Parser {
             let k = self.kind(0);
             if k == Kind::LPAREN && self.kind(1) == Kind::TYPE {
                 self.skip_balanced()?;
-            } else if is_simple_pattern_start(k) {
-                let pat = self.parse_simple_pattern()?;
+            } else if let Some(pat) = self.simple_pattern()? {
                 params.push(make_param(name(b""), false, pat, None));
             } else if is_label_start(k) {
                 params.push(self.parse_labelled_param()?);
@@ -1474,38 +1432,41 @@ impl Parser {
         self.cons_pattern_after(pat, &start)
     }
 
-    fn at_constructor_argument(&self) -> bool {
-        is_simple_pattern_start(self.kind(0)) || self.kind(0) == Kind::LAZY
-    }
-
     /// Constructor applications. As in OCaml, the argument of a
     /// constructor may itself be a constructor application: `Some Right x`
     /// is `Some (Right x)`.
-    fn parse_constructor_pattern(&mut self) -> Res<Pat> {
+    fn constructor_pattern(&mut self) -> Res<Option<Pat>> {
         if self.kind(0) == Kind::EXCEPTION {
             let tok = self.advance();
             let p = self.parse_constructor_pattern()?;
-            return Ok(pat(PatDesc::PException(Box::new(p)), location(&tok)));
+            return Ok(Some(pat(PatDesc::PException(Box::new(p)), location(&tok))));
         }
         if self.kind(0) == Kind::LAZY {
             let tok = self.advance();
             let p = self.parse_simple_pattern()?;
-            return Ok(pat(PatDesc::PLazy(Box::new(p)), location(&tok)));
+            return Ok(Some(pat(PatDesc::PLazy(Box::new(p)), location(&tok))));
         }
         if self.kind(0) == Kind::UIDENT && !self.at_pattern_local_open() {
             let tok = self.peek(0).clone();
             let name = self.parse_constructor_path()?;
-            let arg = if self.at_constructor_argument() { Some(self.parse_constructor_pattern()?) } else { None };
-            return Ok(make_pconstruct(name, arg, location(&tok)));
+            let arg = self.constructor_pattern()?;
+            return Ok(Some(make_pconstruct(name, arg, location(&tok))));
         }
         if self.kind(0) == Kind::BACKQUOTE {
             let tok = self.peek(0).clone();
             let tag = self.parse_variant_tag()?;
-            let arg =
-                if self.at_constructor_argument() { Some(Box::new(self.parse_constructor_pattern()?)) } else { None };
-            return Ok(pat(PatDesc::PVariant { tag, arg }, location(&tok)));
+            let arg = self.constructor_pattern()?.map(Box::new);
+            return Ok(Some(pat(PatDesc::PVariant { tag, arg }, location(&tok))));
         }
-        self.parse_simple_pattern()
+        self.simple_pattern()
+    }
+
+    fn parse_constructor_pattern(&mut self) -> Res<Pat> {
+        self.required(Parser::constructor_pattern, Some("expected a pattern"))
+    }
+
+    fn parse_simple_pattern(&mut self) -> Res<Pat> {
+        self.required(Parser::simple_pattern, Some("expected a pattern"))
     }
 
     /// Are we at `M.N.(`, `M.N.{`, `M.N.[` or `M.N.[|` in a pattern?
@@ -1514,61 +1475,63 @@ impl Parser {
         n > 0 && matches!(self.kind(n), Kind::LPAREN | Kind::LBRACE | Kind::LBRACKET | Kind::LBRACKETBAR)
     }
 
-    fn parse_simple_pattern(&mut self) -> Res<Pat> {
+    /// A simple pattern, or None (consuming nothing) if the next token
+    /// cannot start one.
+    fn simple_pattern(&mut self) -> Res<Option<Pat>> {
         let tok = self.advance();
         let k = tok.kind;
         let loc = location(&tok);
         match k {
-            Kind::UNDERSCORE => return Ok(pat(PatDesc::PAny, loc)),
-            Kind::LIDENT => return Ok(make_pvar(value(&tok), loc)),
+            Kind::UNDERSCORE => return Ok(Some(pat(PatDesc::PAny, loc))),
+            Kind::LIDENT => return Ok(Some(make_pvar(value(&tok), loc))),
             Kind::UIDENT => {
                 self.pos -= 1;
                 if self.at_pattern_local_open() {
                     let names = self.parse_module_prefix();
                     let p = self.parse_simple_pattern()?;
                     let desc = PatDesc::PLocalOpen { mexpr: Box::new(ModExpr::MPath(path(names))), pat: Box::new(p) };
-                    return Ok(pat(desc, loc));
+                    return Ok(Some(pat(desc, loc)));
                 }
-                return Ok(make_pconstruct(self.parse_constructor_path()?, None, loc));
+                return Ok(Some(make_pconstruct(self.parse_constructor_path()?, None, loc)));
             }
             Kind::HASH => {
                 let mut names = vec![self.parse_ident()?];
                 while self.accepts(Kind::DOT) {
                     names.push(self.parse_ident()?);
                 }
-                return Ok(pat(PatDesc::PType(path(names)), loc));
+                return Ok(Some(pat(PatDesc::PType(path(names)), loc)));
             }
             Kind::BACKQUOTE => {
                 self.pos -= 1;
                 let tag = self.parse_variant_tag()?;
-                return Ok(pat(PatDesc::PVariant { tag, arg: None }, loc));
+                return Ok(Some(pat(PatDesc::PVariant { tag, arg: None }, loc)));
             }
             Kind::LBRACKETBAR => {
                 let items = self.parse_semi_list(Parser::parse_pattern, Kind::BARRBRACKET)?;
-                return Ok(pat(PatDesc::PArray(items), loc));
+                return Ok(Some(pat(PatDesc::PArray(items), loc)));
             }
-            Kind::LBRACE => return self.parse_record_pattern(loc),
-            Kind::TRUE => return Ok(make_pconstruct(name(b"true"), None, loc)),
-            Kind::FALSE => return Ok(make_pconstruct(name(b"false"), None, loc)),
+            Kind::LBRACE => return self.parse_record_pattern(loc).map(Some),
+            Kind::TRUE => return Ok(Some(make_pconstruct(name(b"true"), None, loc))),
+            Kind::FALSE => return Ok(Some(make_pconstruct(name(b"false"), None, loc))),
             Kind::INT | Kind::FLOAT | Kind::CHAR | Kind::STRING => {
                 let c = constant(&tok)?;
                 if k == Kind::CHAR && self.accepts(Kind::DOTDOT) {
                     let high = self.expect(Kind::CHAR)?;
                     let Constant::Int(low) = c else { unreachable!() };
-                    return Ok(pat(PatDesc::PRange { low, high: high.text()[0] as i64 }, loc));
+                    return Ok(Some(pat(PatDesc::PRange { low, high: high.text()[0] as i64 }, loc)));
                 }
-                return Ok(pat(PatDesc::PConst(c), loc));
+                return Ok(Some(pat(PatDesc::PConst(c), loc)));
             }
             Kind::MINUS | Kind::PLUS if matches!(self.kind(0), Kind::INT | Kind::FLOAT) => {
                 let c = constant(&self.advance())?;
-                return Ok(pat(PatDesc::PConst(if k == Kind::MINUS { negate(c) } else { c }), loc));
+                return Ok(Some(pat(PatDesc::PConst(if k == Kind::MINUS { negate(c) } else { c }), loc)));
             }
             Kind::LPAREN => {
                 if self.accepts(Kind::RPAREN) {
-                    return Ok(make_pconstruct(name(b"()"), None, loc));
+                    return Ok(Some(make_pconstruct(name(b"()"), None, loc)));
                 }
                 if self.at_operator_in_parens() {
-                    return Ok(make_pvar(self.parse_operator_in_parens()?, loc));
+                    return Ok(Some(make_pvar(self.parse_operator_in_parens()?, loc)));
                 }
                 if self.accepts(Kind::MODULE) {
                     // (module M), (module M : S)
@@ -1578,23 +1541,23 @@ impl Parser {
                         self.parse_package_type()?;
                     }
                     self.expect(Kind::RPAREN)?;
-                    return Ok(pat(PatDesc::PUnpack(name), loc));
+                    return Ok(Some(pat(PatDesc::PUnpack(name), loc)));
                 }
                 let p = self.parse_pattern()?;
                 if self.accepts(Kind::COLON) {
                     self.parse_core_type()?;
                 }
                 self.expect(Kind::RPAREN)?;
-                return Ok(self.relocate_pattern(p, &tok));
+                return Ok(Some(self.relocate_pattern(p, &tok)));
             }
             Kind::LBRACKET => {
                 let items = self.parse_semi_list(Parser::parse_pattern, Kind::RBRACKET)?;
-                return Ok(list_pattern(items, loc));
+                return Ok(Some(list_pattern(items, loc)));
             }
             _ => {}
         }
         self.pos -= 1;
-        self.error(Some("expected a pattern"))
+        Ok(None)
     }
 
     /// After `{`: `f1 = p1; ...; fn [= pn] [; _] }`.
