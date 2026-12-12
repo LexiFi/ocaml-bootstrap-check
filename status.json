@@ -1,0 +1,253 @@
+{
+  "branches": {
+    "trunk": {
+      "commit": "757bfa341d74fe1b262c7ecb76d2e09364eabc2c",
+      "commit_date": "2026-11-24T14:14:59-03:00",
+      "commit_subject": "BOOTSTRAP: Update variance encoding",
+      "boot": {
+        "ocamlc": {
+          "blob": "0d9cc0ab3ca3bc7389b7c648de60b5afba8b16af",
+          "sha256": "a6422fada9cc6888fbcc0ee6701a382fe3b807bc362bb5a5bbaebb58e4a427b3",
+          "rebuilt_sha256": "a6422fada9cc6888fbcc0ee6701a382fe3b807bc362bb5a5bbaebb58e4a427b3",
+          "identical": true
+        },
+        "ocamllex": {
+          "blob": "71544c0e4af8b3e0fb428cf6d895c474269adae3",
+          "sha256": "47083fafb9262ecab4769e45371e6247e23edbf5b850a61dfe59d265d47c20cf",
+          "rebuilt_sha256": "47083fafb9262ecab4769e45371e6247e23edbf5b850a61dfe59d265d47c20cf",
+          "identical": true
+        }
+      },
+      "checker_commit": "8c0fae682929ae39aad7727f0ce9f08e44d156e0",
+      "python": "3.14.4",
+      "started": "2026-12-08T10:47:14Z",
+      "steps": {
+        "configure": 22,
+        "interpreter": 19,
+        "ocamllex": 1,
+        "prepare": 3,
+        "stage1": 386,
+        "stage2": 109
+      },
+      "state": "verified",
+      "finished": "2026-12-08T10:56:14Z",
+      "log": "logs/trunk-757bfa341d74.log",
+      "run_url": "https://github.com/LexiFi/ocaml-bootstrap-check/actions/runs/48043195972",
+      "ref": "trunk"
+    },
+    "5.6": {
+      "commit": "41051b62f07888a8564125e5c56a8e9ee53019c0",
+      "commit_date": "2026-11-27T15:56:31+01:00",
+      "commit_subject": "BOOTSTRAP",
+      "boot": {
+        "ocamlc": {
+          "blob": "2bd996382cf546a3c39dffb9ee9edbbd6af8058a",
+          "sha256": "55b6d4dd0d900dd9dc3b4eabe5ae910e85af113209649d0a2fd7afeb81c56140",
+          "rebuilt_sha256": "55b6d4dd0d900dd9dc3b4eabe5ae910e85af113209649d0a2fd7afeb81c56140",
+          "identical": true
+        },
+        "ocamllex": {
+          "blob": "ef7489ed4be23963e65c55bf806f81266a222679",
+          "sha256": "8e3a09806520949d28d4f7d6d17f05a1328d51950b1a969054b14a6f468e7521",
+          "rebuilt_sha256": "8e3a09806520949d28d4f7d6d17f05a1328d51950b1a969054b14a6f468e7521",
+          "identical": true
+        }
+      },
+      "checker_commit": "8c0fae682929ae39aad7727f0ce9f08e44d156e0",
+      "python": "3.14.4",
+      "started": "2026-12-08T10:47:12Z",
+      "steps": {
+        "configure": 11,
+        "interpreter": 7,
+        "ocamllex": 1,
+        "prepare": 2,
+        "stage1": 248,
+        "stage2": 81
+      },
+      "state": "verified",
+      "finished": "2026-12-08T10:53:01Z",
+      "log": "logs/5.6-41051b62f078.log",
+      "run_url": "https://github.com/LexiFi/ocaml-bootstrap-check/actions/runs/48043195972",
+      "ref": "5.6"
+    },
+    "5.5": {
+      "commit": "c7b6787eb4c2b4a89e2c190e7ffdfa25082d1a6d",
+      "commit_date": "2026-10-23T13:52:23+02:00",
+      "commit_subject": "release 5.5.2",
+      "boot": {
+        "ocamlc": {
+          "blob": "7cf4e028b0ddc46c4223aa9276b23b6ff208a429",
+          "sha256": "d8e4f33370d484c57edc3a1291e611269cf0687c3e4bb9f5b9bb050887c9967e",
+          "rebuilt_sha256": "d8e4f33370d484c57edc3a1291e611269cf0687c3e4bb9f5b9bb050887c9967e",
+          "identical": true
+        },
+        "ocamllex": {
+          "blob": "cf383a8bc84a10854b42e7d193783f8341741733",
+          "sha256": "cad7514dd25c08fb9d12bff9eab55c124c907c99892afdc97b353b49aaedc433",
+          "rebuilt_sha256": "cad7514dd25c08fb9d12bff9eab55c124c907c99892afdc97b353b49aaedc433",
+          "identical": true
+        }
+      },
+      "checker_commit": "8c0fae682929ae39aad7727f0ce9f08e44d156e0",
+      "python": "3.14.4",
+      "started": "2026-12-08T10:47:15Z",
+      "steps": {
+        "configure": 12,
+        "interpreter": 9,
+        "ocamllex": 1,
+        "prepare": 3,
+        "stage1": 395,
+        "stage2": 127
+      },
+      "state": "verified",
+      "finished": "2026-12-08T10:56:22Z",
+      "log": "logs/5.5-c7b6787eb4c2.log",
+      "run_url": "https://github.com/LexiFi/ocaml-bootstrap-check/actions/runs/48043195972",
+      "ref": "5.5"
+    },
+    "5.4": {
+      "commit": "152d7ca5dd2c67ecfece73f91aea5697f95178a5",
+      "commit_date": "2026-02-17T11:04:46+01:00",
+      "commit_subject": "release 5.4.1",
+      "boot": {
+        "ocamlc": {
+          "blob": "0506501b58ebd994542e46f5f59c964d63d641e6",
+          "sha256": "91b7e5e2db30f4f5acb65002c43f0544ce69f2398b97b24122bcef66c1ed5124",
+          "rebuilt_sha256": "91b7e5e2db30f4f5acb65002c43f0544ce69f2398b97b24122bcef66c1ed5124",
+          "identical": true
+        },
+        "ocamllex": {
+          "blob": "f1ed7c02697021d6f22c7937f3a10610472984f1",
+          "sha256": "d22e13a1876b54dc602dffc2425dc21d7910bc42c3b54ce2e671438e084e58da",
+          "rebuilt_sha256": "d22e13a1876b54dc602dffc2425dc21d7910bc42c3b54ce2e671438e084e58da",
+          "identical": true
+        }
+      },
+      "checker_commit": "8c0fae682929ae39aad7727f0ce9f08e44d156e0",
+      "python": "3.14.4",
+      "started": "2026-12-08T10:47:18Z",
+      "steps": {
+        "configure": 18,
+        "interpreter": 20,
+        "ocamllex": 1,
+        "prepare": 2,
+        "stage1": 264,
+        "stage2": 81
+      },
+      "version_from_binary": "5.4.1+dev0-2025-10-09",
+      "state": "verified",
+      "finished": "2026-12-08T10:53:44Z",
+      "log": "logs/5.4-152d7ca5dd2c.log",
+      "run_url": "https://github.com/LexiFi/ocaml-bootstrap-check/actions/runs/48043195972",
+      "ref": "5.4"
+    },
+    "5.3": {
+      "commit": "1ccb919e35f8378834060c503ae953897fe0fb7f",
+      "commit_date": "2025-01-06T11:45:08+01:00",
+      "commit_subject": "release 5.3.0",
+      "boot": {
+        "ocamlc": {
+          "blob": "852a0ec901686d8fb07b5da30307c4a7bc5454d7",
+          "sha256": "5129074623924884a7a1fb7f5bc9e0ba46606d6573f4159422c9e4b715e822e2",
+          "rebuilt_sha256": "5129074623924884a7a1fb7f5bc9e0ba46606d6573f4159422c9e4b715e822e2",
+          "identical": true
+        },
+        "ocamllex": {
+          "blob": "1c1de472dd66b9b3f5e4287354dc241522a4bdf7",
+          "sha256": "aeb845417faacda44df09425fc3cc8e5e220bc246fd3697462ee01ff62af78be",
+          "rebuilt_sha256": "aeb845417faacda44df09425fc3cc8e5e220bc246fd3697462ee01ff62af78be",
+          "identical": true
+        }
+      },
+      "checker_commit": "8c0fae682929ae39aad7727f0ce9f08e44d156e0",
+      "python": "3.14.4",
+      "started": "2026-12-08T10:47:17Z",
+      "steps": {
+        "configure": 11,
+        "interpreter": 7,
+        "ocamllex": 1,
+        "prepare": 2,
+        "stage1": 245,
+        "stage2": 74
+      },
+      "version_from_binary": "5.3.0+dev10-2024-12-18",
+      "state": "verified",
+      "finished": "2026-12-08T10:52:56Z",
+      "log": "logs/5.3-1ccb919e35f8.log",
+      "run_url": "https://github.com/LexiFi/ocaml-bootstrap-check/actions/runs/48043195972",
+      "ref": "5.3"
+    },
+    "5.2": {
+      "commit": "85d9a7ed3554a83af13fbf6d662cca3a0d494326",
+      "commit_date": "2024-11-18T13:47:18+01:00",
+      "commit_subject": "release 5.2.1",
+      "boot": {
+        "ocamlc": {
+          "blob": "b83f73ccd4c84703e06653ce2456332841b55147",
+          "sha256": "f41d89801ca637172966da47bb5a9ec83a8c3c258d945581b0cd0327a90b9989",
+          "rebuilt_sha256": "f41d89801ca637172966da47bb5a9ec83a8c3c258d945581b0cd0327a90b9989",
+          "identical": true
+        },
+        "ocamllex": {
+          "blob": "68e0649fa50a6433990bef0324f39e4364c80581",
+          "sha256": "445aa9ddec8d345d90a85d629a326f33efac8a9f6f27cf05bb7b16be09831c03",
+          "rebuilt_sha256": "445aa9ddec8d345d90a85d629a326f33efac8a9f6f27cf05bb7b16be09831c03",
+          "identical": true
+        }
+      },
+      "checker_commit": "8c0fae682929ae39aad7727f0ce9f08e44d156e0",
+      "python": "3.14.4",
+      "started": "2026-12-08T10:47:19Z",
+      "steps": {
+        "configure": 12,
+        "interpreter": 14,
+        "ocamllex": 1,
+        "prepare": 1,
+        "stage1": 187,
+        "stage2": 61
+      },
+      "version_from_binary": "5.2.1+dev2-2024-11-07",
+      "state": "verified",
+      "finished": "2026-12-08T10:51:55Z",
+      "log": "logs/5.2-85d9a7ed3554.log",
+      "run_url": "https://github.com/LexiFi/ocaml-bootstrap-check/actions/runs/48043195972",
+      "ref": "5.2"
+    },
+    "5.1": {
+      "commit": "bdda743eb66456b659b9f70922a3cba867b57dd2",
+      "commit_date": "2023-12-07T15:34:27+01:00",
+      "commit_subject": "release 5.1.1",
+      "boot": {
+        "ocamlc": {
+          "blob": "3d7d823a9ed4f019abde8ac381a568a10e11735e",
+          "sha256": "4c6633684242c781cea2a4ab9608757a57ad2377cba32d835563a6a52570706a",
+          "rebuilt_sha256": "4c6633684242c781cea2a4ab9608757a57ad2377cba32d835563a6a52570706a",
+          "identical": true
+        },
+        "ocamllex": {
+          "blob": "84021bf7c1708ee6c94f2f677aea14698c5368cb",
+          "sha256": "0dd0a4604e38a50a18e6d2b1602db0d18c61607289c06152be7199a6b99a504a",
+          "rebuilt_sha256": "0dd0a4604e38a50a18e6d2b1602db0d18c61607289c06152be7199a6b99a504a",
+          "identical": true
+        }
+      },
+      "checker_commit": "8c0fae682929ae39aad7727f0ce9f08e44d156e0",
+      "python": "3.14.4",
+      "started": "2026-12-08T10:47:13Z",
+      "steps": {
+        "configure": 11,
+        "interpreter": 21,
+        "ocamllex": 1,
+        "prepare": 1,
+        "stage1": 265,
+        "stage2": 56
+      },
+      "state": "verified",
+      "finished": "2026-12-08T10:53:08Z",
+      "log": "logs/5.1-bdda743eb664.log",
+      "run_url": "https://github.com/LexiFi/ocaml-bootstrap-check/actions/runs/48043195972",
+      "ref": "5.1"
+    }
+  },
+  "updated": "2026-12-12T14:54:53Z"
+}
